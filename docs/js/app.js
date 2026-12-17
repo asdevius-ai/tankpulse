@@ -20,9 +20,15 @@ const state = {
 
 // ---------------------------------------------------------------- data ----
 
+const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 async function getJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  let res;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error(NET_ERR);
+  }
+  if (!res.ok) throw new Error(NET_ERR);
   return res.json();
 }
 const api = (path, params = {}) => {
@@ -35,7 +41,7 @@ async function wg(path, params) {
   u.searchParams.set('application_id', CONFIG.WG_APP_ID);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
   const body = await getJson(u.toString());
-  if (body.status !== 'ok') throw new Error(`Wargaming API: ${body.error?.message || 'помилка'}`);
+  if (body.status !== 'ok') throw new Error('Сервер Wargaming зараз не відповідає. Спробуйте трохи пізніше.');
   return body.data;
 }
 
@@ -43,9 +49,6 @@ async function loadReference() {
   const [veh, ev] = await Promise.all([getJson('data/vehicles.json').catch(() => null), getJson('data/expected.json').catch(() => null)]);
   state.veh = veh?.data || {};
   state.ev = ev?.data || {};
-  document.getElementById('ref-info').textContent = ev
-    ? `Expected values: ${ev.source} ${ev.version || ''} · ${Object.keys(state.ev).length} танків з EV · довідник: ${Object.keys(state.veh).length}`
-    : 'Expected values ще не завантажені';
 }
 
 async function refreshPlayers() {
@@ -74,14 +77,12 @@ async function refreshPlayers() {
 function renderStatus() {
   const el = document.getElementById('status');
   if (!state.lastCheck) {
-    el.innerHTML = state.playersError ? `<span class="dot stale"></span>API недоступне` : '';
+    el.innerHTML = state.playersError ? `<span class="dot stale"></span>Немає зв’язку` : '';
     return;
   }
   const stale = Date.now() / 1000 - state.lastCheck > 300;
-  const tb = state.players.reduce((a, p) => a + p.rec_battles, 0);
-  const ts = state.players.reduce((a, p) => a + p.rec_single, 0);
-  el.title = `Остання перевірка WG API: ${fmtTimeFull(state.lastCheck)}${tb ? `\nОкремо записано ${fmtPct(pct(ts, tb))} з ${fmt0(tb)} боїв` : ''}`;
-  el.innerHTML = `<span class="dot ${stale ? 'stale' : ''}"></span><span class="long">${stale ? 'Немає перевірок' : 'Онлайн'} ·</span> <b>${ago(state.lastCheck)}</b>`;
+  el.title = `Бої оновлено: ${fmtTimeFull(state.lastCheck)}`;
+  el.innerHTML = `<span class="dot ${stale ? 'stale' : ''}"></span><span class="long">${stale ? 'Оновлення затримується' : 'Оновлено'} ·</span> <b>${ago(state.lastCheck)}</b>`;
 }
 
 // ----------------------------------------------------------- selection ----
@@ -136,7 +137,7 @@ function selectionControl(onChange) {
   wrap.className = 'toolbar rise';
   wrap.style.setProperty('--i', 1);
   wrap.innerHTML = `
-    <div class="seg" id="sel-mode" role="group" aria-label="Режим вибірки">
+    <div class="seg" id="sel-mode" role="group" aria-label="Період">
       <button data-mode="last">${'Останні N боїв'}</button>
       <button data-mode="period">Період</button>
     </div>
@@ -242,13 +243,13 @@ function playerSummary(p) {
 }
 
 function approxTag(boundary) {
-  return boundary > 1 ? ` <span class="tag warn" title="Межа N припала на запис із ${boundary} боїв; його частку взято пропорційно">≈ ±${boundary - 1}</span>` : '';
+  return boundary > 1 ? ` <span class="tag warn" title="Кілька боїв записались разом, тому число приблизне">≈ ±${boundary - 1}</span>` : '';
 }
 
 function missingNote(s, who = '') {
   if (!s.missing.length) return '';
   const names = [...new Set(s.missing)].map((id) => state.veh[id]?.n || `#${id}`);
-  return `<div class="note">${icon('info')}<div>${who ? `<b>${esc(who)}:</b> ` : ''}${fmtBattles(s.missingBattles)} боїв на танках без expected values не входять у WN8: ${esc(names.slice(0, 12).join(', '))}${names.length > 12 ? '…' : ''}</div></div>`;
+  return `<div class="note">${icon('info')}<div>${who ? `<b>${esc(who)}:</b> ` : ''}${fmtBattles(s.missingBattles)} боїв не враховано у WN8 — для цих танків він не рахується: ${esc(names.slice(0, 12).join(', '))}${names.length > 12 ? '…' : ''}</div></div>`;
 }
 
 const skCards = (n = 3, h = 230) => `<div class="pcards">${Array.from({ length: n }, () => `<div class="sk" style="height:${h}px;border-radius:18px"></div>`).join('')}</div>`;
@@ -262,7 +263,7 @@ function kpi(ic, k, v, d = '', i = 0) {
 // ------------------------------------------------------------- views -------
 
 async function viewRecorded(view) {
-  app.innerHTML = `<div class="page-head rise"><div><div class="eyebrow">${icon('users')}Друзі</div><h1>Записані бої</h1><div class="sub">Лідерборд за боями, які трекер записав автоматично.</div></div></div>`;
+  app.innerHTML = `<div class="page-head rise"><div><div class="eyebrow">${icon('users')}Друзі</div><h1>Записані бої</h1><div class="sub">Рейтинг друзів за останніми боями. Нові бої з’являються автоматично.</div></div></div>`;
   const ctl = selectionControl(() => load(true));
   app.append(ctl);
   const out = document.createElement('div');
@@ -273,7 +274,7 @@ async function viewRecorded(view) {
   async function load(soft = false) {
     const my = ++seq;
     const { params, label } = selParams();
-    ctl.setSummary(`Вибірка: <b>${esc(label)}</b>`);
+    ctl.setSummary(`Показано: <b>${esc(label)}</b>`);
     if (!soft || !out.children.length) out.innerHTML = skCards(Math.max(1, state.players.length || 3)) + skBlock(220);
     else out.style.opacity = 0.55;
     let data;
@@ -282,7 +283,7 @@ async function viewRecorded(view) {
     } catch (e) {
       if (my !== seq || view !== state.view) return;
       out.style.opacity = '';
-      out.innerHTML = `<div class="err">${icon('info')}<div>Не вдалося отримати дані з бекенду: ${esc(e.message)}</div></div>`;
+      out.innerHTML = `<div class="err">${icon('info')}<div>${esc(e.message)}</div></div>`;
       return;
     }
     if (my !== seq || view !== state.view) return;
@@ -291,7 +292,7 @@ async function viewRecorded(view) {
     const any = rows.some((r) => r.s.battles > 0);
     out.innerHTML = `
       <div class="pcards">${rows.map((r, i) => playerCard(r, i)).join('')}</div>
-      ${any ? '' : `<div class="panel rise" style="--i:4;margin-top:14px"><div class="empty-state">${icon('battles')}<b>У вибірці ще немає записаних боїв</b>Записуються бої, зіграні після додавання гравця у трекер. WG викладає статистику пакетами, тож бій з’являється із затримкою від хвилини до кількох десятків хвилин.</div></div>`}
+      ${any ? '' : `<div class="panel rise" style="--i:4;margin-top:14px"><div class="empty-state">${icon('battles')}<b>За цей період боїв ще немає</b>Тут з’являються бої, зіграні після додавання гравця. Wargaming оновлює статистику не одразу, тож новий бій з’являється за кілька хвилин, іноді до пів години.</div></div>`}
       <div class="section rise" style="--i:5"><div class="section-head"><h2>Детально</h2><span class="small muted">натисніть на заголовок, щоб відсортувати</span></div><div id="lb"></div></div>
       <div id="lbnotes"></div>
       ${scaleStrip()}`;
@@ -300,14 +301,13 @@ async function viewRecorded(view) {
       out.querySelector('#lb'),
       [
         { key: 'nick', label: 'Гравець', cls: 'sticky', sort: (r) => r.nickname.toLowerCase(), html: (r) => `<a class="cell-player" href="#/player/${r.account_id}">${avatar(r.nickname, 'sm')}${esc(r.nickname)}</a>` },
-        { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => wn8Html(r.wn8, r.s.battles ? '' : 'Немає боїв у вибірці') },
+        { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => wn8Html(r.wn8, r.s.battles ? '' : 'Немає боїв за цей період') },
         { key: 'b', label: 'Бої', cls: 'num', sort: (r) => r.s.battles, html: (r) => fmtBattles(r.s.battles) + approxTag(r.boundary) },
         { key: 'wr', label: 'Вінрейт', cls: 'num', sort: (r) => r.wr, html: (r) => fmtPct(r.wr) },
         { key: 'dmg', label: 'Сер. урон', cls: 'num', sort: (r) => r.dmg, html: (r) => fmt0(r.dmg) },
         { key: 'fr', label: 'Фраги', title: 'Фраги за бій', cls: 'num', sort: (r) => r.frags, html: (r) => fmt2(r.frags) },
         { key: 'sp', label: 'Засвіти', title: 'Засвіти за бій', cls: 'num', sort: (r) => r.spots, html: (r) => fmt2(r.spots) },
         { key: 'sv', label: 'Виживання', cls: 'num', sort: (r) => r.surv, html: (r) => fmtPct(r.surv) },
-        { key: 'one', label: 'Окремо', title: 'Частка боїв, записаних окремо (точна статистика бою)', cls: 'num', hideSm: true, sort: (r) => r.singleShare, html: (r) => fmtPct(r.singleShare) },
       ],
       rows,
       { sortKey: 'wn8', href: (r) => `#/player/${r.account_id}` },
@@ -325,10 +325,10 @@ function playerCard(r, i) {
     <div class="pc-top">
       ${rank ? `<span class="rank r${rank}">${rank}</span>` : '<span class="rank">–</span>'}
       ${avatar(r.nickname)}
-      <div class="pc-name"><b>${esc(r.nickname)}</b><span>${has ? `${fmtBattles(r.s.battles)} боїв у вибірці` : 'немає боїв у вибірці'}${approxTag(r.boundary)}</span></div>
+      <div class="pc-name"><b>${esc(r.nickname)}</b><span>${has ? `${fmtBattles(r.s.battles)} боїв за період` : 'немає боїв за період'}${approxTag(r.boundary)}</span></div>
       <span class="pc-go">${icon('next')}</span>
     </div>
-    <div class="pc-wn8">${wn8Html(r.wn8, has ? '' : 'Немає боїв у вибірці', 'xl')}</div>
+    <div class="pc-wn8">${wn8Html(r.wn8, has ? '' : 'Немає боїв за цей період', 'xl')}</div>
     ${has ? bandBar(r.wn8) : '<div class="bar"></div><div class="bar-note"><span>Чекаємо на бої</span></div>'}
     <div class="pc-stats">
       <div><span>Вінрейт</span><b>${has ? num(r.wr, 'p') : '—'}</b></div>
@@ -349,7 +349,7 @@ async function viewPlayer(id, view) {
         <div class="hero-id">${avatar(name, 'lg')}<div style="min-width:0"><h1>${esc(name)}</h1>
           <div class="hero-meta">${
             p
-              ? `<span>${icon('calendar')}Відстежується з ${fmtDate(p.baseline_at)}</span><span>${icon('battles')}Записано ${fmt0(p.rec_battles)} боїв</span>${p.rec_battles ? `<span>${icon('check')}${fmtPct(pct(p.rec_single, p.rec_battles))} окремо</span>` : ''}`
+              ? `<span>${icon('calendar')}Бої записуються з ${fmtDate(p.baseline_at)}</span><span>${icon('battles')}Записано ${fmt0(p.rec_battles)} боїв</span>`
               : ''
           }</div></div></div>
         <div class="hero-actions"><a class="btn sm" href="#/overall/${esc(id)}">${icon('chart')}Загальна статистика</a></div>
@@ -367,7 +367,7 @@ async function viewPlayer(id, view) {
   async function load(soft = false, refetchRecords = false) {
     const my = ++seq;
     const { params, label } = selParams();
-    ctl.setSummary(`Вибірка: <b>${esc(label)}</b>`);
+    ctl.setSummary(`Показано: <b>${esc(label)}</b>`);
     if (!soft || !out.children.length) out.innerHTML = skKpis() + skBlock(320) + skBlock(240);
     else out.style.opacity = 0.55;
     let agg;
@@ -379,14 +379,14 @@ async function viewPlayer(id, view) {
     } catch (e) {
       if (my !== seq || view !== state.view) return;
       out.style.opacity = '';
-      out.innerHTML = `<div class="err">${icon('info')}<div>Не вдалося отримати дані: ${esc(e.message)}</div></div>`;
+      out.innerHTML = `<div class="err">${icon('info')}<div>${esc(e.message)}</div></div>`;
       return;
     }
     if (my !== seq || view !== state.view) return;
     out.style.opacity = '';
     const pl = agg.players[0];
     if (!pl) {
-      out.innerHTML = `<div class="err">${icon('info')}<div>Гравця немає у списку відстеження.</div></div>`;
+      out.innerHTML = `<div class="err">${icon('info')}<div>Цього гравця немає серед друзів.</div></div>`;
       return;
     }
     const ps = playerSummary(pl);
@@ -406,7 +406,7 @@ async function viewPlayer(id, view) {
         ${kpi('eye', 'Засвіти / бій', num(ps.spots, 2), '', 5)}
         ${kpi('heart', 'Виживання', num(ps.surv, 'p'), '', 6)}
         ${kpi('star', 'Сер. досвід', num(ps.xp), '', 7)}
-        ${kpi('check', 'Записано окремо', num(ps.singleShare, 'p'), 'точна статистика бою', 8)}
+        ${kpi('layers', 'Танків', num(pl.tanks.filter((t) => t.battles > 0).length), 'у цих боях', 8)}
       </div>
       ${missingNote(s)}
       <div class="section rise" style="--i:6">
@@ -495,7 +495,7 @@ function tankTable(el, tanks, { sortKey = 'b' } = {}) {
       { key: 'name', label: 'Танк', cls: 'sticky', sort: (r) => r.name.toLowerCase(), html: (r) => tankHtml(state.veh, r.tank_id) },
       { key: 'tier', label: 'Рів.', cls: 'num', hideSm: true, sort: (r) => r.tier, html: (r) => r.tier || '—' },
       { key: 'b', label: 'Бої', cls: 'num', sort: (r) => r.battles, html: (r) => fmtBattles(r.battles) },
-      { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => (r.noEv ? '<span class="tag warn" title="Немає expected values — не входить у WN8">немає EV</span>' : wn8Html(r.wn8)) },
+      { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => (r.noEv ? '<span class="wn8 none" title="Для цього танка WN8 не рахується">—</span>' : wn8Html(r.wn8)) },
       { key: 'wr', label: 'Вінрейт', cls: 'num', sort: (r) => r.wr, html: (r) => fmtPct(r.wr) },
       { key: 'dmg', label: 'Урон', cls: 'num', sort: (r) => r.dmg, html: (r) => fmt0(r.dmg) },
       { key: 'fr', label: 'Фраги', cls: 'num', sort: (r) => r.frags, html: (r) => fmt2(r.frags) },
@@ -503,7 +503,7 @@ function tankTable(el, tanks, { sortKey = 'b' } = {}) {
       { key: 'sv', label: 'Виживання', cls: 'num', hideSm: true, sort: (r) => r.surv, html: (r) => fmtPct(r.surv) },
     ],
     tankRows(tanks),
-    { sortKey, empty: 'Немає боїв у вибірці' },
+    { sortKey, empty: 'Немає боїв за цей період' },
   );
 }
 
@@ -514,7 +514,7 @@ function resultHtml(r) {
     if (r.losses) return `<span class="res loss">Поразка</span>${surv}`;
     return `<span class="res draw">Нічия</span>${surv}`;
   }
-  return `<span class="tag warn" title="WG виклав ці бої одним оновленням — статистика сумарна">${r.battles} боїв разом</span> <span class="wl"><span class="win">${r.wins} пер.</span> <span class="faint">·</span> <span class="loss">${r.losses} пор.</span></span>`;
+  return `<span class="tag warn" title="Ці бої оновились разом, тому показано їхній загальний підсумок">${r.battles} боїв разом</span> <span class="wl"><span class="win">${r.wins} пер.</span> <span class="faint">·</span> <span class="loss">${r.losses} пор.</span></span>`;
 }
 
 function historyList(el, records, more) {
@@ -554,7 +554,7 @@ function historyList(el, records, more) {
                 <td class="num">${avg(r.frags)}</td>
                 <td class="num">${avg(r.spotted)}</td>
                 <td class="num hide-sm">${avg(r.xp)}</td>
-                <td>${state.ev[r.tank_id] ? wn8Html(s.wn8) : '<span class="tag warn">немає EV</span>'}</td>
+                <td>${state.ev[r.tank_id] ? wn8Html(s.wn8) : '<span class="wn8 none" title="Для цього танка WN8 не рахується">—</span>'}</td>
               </tr>`;
             })
             .join('')
@@ -604,14 +604,14 @@ async function viewOverall(id, view) {
   state.reload = null;
   app.innerHTML = `
     <div class="panel search-hero rise">
-      <div class="eyebrow">${icon('chart')}Wargaming API · EU</div>
+      <div class="eyebrow">${icon('chart')}Сервер EU</div>
       <h1>Загальна статистика</h1>
-      <div class="sub muted" style="margin:6px 0 18px">Уся статистика випадкових боїв будь-якого гравця EU — прямо з Wargaming.</div>
+      <div class="sub muted" style="margin:6px 0 18px">Статистика випадкових боїв будь-якого гравця європейського сервера.</div>
       <div class="search">
         <label class="field">${icon('search')}<input type="search" id="q" placeholder="Нікнейм гравця…" autocomplete="off" spellcheck="false" aria-label="Пошук гравця"><kbd class="hide-sm">/</kbd></label>
         <div class="sugg" id="sugg" hidden></div>
       </div>
-      <div class="chips"><span class="lbl">Відстежуються:</span>${state.players
+      <div class="chips"><span class="lbl">Друзі:</span>${state.players
         .map((p) => `<a class="chip ${String(p.account_id) === String(id) ? 'on' : ''}" href="#/overall/${p.account_id}">${avatar(p.nickname, 'sm')}${esc(p.nickname)}</a>`)
         .join('')}</div>
     </div>
@@ -656,15 +656,14 @@ async function showOverall(id, el, view) {
   const s = summarize(rows, state.ev);
   const r = a.statistics?.random || {};
   const tracked = state.players.some((p) => String(p.account_id) === String(id));
-  const cmd = `curl -X POST -H "Authorization: Bearer <ADMIN_TOKEN>" -H "Content-Type: application/json" \\\n  -d '{"nickname":"${a.nickname}"}' ${CONFIG.API_BASE}/api/admin/players`;
   el.innerHTML = `
     <div class="panel hero rise" style="--c:${accentFor(s.wn8)}">
       <div>
         <div class="hero-id">${avatar(a.nickname, 'lg')}<div style="min-width:0"><h1>${esc(a.nickname)}</h1>
           <div class="hero-meta"><span>${icon('calendar')}Акаунт з ${fmtDate(a.created_at)}</span><span>${icon('clock')}Останній бій ${fmtTimeFull(a.last_battle_time).slice(0, 17)}</span><span>${icon('star')}Рейтинг WG ${fmt0(a.global_rating)}</span></div></div></div>
-        <div class="hero-actions">${tracked ? `<a class="btn sm gold" href="#/player/${id}">${icon('trophy')}Записані бої</a>` : '<span class="tag">не відстежується</span>'}</div>
+        <div class="hero-actions">${tracked ? `<a class="btn sm gold" href="#/player/${id}">${icon('trophy')}Записані бої</a>` : ''}</div>
       </div>
-      ${wn8Ring(s.wn8, 'WN8 · random')}
+      ${wn8Ring(s.wn8, 'WN8')}
     </div>
     <div class="cards">
       ${kpi('battles', 'Бої', num(r.battles), `${fmt0(r.wins)} перемог`, 1)}
@@ -677,23 +676,8 @@ async function showOverall(id, el, view) {
       ${kpi('layers', 'Танків', num(rows.length), 'з боями у випадкових', 8)}
     </div>
     ${missingNote(s)}
-    ${
-      tracked
-        ? ''
-        : `<div class="note">${icon('info')}<div><b>Цей гравець не відстежується.</b> Трекер записує лише бої гравців зі списку. Щоб додати <b>${esc(a.nickname)}</b>, власник трекера виконує:
-           <pre id="cmd">${esc(cmd)}</pre><button class="btn sm" id="copy">${icon('copy')}Скопіювати команду</button>
-           <div class="small" style="margin-top:8px">Запис почнеться з наступного бою після додавання; минулі бої не відновлюються.</div></div></div>`
-    }
     <div class="section rise" style="--i:6"><div class="section-head"><h2>По танках <span class="count">${rows.length}</span></h2></div><div id="ovt"></div></div>`;
   countUp(el, 1100);
-  el.querySelector('#copy')?.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(cmd);
-      toast(`${icon('check')}<span>Команду скопійовано</span>`, 2200);
-    } catch {
-      toast(`${icon('info')}<span>Не вдалося скопіювати</span>`, 2200);
-    }
-  });
   tankTable(el.querySelector('#ovt'), rows);
 }
 

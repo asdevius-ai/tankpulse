@@ -6,5 +6,5 @@ export const CONFIG = {
   // Wargaming application_id for browser requests (separate from the backend one).
   WG_APP_ID: '6ade12a6f50d9884af317a0ec3379806',
   WG_API: 'https://api.worldoftanks.eu/wot',
-  REPO_URL: 'https://github.com/asdevius-ai/wot-wn8-tracker',
+  REPO_URL: 'https://github.com/asdevius-ai/tankpulse',
 };

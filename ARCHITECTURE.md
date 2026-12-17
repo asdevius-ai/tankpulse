@@ -1,43 +1,51 @@
-# Архітектура
+# Architecture
 
-## Ліміти безкоштовного плану і як ми в них вкладаємося
+## Free-plan limits and how we stay within them
 
-| Ліміт (Workers Free / D1 Free) | Значення | Наше навантаження |
+| Limit (Workers Free / D1 Free) | Value | Our load |
 | --- | --- | --- |
-| CPU на запуск cron | 10 мс | розбір `tanks/stats` (~80 КБ JSON, ~500 танків) і різниця по танках; великі довідники обробляє GitHub Actions |
-| Підзапити на запуск (fetch + D1) | 50 | 3 у тиху хвилину; плюс приблизно 3 на кожного гравця, що зіграв; бюджет обмежено до 45 у [`wg.js`](worker/src/wg.js) |
-| Запити на добу | 100 000 | 1440 cron-запусків плюс відвідування сайту |
-| Cron-тригери на акаунт | 5 | 1 |
-| D1: записані рядки на добу | 100 000 | ~1440 (`meta.last_poll`) плюс кілька рядків на бій; повний знімок пишеться один раз на гравця |
-| D1: прочитані рядки на добу | 5 000 000 | агрегати читають ≤ N записів на гравця (`LIMIT N` за індексом) |
+| CPU per cron run | 10 ms | parsing `tanks/stats` (~80 KB JSON, ~500 tanks) and the per-tank diff; large reference files are processed by GitHub Actions |
+| Subrequests per run (fetch + D1) | 50 | 3 in a quiet minute, plus about 3 per player who played; the budget is capped at 45 in [`wg.js`](worker/src/wg.js) |
+| Requests per day | 100,000 | 1,440 cron runs plus site visits |
+| Cron triggers per account | 5 | 1 |
+| D1 rows written per day | 100,000 | ~1,440 (`meta.last_poll`) plus a few rows per battle; a full snapshot is written once per player |
+| D1 rows read per day | 5,000,000 | aggregates read ≤ N records per player (`LIMIT N` on an index) |
 
-Фактичні цифри з робочого Worker-а: `GET /api/status` (`last_poll.stats.subrequests`, `wall_ms`). CPU видно в Cloudflare Dashboard → Workers → wn8-tracker → Metrics.
+Actual numbers from the live Worker: `GET /api/status` (`last_poll.stats.subrequests`, `wall_ms`). CPU time is in Cloudflare Dashboard → Workers → wn8-tracker → Metrics.
 
-## Звіряння лічильників
+## Counter reconciliation
 
-WG оновлює `account/info` і `tanks/stats` з різних кешів. Щохвилини для кожного гравця виконується таке:
+Wargaming serves `account/info` and `tanks/stats` from different caches. Every minute, for each player:
 
-1. `current` = `statistics.random.battles` з `account/info`. Якщо він не більший за `stored`, гравець не грав.
-2. Запитується `tanks/stats` (`extra=random`, лише потрібні `fields`), і рахується різниця зі знімком. `found` = сума приростів боїв по танках.
-3. Кожна ненульова різниця по танку стає записом. `stored` збільшується на `found`.
-4. Якщо `current > stored + found`, частина боїв ще не з'явилася в `tanks/stats`. Тоді виставляється `pending_since`, і наступна хвилина пробує знову. Через 15 хв лічильник приймається як є, а в `events` пишеться `unexplained_battles`.
+1. `current` = `statistics.random.battles` from `account/info`. If it is not greater than `stored`, the player hasn't played.
+2. `tanks/stats` is requested (`extra=random`, only the needed `fields`) and diffed against the snapshot. `found` = the sum of per-tank battle increases.
+3. Every non-zero per-tank diff becomes a record. `stored` grows by `found`.
+4. If `current > stored + found`, some battles haven't reached `tanks/stats` yet. `pending_since` is set and the next minute tries again. After 15 minutes the counter is accepted as is, and `unexplained_battles` is written to `events`.
 
-Час запису дорівнює `last_battle_time` акаунта. Крім нього зберігаються `acct_seen_at` (коли `account/info` показав бій) і `detected_at` (коли `tanks/stats` його пояснив). З цих полів `/api/status` рахує затримки WG API.
+A record's time is the account's `last_battle_time`. The Worker also stores `acct_seen_at` (when `account/info` showed the battle) and `detected_at` (when `tanks/stats` explained it). `/api/status` uses them to measure Wargaming API delays.
 
-## Майбутній мод клієнта (зараз не реалізовано)
+## Static data for the services
 
-Схема бази вже готова, міграція не знадобиться:
+The services tab runs entirely in the browser:
 
-- `records.source` ('api' | 'mod') і `records.arena_unique_id`, унікальний індекс `(arena_unique_id, account_id)`;
-- `players.mod_token_hash` (токен гравця) і `players.mod_last_seen`;
+- poliroid.me (CORS-enabled) for mark of excellence and Ace Tanker thresholds;
+- the Wargaming API with the public frontend application_id for player tanks, marks and mastery;
+- `docs/data/pm3.json` and `docs/data/roles.json`, produced by [`scripts/extract-pm3.py`](scripts/extract-pm3.py) from a local game client. The public API only exposes the first personal missions campaign, so Sector 3 and Fossa conditions and vehicle roles come from the client's packed XML and Ukrainian `.mo` localisation. The script matches each localised condition text to its condition node and substitutes the values (damage, distance, time limit, number of vehicles).
+
+## Future client mod (not implemented yet)
+
+The database schema is ready, so no migration will be needed:
+
+- `records.source` ('api' | 'mod') and `records.arena_unique_id`, unique index `(arena_unique_id, account_id)`;
+- `players.mod_token_hash` (player token) and `players.mod_last_seen`;
 - `records.status` ('final' | 'pending');
-- маршрут `POST /battle` зарезервовано (зараз повертає 501).
+- route `POST /battle` is reserved (currently returns 501).
 
-План:
+Plan:
 
-1. **`POST /battle`** від мода: `{arenaUniqueID, account_id, tank_id, win, damage, spotted, frags, def, survived, xp, battle_time}` з токеном гравця. Вставка `INSERT … ON CONFLICT(arena_unique_id, account_id) DO NOTHING`, тож повторне надсилання безпечне. Оновлюється `mod_last_seen`.
-2. **Звіряння в cron.** Для кожного танка з приростом `d` з API віднімаються бої від мода на цьому танку з `ts` після попереднього знімка, ще не «поглинуті» (позначка `reconciled_at`). Якщо мод повністю пояснює `d`, запис із API не створюється. Якщо `d` більший, записується лише лишок (сума мінус статистика боїв від мода).
-3. **Очікування мода** лише для гравців, у яких `mod_last_seen` не старший за добу. Запис із API створюється зі `status='pending'` і стає `final` через 15 хв, якщо мод нічого не надіслав. Для решти гравців записи одразу `final`.
-4. **Пізній бій від мода.** Якщо бій прийшов після того, як запис з API уже `final`: при `battles = 1` на тому ж танку запис із API видаляється (його замінює точний бій від мода). При `battles > 1` запис зменшується на статистику бою від мода, а бій від мода вставляється окремо.
+1. **`POST /battle`** from the mod: `{arenaUniqueID, account_id, tank_id, win, damage, spotted, frags, def, survived, xp, battle_time}` with the player's token. Inserted with `INSERT … ON CONFLICT(arena_unique_id, account_id) DO NOTHING`, so resending is safe. Updates `mod_last_seen`.
+2. **Reconciliation in cron.** For each tank with an API increase `d`, subtract the mod's battles on that tank with `ts` after the previous snapshot that haven't been "absorbed" yet (`reconciled_at`). If the mod fully explains `d`, no API record is created. If `d` is larger, only the remainder is recorded (the sum minus the mod's battle stats).
+3. **Waiting for the mod** only for players whose `mod_last_seen` is less than a day old. The API record is created with `status='pending'` and becomes `final` after 15 minutes if the mod sent nothing. For other players records are `final` right away.
+4. **Late battle from the mod.** If a battle arrives after the API record is already `final`: with `battles = 1` on the same tank the API record is deleted (the exact battle from the mod replaces it). With `battles > 1` the record is reduced by the mod's battle stats and the mod's battle is inserted separately.
 
-Сайт читає лише `status='final'`, тож очікувальні записи не впливають на статистику.
+The site reads only `status='final'`, so pending records don't affect the stats.

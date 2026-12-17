@@ -123,7 +123,7 @@ export function countUp(root, dur = 900) {
 
 export function wn8Html(v, title = '', cls = '') {
   const b = wn8Band(v);
-  if (!b) return `<span class="wn8 none ${cls}" title="${esc(title || 'Немає expected values')}">—</span>`;
+  if (!b) return `<span class="wn8 none ${cls}" title="${esc(title || 'Для цього танка WN8 не рахується')}">—</span>`;
   return `<span class="wn8 ${cls}" style="--c:${b.color}" title="${esc(title || b.label)}">${num(v)}</span>`;
 }
 

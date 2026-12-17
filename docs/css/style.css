@@ -479,6 +479,16 @@ a.tank:hover .tn { text-decoration: underline; text-decoration-color: rgba(242,1
 .pm-n { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-weight: 800; font-size: 13px; background: rgba(74,146,183,.18); color: #9fd2ee; border: 1px solid rgba(74,146,183,.35); }
 .pm-c { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 22px; margin-top: 12px; font-size: 13.5px; color: #d4d9e1; line-height: 1.55; }
 .pm-k { display: block; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin-bottom: 3px; }
+.tag.gold { color: #1b1406; background: linear-gradient(135deg, var(--gold), var(--gold2)); border-color: transparent; }
+.pm-and { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.pm-and li::marker { color: var(--gold); }
+.pm-or { display: grid; gap: 6px; }
+.pm-or > div { padding: 8px 12px; border-radius: 12px; background: var(--surface2, rgba(255,255,255,.03)); border: 1px solid var(--line); }
+.pm-orsep { justify-self: start; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gold); padding: 0 4px; }
+.pm-or .pm-and { padding-left: 16px; }
+.pm-note { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.pm-note svg { width: 14px; height: 14px; flex: none; color: var(--gold); }
+.pm-op .pm-or > div { padding: 5px 10px; }
 .pm-t { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pm-t .chip { padding: 4px 6px 4px 6px; gap: 8px; }
 .pm-t .chip .wn8 { font-size: 11.5px; padding: 1px 6px; min-width: 40px; }

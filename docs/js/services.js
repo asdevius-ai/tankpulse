@@ -1,5 +1,6 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
-// Thresholds come from poliroid.me (EU data, CORS-enabled API); missions and player data from the Wargaming API.
+// Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
+// Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
 import { summarize } from './wn8.js';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
@@ -319,11 +320,11 @@ export function viewServices() {
   const cards = [
     ['#/marks', 'marks', 'Позначки на стволі', 'Скільки сумарної шкоди потрібно для 1, 2 і 3 позначок на будь-якому танку.', 'linear-gradient(135deg,#f2c25e,#b5651d)'],
     ['#/mastery', 'medal', 'Знак класності «Майстер»', 'Скільки досвіду за бій потрібно для III, II, I ступеня і «Майстра».', 'linear-gradient(135deg,#83579d,#3b2a6b)'],
-    ['#/pm', 'flag', 'Танки для ЛБЗ', 'Умови особистих бойових завдань і ваші танки, на яких їх зручно виконувати.', 'linear-gradient(135deg,#4a92b7,#1f4e79)'],
+    ['#/pm', 'flag', 'Танки для ЛБЗ', 'Сектор 3 (Windhund, Dravec, Black Rock), Fossa і перша кампанія: умови та ваші танки під кожне завдання.', 'linear-gradient(135deg,#4a92b7,#1f4e79)'],
     ['#/tank', 'tank', 'Довідка по танку', 'Позначки, «Майстер», очікувані значення WN8, ЛБЗ і відео KorbenDallas.', 'linear-gradient(135deg,#6d9521,#2f5a1b)'],
   ];
   app.innerHTML = `
-    <div class="page-head rise"><div><div class="eyebrow">${icon('grid')}Інструменти · сервер EU</div><h1>Сервіси</h1><div class="sub">Корисні довідники для World of Tanks EU. Дані — для європейського сервера.</div></div><div id="ts" style="min-width:min(360px,100%)"></div></div>
+    <div class="page-head rise"><div><div class="eyebrow">${icon('grid')}Інструменти · сервер EU</div><h1>Сервіси</h1><div class="sub">Корисні довідники для World of Tanks, європейський сервер.</div></div><div id="ts" style="min-width:min(360px,100%)"></div></div>
     <div class="svc-grid">
       ${cards
         .map(
@@ -337,8 +338,8 @@ export function viewServices() {
         .join('')}
       <div class="svc off rise" style="--g:linear-gradient(135deg,#4b5563,#1f2937);--i:5">
         <span class="svc-ico">${icon('coins')}</span>
-        <b>Як фармить танк <span class="tag">Згодом</span></b>
-        <span class="svc-d">Wargaming не публікує дохід у кредитах за бій, тому чесних даних для EU немає. З’явиться разом із модом трекера.</span>
+        <b>Як фармить танк <span class="tag">Скоро</span></b>
+        <span class="svc-d">Скільки кредитів у середньому приносить бій на кожному танку.</span>
         <span class="svc-bg">${icon('coins')}</span>
       </div>
     </div>`;
@@ -456,82 +457,186 @@ export async function viewThresholds(kind, view) {
 
 // --------------------------------------------------- personal missions -----
 
-const pmSel = { op: Number(localStorage.getItem('pmOp') || 0), cls: localStorage.getItem('pmCls') || 'lightTank' };
+/** Sector 3 (Windhund, Dravec, Black Rock) + Fossa: conditions in Ukrainian, taken from the game client. */
+const pm3Data = () => cached('pm3-v2', 24 * 3600e3, () => ctx.getJson('data/pm3.json'));
+/** { tank_id: 'HT_break' | 'MT_sniper' | 'SPG' | … } — vehicle roles from the game client. */
+const rolesData = () => cached('roles-v1', 24 * 3600e3, () => ctx.getJson('data/roles.json'));
+
+const CATS = [
+  ['assault', 'Авангард', 'ТТ, СТ і ПТ-САУ з роллю «Прорив», «Штурмовий» або «Універсальний»'],
+  ['sniper', 'Засідка', 'ТТ, СТ і ПТ-САУ з роллю «Снайпер» або «Підтримка»'],
+  ['support', 'Підтримка', 'усі ЛТ і САУ'],
+];
+const catName = (k) => CATS.find((c) => c[0] === k)?.[1] || k;
+const ROLE_NAMES = { break: 'Прорив', assault: 'Штурмовий', universal: 'Універсальний', sniper: 'Снайпер', support: 'Підтримка', scout: 'Розвідник' };
+export const roleName = (r) => (r ? ROLE_NAMES[r.split('_')[1]] || '' : '');
+
+/** Which Sector 3 / Fossa series a vehicle counts for, or null. */
+function pmCat(id, roles) {
+  const v = ctx.state.veh[id];
+  if (!v) return null;
+  if (v.c === 'lightTank' || v.c === 'SPG') return 'support';
+  const r = roles?.[id]?.split('_')[1];
+  if (['break', 'assault', 'universal'].includes(r)) return 'assault';
+  if (['sniper', 'support'].includes(r)) return 'sniper';
+  return null;
+}
+
+function condHtml(c) {
+  if (typeof c === 'string') return esc(c);
+  if (c.items.length === 1) return condHtml(c.items[0]);
+  if (c.op === 'or') return `<div class="pm-or">${c.items.map((x) => `<div>${condHtml(x)}</div>`).join('<span class="pm-orsep">або</span>')}</div>`;
+  return `<ul class="pm-and">${c.items.map((x) => `<li>${condHtml(x)}</li>`).join('')}</ul>`;
+}
+
+const CAMPS = [
+  ['s3', 'Сектор 3'],
+  ['fossa', 'Fossa'],
+  ['pm1', 'Довгоочікуване підкріплення'],
+];
+const pmSel = {
+  camp: localStorage.getItem('pmCamp') || 's3',
+  op: Number(localStorage.getItem('pmOp3') || 8),
+  cat: localStorage.getItem('pmCat') || 'assault',
+  op1: Number(localStorage.getItem('pmOp') || 0),
+  cls: localStorage.getItem('pmCls') || 'lightTank',
+};
+const remember = (k, v) => localStorage.setItem(k, v);
 
 export async function viewPm(view) {
   const { app, state } = ctx;
   app.innerHTML = `${crumb('#/services', 'Сервіси')}
-    <div class="page-head rise"><div><div class="eyebrow">${icon('flag')}Особисті бойові завдання · EU</div><h1>Танки для ЛБЗ</h1>
-    <div class="sub">Умови кожного завдання і ваші танки, які під нього підходять за класом і рівнем. Текст умов — англійською: Wargaming API не віддає українську.</div></div></div>`;
+    <div class="page-head rise"><div><div class="eyebrow">${icon('flag')}Особисті бойові завдання</div><h1>Танки для ЛБЗ</h1>
+    <div class="sub">Умови кожного завдання і ваші танки, на яких його можна виконати.</div></div></div>`;
   app.append(playerPicker(() => load()));
   const out = document.createElement('div');
   out.style.marginTop = '16px';
   app.append(out);
 
-  let pm;
+  let pm3;
+  let roles;
+  let pm1 = null;
   let mine = null;
-  const draw = () => {
-    const camp = pm[0];
-    if (!camp) {
-      out.innerHTML = errBox('Wargaming API не повернув жодної кампанії ЛБЗ.');
-      return;
-    }
-    const op = camp.ops.find((o) => o.id === pmSel.op) || camp.ops[0];
-    pmSel.op = op.id;
-    const missions = op.missions.filter((m) => m.cls === pmSel.cls);
+  const veh = state.veh;
+  const played = () => (mine ? Object.values(mine).filter((t) => t.battles > 0 && veh[t.tank_id]) : []);
+  const rank = (list) =>
+    list
+      .map((t) => ({ t, wn8: summarize([t], state.ev).wn8 }))
+      .sort((a, b) => (b.wn8 ?? -1) - (a.wn8 ?? -1) || b.t.battles - a.t.battles);
+  const tanksHtml = (el, emptyText) =>
+    `<div class="pm-t">${
+      el.length
+        ? el
+            .slice(0, 6)
+            .map((x) => `<a class="chip" href="#/tank/${x.t.tank_id}">${tankHtml(veh, x.t.tank_id, false)}${x.wn8 != null ? wn8Html(x.wn8) : ''}</a>`)
+            .join('') + (el.length > 6 ? `<span class="faint small">ще ${el.length - 6}</span>` : '')
+        : `<span class="faint small">${emptyText}</span>`
+    }</div>`;
+
+  const drawNew = (body) => {
+    const ops = pm3.ops.filter((o) => (pmSel.camp === 'fossa' ? o.campaign === 'Fossa' : o.campaign !== 'Fossa'));
+    const op = ops.find((o) => o.id === pmSel.op) || ops[0];
+    if (pmSel.camp === 's3') pmSel.op = op.id;
+    const missions = op.missions.filter((m) => m.cat === pmSel.cat);
     const picked = getPicked();
-    const veh = state.veh;
-    const eligible = (m) => {
-      if (!mine) return [];
-      return Object.values(mine)
-        .filter((t) => t.battles > 0 && veh[t.tank_id] && veh[t.tank_id].c === m.cls && veh[t.tank_id].t >= m.min && veh[t.tank_id].t <= m.max)
-        .map((t) => ({ t, wn8: summarize([t], state.ev).wn8 }))
-        .sort((a, b) => (b.wn8 ?? -1) - (a.wn8 ?? -1) || b.t.battles - a.t.battles);
-    };
-    out.innerHTML = `
-      <div class="toolbar rise" style="--i:2">
-        ${segHtml('pop', camp.ops.map((o) => [o.id, esc(o.name)]), op.id)}
-        ${segHtml('pcl', CLASSES, pmSel.cls)}
+    const mineCat = rank(played().filter((t) => pmCat(t.tank_id, roles) === pmSel.cat));
+    const cat = CATS.find((c) => c[0] === pmSel.cat);
+    body.innerHTML = `
+      <div class="toolbar rise" style="--i:3">
+        ${pmSel.camp === 's3' ? segHtml('pop', ops.map((o) => [o.id, esc(o.name)]), op.id) : ''}
+        ${segHtml('pcat', CATS.map(([k, l]) => [k, l]), pmSel.cat)}
       </div>
-      <div class="src" style="margin:10px 2px 14px">${icon('info')}<span>Кампанія «${esc(camp.name)}» — єдина, яку віддає Wargaming API. Нагорода операції: ${esc(op.name)}.${picked ? ' Танки — ті, на яких гравець грав у випадкових боях: що зараз у гаражі, WG без входу не показує.' : ' Оберіть гравця вгорі, щоб побачити, на яких його танках виконувати завдання.'}</span></div>
+      <div class="src" style="margin:10px 2px 14px">${icon('info')}<span>${esc(op.descr)} Техніка ${tierRoman(op.min)}–${tierRoman(op.max)} рівнів. «${cat[1]}» — ${cat[2]}.${
+        picked ? '' : ' Оберіть гравця вгорі, щоб побачити, на яких його танках виконувати завдання.'
+      }</span></div>
       <div class="pm-list">${missions
         .map((m, i) => {
-          const el = eligible(m);
+          const el = mineCat.filter((x) => veh[x.t.tank_id].t >= m.min && veh[x.t.tank_id].t <= m.max);
           return `<div class="pm rise" style="--i:${Math.min(i, 10)}">
-            <div class="pm-h"><span class="pm-n">${i + 1}</span><b>${esc(m.name.replace(/^[A-Z]+-\d+:\s*/, ''))}</b><span class="tag">${tierRoman(m.min)}–${tierRoman(m.max)} рів.</span></div>
-            <div class="pm-c"><div><span class="pm-k">Основна умова</span>${esc(m.main).replace(/\n/g, '<br>')}</div>${m.hon ? `<div><span class="pm-k">З відзнакою</span>${esc(m.hon).replace(/\n/g, '<br>')}</div>` : ''}</div>
-            ${
-              picked
-                ? `<div class="pm-t">${
-                    el.length
-                      ? el
-                          .slice(0, 6)
-                          .map((x) => `<a class="chip" href="#/tank/${x.t.tank_id}">${tankHtml(veh, x.t.tank_id, false)}${x.wn8 != null ? wn8Html(x.wn8) : ''}</a>`)
-                          .join('') + (el.length > 6 ? `<span class="faint small">ще ${el.length - 6}</span>` : '')
-                      : '<span class="faint small">Немає зіграних танків цього класу потрібного рівня</span>'
-                  }</div>`
-                : ''
-            }
+            <div class="pm-h"><span class="pm-n">${m.n}</span><b>${esc(m.name)}</b>${m.final ? '<span class="tag warn">фінальне</span>' : ''}<span class="tag">${tierRoman(m.min)}–${tierRoman(m.max)} рів.</span>${m.pts ? `<span class="tag gold">+${m.pts} очок</span>` : ''}</div>
+            <div class="pm-c"><div>${condHtml(m.cond)}${m.note ? `<div class="pm-note">${icon('info')}${esc(m.note)}</div>` : ''}</div></div>
+            ${picked ? tanksHtml(el, 'Немає зіграних танків, що підходять під цю серію') : ''}
           </div>`;
         })
         .join('')}</div>`;
-    countUp(out);
-    bindSeg(out, 'pop', (v) => {
-      pmSel.op = Number(v);
-      localStorage.setItem('pmOp', v);
+    if (pmSel.camp === 's3')
+      bindSeg(body, 'pop', (v) => {
+        pmSel.op = Number(v);
+        remember('pmOp3', v);
+        draw();
+      });
+    bindSeg(body, 'pcat', (v) => {
+      pmSel.cat = v;
+      remember('pmCat', v);
       draw();
     });
-    bindSeg(out, 'pcl', (v) => {
+  };
+
+  const drawOld = (body) => {
+    const camp = pm1?.[0];
+    if (!camp) {
+      body.innerHTML = `<div class="empty-state"><p class="muted">Не вдалося завантажити цю кампанію. Спробуйте пізніше.</p></div>`;
+      return;
+    }
+    const op = camp.ops.find((o) => o.id === pmSel.op1) || camp.ops[0];
+    pmSel.op1 = op.id;
+    const missions = op.missions.filter((m) => m.cls === pmSel.cls);
+    const picked = getPicked();
+    body.innerHTML = `
+      <div class="toolbar rise" style="--i:3">
+        ${segHtml('pop', camp.ops.map((o) => [o.id, esc(o.name)]), op.id)}
+        ${segHtml('pcl', CLASSES, pmSel.cls)}
+      </div>
+      <div class="src" style="margin:10px 2px 14px">${icon('info')}<span>Перша кампанія ЛБЗ. Умови цієї кампанії доступні лише англійською.${picked ? '' : ' Оберіть гравця вгорі, щоб побачити, на яких його танках виконувати завдання.'}</span></div>
+      <div class="pm-list">${missions
+        .map((m, i) => {
+          const el = rank(played().filter((t) => veh[t.tank_id].c === m.cls && veh[t.tank_id].t >= m.min && veh[t.tank_id].t <= m.max));
+          return `<div class="pm rise" style="--i:${Math.min(i, 10)}">
+            <div class="pm-h"><span class="pm-n">${i + 1}</span><b>${esc(m.name.replace(/^[A-Z]+-\d+:\s*/, ''))}</b><span class="tag">${tierRoman(m.min)}–${tierRoman(m.max)} рів.</span></div>
+            <div class="pm-c"><div><span class="pm-k">Основна умова</span>${esc(m.main).replace(/\n/g, '<br>')}</div>${m.hon ? `<div><span class="pm-k">З відзнакою</span>${esc(m.hon).replace(/\n/g, '<br>')}</div>` : ''}</div>
+            ${picked ? tanksHtml(el, 'Немає зіграних танків цього класу потрібного рівня') : ''}
+          </div>`;
+        })
+        .join('')}</div>`;
+    bindSeg(body, 'pop', (v) => {
+      pmSel.op1 = Number(v);
+      remember('pmOp', v);
+      draw();
+    });
+    bindSeg(body, 'pcl', (v) => {
       pmSel.cls = v;
-      localStorage.setItem('pmCls', v);
+      remember('pmCls', v);
       draw();
     });
+  };
+
+  const draw = () => {
+    out.innerHTML = `<div class="toolbar rise" style="--i:2">${segHtml('pcamp', CAMPS, pmSel.camp)}</div><div id="pmb"></div>`;
+    bindSeg(out, 'pcamp', async (v) => {
+      pmSel.camp = v;
+      remember('pmCamp', v);
+      if (v === 'pm1' && !pm1) {
+        out.querySelector('#pmb').innerHTML = `${'<div class="sk" style="height:130px;border-radius:16px;margin-top:12px"></div>'.repeat(3)}`;
+        pm1 = await pmData().catch(() => []);
+        if (view !== state.view) return;
+      }
+      draw();
+    });
+    const body = out.querySelector('#pmb');
+    if (pmSel.camp === 'pm1') drawOld(body);
+    else drawNew(body);
+    countUp(out);
   };
   async function load() {
     out.innerHTML = `<div class="sk" style="height:56px;border-radius:16px"></div>${'<div class="sk" style="height:130px;border-radius:16px;margin-top:12px"></div>'.repeat(4)}`;
     try {
       const picked = getPicked();
-      [pm, mine] = await Promise.all([pmData(), picked ? playerTanks(picked.id) : null]);
+      [pm3, roles, mine, pm1] = await Promise.all([
+        pm3Data(),
+        rolesData(),
+        picked ? playerTanks(picked.id) : null,
+        pmSel.camp === 'pm1' ? pmData().catch(() => []) : pm1,
+      ]);
     } catch (e) {
       if (view !== state.view) return;
       out.innerHTML = errBox(e);
@@ -563,7 +668,7 @@ export async function viewTank(id, view) {
     <div class="panel hero tank-hero rise" style="--c:${v.p ? '#f2c25e' : '#4a92b7'}">
       <div>
         <div class="hero-id"><span class="tier-xl">${tierRoman(v.t)}</span><div style="min-width:0"><h1 class="${v.p ? 'prem' : ''}">${esc(v.fn || v.n)}</h1>
-          <div class="hero-meta"><span><span class="cls">${classGlyph(v.c)}</span>${esc(className(v.c))}</span><span>${esc(nationName(v.na))}</span><span>${v.t} рівень</span>${v.p ? '<span class="tag warn">преміум</span>' : ''}</div></div></div>
+          <div class="hero-meta"><span><span class="cls">${classGlyph(v.c)}</span>${esc(className(v.c))}</span><span>${esc(nationName(v.na))}</span><span>${v.t} рівень</span><span id="trole" hidden></span>${v.p ? '<span class="tag warn">преміум</span>' : ''}</div></div></div>
         <div class="hero-actions"><div id="ts" style="min-width:min(320px,100%)"></div></div>
       </div>
       <div class="tank-img" id="timg"></div>
@@ -575,12 +680,12 @@ export async function viewTank(id, view) {
       <div class="panel rise" style="--i:4"><div class="section-head"><h2>${icon('target')}Очікувані значення WN8</h2></div><div id="tev"></div></div>
       <div class="panel rise korben" style="--i:5">
         <div class="section-head"><h2>${icon('play')}KorbenDallas про цей танк</h2></div>
-        <p class="muted small" style="margin:0 0 14px">Готових збірок у відкритому вигляді KorbenDallas не публікує, тому тут — пошук його відео про ${esc(v.n)}. Якщо в ролику гра на «Мир танков», обладнання й польова модернізація можуть відрізнятися від EU.</p>
+        <p class="muted small" style="margin:0 0 14px">Відео KorbenDallas (сервер EU) про ${esc(v.n)}: обладнання, польова модернізація і як на ньому грати.</p>
         <a class="btn gold" href="${korben}" target="_blank" rel="noopener">${icon('ext')}Шукати відео на YouTube</a>
       </div>
     </div>
     <div class="section rise" style="--i:6"><div class="section-head"><h2>${icon('flag')}ЛБЗ, для яких підходить</h2></div><div id="tpm"><div class="sk" style="height:120px;border-radius:18px"></div></div></div>
-    <div class="src" style="margin-top:18px">${icon('info')}<span>Пороги позначок і знаків — <a href="${POLI}/" target="_blank" rel="noopener">poliroid.me</a> (EU); ЛБЗ, зображення й статистика — Wargaming API.</span></div>`;
+    <div class="src" style="margin-top:18px">${icon('info')}<span>Пороги позначок і знаків — за даними <a href="${POLI}/" target="_blank" rel="noopener">poliroid.me</a>, сервер EU.</span></div>`;
   app.querySelector('#ts').append(tankSearch('Інший танк…'));
 
   // Expected values
@@ -595,7 +700,7 @@ export async function viewTank(id, view) {
       ]
         .map(([k, x]) => `<div><span>${k}</span><b>${x}</b></div>`)
         .join('')}</div><p class="faint small" style="margin:10px 0 0">Показники середнього гравця на цьому танку. Якщо всі ваші показники дорівнюють очікуваним, WN8 ≈ 1565.</p>`
-    : '<p class="muted">Для цього танка немає expected values — він не входить у WN8.</p>';
+    : '<p class="muted">Для цього танка WN8 не рахується.</p>';
 
   // Image from the official API (https).
   ctx
@@ -612,10 +717,12 @@ export async function viewTank(id, view) {
       .join('')}</div>`;
 
   const picked = getPicked();
-  const [mk, ms, pm, mine] = await Promise.all([
+  const [mk, ms, pm, pm3, roles, mine] = await Promise.all([
     marksData().catch((e) => e),
     masteryData().catch((e) => e),
-    pmData().catch((e) => e),
+    pmData().catch(() => []),
+    pm3Data().catch(() => null),
+    rolesData().catch(() => ({})),
     picked ? playerTanks(picked.id).catch(() => null) : null,
   ]);
   if (view !== state.view) return;
@@ -646,23 +753,36 @@ export async function viewTank(id, view) {
     countUp(box);
   }
 
-  const tpm = app.querySelector('#tpm');
-  if (pm instanceof Error) tpm.innerHTML = errBox(pm);
-  else {
-    const rows = [];
-    for (const c of pm)
-      for (const o of c.ops) {
-        const ms2 = o.missions.filter((m) => m.cls === v.c && v.t >= m.min && v.t <= m.max);
-        if (ms2.length) rows.push({ o, ms: ms2 });
-      }
-    tpm.innerHTML = rows.length
-      ? `<div class="pm-ops">${rows
-          .map(
-            ({ o, ms: list }) => `<details class="panel pm-op"><summary><b>${esc(o.name)}</b><span class="tag">${list.length} з 15</span>${icon('next', 'chev')}</summary>
-              <ol>${list.map((m) => `<li><b>${esc(m.name)}</b><div class="muted small">${esc(m.main).replace(/\n/g, '<br>')}</div></li>`).join('')}</ol></details>`,
-          )
-          .join('')}</div><p class="faint small">Перша кампанія ЛБЗ (дані Wargaming API). Перевірка — за класом і рівнем танка.</p>`
-      : '<p class="muted">Цей танк не підходить для завдань першої кампанії ЛБЗ за класом або рівнем.</p>';
+  const role = roleName(roles[id]);
+  if (role) {
+    const tr = app.querySelector('#trole');
+    tr.textContent = `роль: ${role}`;
+    tr.hidden = false;
   }
+
+  const tpm = app.querySelector('#tpm');
+  const groups = [];
+  const cat = pmCat(id, roles);
+  if (pm3 && cat)
+    for (const o of pm3.ops) {
+      const list = o.missions.filter((m) => m.cat === cat && v.t >= m.min && v.t <= m.max);
+      if (list.length)
+        groups.push(
+          `<details class="panel pm-op"><summary><b>${esc(o.campaign === 'Fossa' ? 'Fossa' : `Сектор 3 · ${o.name}`)}</b><span class="tag">${catName(cat)} · ${list.length}</span>${icon('next', 'chev')}</summary>
+            <ol>${list.map((m) => `<li><b>${esc(m.name)}</b><div class="muted small">${condHtml(m.cond)}${m.note ? `<div class="pm-note">${esc(m.note)}</div>` : ''}</div></li>`).join('')}</ol></details>`,
+        );
+    }
+  for (const c of pm || [])
+    for (const o of c.ops) {
+      const list = o.missions.filter((m) => m.cls === v.c && v.t >= m.min && v.t <= m.max);
+      if (list.length)
+        groups.push(
+          `<details class="panel pm-op"><summary><b>${esc(o.name)}</b><span class="tag">${list.length} з 15 · англ.</span>${icon('next', 'chev')}</summary>
+            <ol>${list.map((m) => `<li><b>${esc(m.name)}</b><div class="muted small">${esc(m.main).replace(/\n/g, '<br>')}</div></li>`).join('')}</ol></details>`,
+        );
+    }
+  tpm.innerHTML = groups.length
+    ? `<div class="pm-ops">${groups.join('')}</div>`
+    : '<p class="muted">Цей танк не підходить для особистих бойових завдань.</p>';
   countUp(app);
 }
