@@ -2,7 +2,7 @@
 з локально встановленого клієнта World of Tanks EU, а також ролі техніки.
 
 Запуск:  python -I scripts/extract-pm3.py "C:/Games/World_of_Tanks_EU"
-Результат: docs/data/pm3.json і docs/data/roles.json
+Результат: docs/data/pm3.json, docs/data/roles.json і docs/data/vclass.json
 """
 import base64, gettext, io, json, os, re, struct, sys, zipfile
 from itertools import permutations
@@ -320,9 +320,24 @@ def main():
     with open(os.path.join(OUT, 'roles.json'), 'w', encoding='utf8') as f:
         json.dump(roles, f, separators=(',', ':'), sort_keys=True)
 
+    # Vehicle kinds the Wargaming API can't tell apart: collector vehicles (tag collectorVehicle; the API
+    # reports them as regular) and premium vehicles given as personal-mission rewards (the API calls them premium).
+    collector = []
+    for idx, nat in enumerate(NATIONS):
+        for v in unpack(z.read('scripts/item_defs/vehicles/%s/list.xml' % nat)):
+            t, i = v.find('tags'), v.find('id')
+            if t is not None and i is not None and 'collectorVehicle' in (t.text or '').split():
+                collector.append((int(i.text) << 8) | (idx << 4) | 1)
+    with open(os.path.join(OUT, 'vclass.json'), 'w', encoding='utf8') as f:
+        json.dump({'collector': sorted(collector), 'reward': PM_REWARD_TANKS}, f, separators=(',', ':'))
+
     print('ops:', [(o['name'], len(o['missions'])) for o in out_ops], 'roles:', len(roles))
     for p in problems:
         print('WARN', p)
+
+# Personal-mission reward tanks: StuG IV, T28 HTC, T 55A, Obj. 260 (campaign 1), Excalibur, Chimera,
+# Obj. 279 (e) (campaign 2), Windhund, Dravec, Black Rock (Sector 3), Fossa VM 68.
+PM_REWARD_TANKS = [60689, 56609, 60945, 58369, 57681, 57425, 46849, 30993, 7281, 67361, 66577]
 
 def client_version():
     try:

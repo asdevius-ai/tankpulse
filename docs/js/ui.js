@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=mxs2u53w';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=mxs369pt';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -195,12 +195,22 @@ export const nationName = (n) => NATION[n] || n || '';
 export const classGlyph = (c) => `<svg viewBox="0 0 12 12" aria-hidden="true">${CLS_GLYPH[c] || ''}</svg>`;
 
 /** Tank label; links to the tank page unless link=false. */
+/** What kind of vehicle it is: { label, cls } for premium, PM reward and collector vehicles, else null. */
+export function vehKind(v) {
+  if (!v) return null;
+  if (v.k === 'c') return { label: 'колекційний', cls: 'coll' };
+  if (v.k === 'r') return { label: 'нагорода ЛБЗ', cls: 'prem' };
+  if (v.p) return { label: 'преміум', cls: 'prem' };
+  return null;
+}
+
 export function tankHtml(veh, id, link = true) {
   const v = veh[id];
   const tag = link ? 'a' : 'span';
   const href = link ? ` href="#/tank/${esc(id)}"` : '';
   if (!v) return `<${tag} class="tank"${href}><span class="tier-b">?</span><span class="muted">Танк #${esc(id)}</span></${tag}>`;
-  return `<${tag} class="tank"${href} title="${esc(v.fn || v.n)} · ${esc(className(v.c))}${v.p ? ' · преміум' : ''}"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><span class="tn ${v.p ? 'prem' : ''}">${esc(v.n)}</span></${tag}>`;
+  const k = vehKind(v);
+  return `<${tag} class="tank"${href} title="${esc(v.fn || v.n)} · ${esc(className(v.c))}${k ? ` · ${k.label}` : ''}"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><span class="tn ${k?.cls || ''}">${esc(v.n)}</span></${tag}>`;
 }
 
 /** Marks of excellence on a gun: 0..3 bars. */

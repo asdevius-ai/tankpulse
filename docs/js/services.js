@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxs2u53w';
+import { summarize } from './wn8.js?v=mxs369pt';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
-  placeIndicator, sortableTable, tankHtml, tierRoman, wn8Html,
-} from './ui.js?v=mxs2u53w';
+  placeIndicator, sortableTable, tankHtml, tierRoman, vehKind, wn8Html,
+} from './ui.js?v=mxs369pt';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -757,7 +757,7 @@ const popCard = (id, sub, img) => {
   if (!v) return '';
   return `<a class="pop-card" href="#/tank/${id}">
     <span class="pop-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : icon('tank')}</span>
-    <span class="pop-name"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><b class="${v.p ? 'prem' : ''}">${esc(v.n)}</b></span>
+    <span class="pop-name"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><b class="${vehKind(v)?.cls || ''}">${esc(v.n)}</b></span>
     <span class="pop-sub">${sub}</span>
   </a>`;
 };
@@ -765,9 +765,10 @@ const popCard = (id, sub, img) => {
 /** Under the tank search: what the friends play most, and KorbenDallas' latest reviews. */
 async function popularTanks(view) {
   const { state } = ctx;
-  const [agg, kd] = await Promise.all([
+  const [agg, kd, pop] = await Promise.all([
     cached('rec-all', 5 * 60e3, () => ctx.api('/api/aggregate', { from: 0, to: 2 ** 31 })).catch(() => null),
     korbenData().catch(() => null),
+    cached('popular-v1', 3 * 3600e3, () => ctx.getJson('data/popular.json')).catch(() => null),
   ]);
   const played = {};
   for (const p of agg?.players || [])
@@ -784,14 +785,18 @@ async function popularTanks(view) {
     .filter(([id, l]) => state.veh[id] && l[0]?.d)
     .sort((a, b) => b[1][0].d.localeCompare(a[1][0].d))
     .slice(0, 8);
-  if (!friends.length && !fresh.length) return;
-  const ids = [...new Set([...friends.map(([id]) => id), ...fresh.map(([id]) => id)])];
+  const eu = (pop?.top || []).filter(([id]) => state.veh[id]).slice(0, 8);
+  if (!friends.length && !eu.length && !fresh.length) return;
+  const ids = [...new Set([...friends.map(([id]) => id), ...eu.map(([id]) => String(id)), ...fresh.map(([id]) => id)])];
   const img = await tankIcons(ids).catch(() => ({}));
   if (view !== state.view) return;
   const box = ctx.app.querySelector('#pop');
   if (!box) return;
-  const sec = (title, ic, cards) =>
-    cards.length ? `<div class="section rise"><div class="section-head"><h2>${icon(ic)}${title}</h2></div><div class="pop-grid">${cards.join('')}</div></div>` : '';
+  const sec = (title, ic, cards, note = '') =>
+    cards.length
+      ? `<div class="section rise"><div class="section-head"><h2>${icon(ic)}${title}</h2>${note ? `<span class="small muted">${note}</span>` : ''}</div><div class="pop-grid">${cards.join('')}</div></div>`
+      : '';
+  const days = pop?.hours >= 36 ? `${Math.round(pop.hours / 24)} дн.` : `${pop?.hours} год`;
   box.innerHTML =
     sec(
       'Популярні в друзів',
@@ -800,6 +805,12 @@ async function popularTanks(view) {
         const top = Object.entries(e.who).sort((a, b) => b[1] - a[1])[0];
         return popCard(id, `${fmt0(e.b)} ${battlesWord(e.b)} · найбільше ${esc(top[0])}`, img[id]);
       }),
+    ) +
+    sec(
+      'Популярні на EU',
+      'chart',
+      eu.map(([id, b, share]) => popCard(id, `${fmtPct(share * 100)} усіх боїв`, img[id])),
+      eu.length ? `частка боїв за ${days} у ${fmt0(pop.players)} активних гравців` : '',
     ) +
     sec(
       'Свіжі огляди KorbenDallas',
@@ -825,10 +836,10 @@ export async function viewTank(id, view) {
   }
   const korben = `https://www.youtube.com/results?search_query=${encodeURIComponent(`KorbenDallas ${v.n}`)}`;
   app.innerHTML = `${crumb('#/tank', 'Інший танк')}
-    <div class="panel hero tank-hero rise" style="--c:${v.p ? '#f2c25e' : '#4a92b7'}">
+    <div class="panel hero tank-hero rise" style="--c:${v.k === 'c' ? '#8fb3d9' : v.p ? '#f2c25e' : '#4a92b7'}">
       <div>
-        <div class="hero-id"><span class="tier-xl">${tierRoman(v.t)}</span><div style="min-width:0"><h1 class="${v.p ? 'prem' : ''}">${esc(v.fn || v.n)}</h1>
-          <div class="hero-meta"><span><span class="cls">${classGlyph(v.c)}</span>${esc(className(v.c))}</span><span>${esc(nationName(v.na))}</span><span>${v.t} рівень</span><span id="trole" hidden></span>${v.p ? '<span class="tag warn">преміум</span>' : ''}</div></div></div>
+        <div class="hero-id"><span class="tier-xl">${tierRoman(v.t)}</span><div style="min-width:0"><h1 class="${vehKind(v)?.cls || ''}">${esc(v.fn || v.n)}</h1>
+          <div class="hero-meta"><span><span class="cls">${classGlyph(v.c)}</span>${esc(className(v.c))}</span><span>${esc(nationName(v.na))}</span><span>${v.t} рівень</span><span id="trole" hidden></span>${vehKind(v) ? `<span class="tag ${vehKind(v).cls === 'coll' ? 'coll' : 'warn'}">${vehKind(v).label}</span>` : ''}</div></div></div>
         <div class="hero-actions"><div id="ts" style="min-width:min(320px,100%)"></div></div>
       </div>
       <div class="tank-img" id="timg"></div>
@@ -877,6 +888,9 @@ export async function viewTank(id, view) {
       .join('')}</div>`;
 
   const picked = getPicked();
+  // Everyone whose stats we show on this tank: the tracked friends plus the player picked in "Сервіси".
+  const people = state.players.map((p) => ({ id: p.account_id, nick: p.nickname }));
+  if (picked && !people.some((p) => String(p.id) === String(picked.id))) people.push(picked);
   Promise.all([korbenData().catch(() => null), korbenBuilds().catch(() => null), eqIcons().catch(() => null)]).then(([k, b, ic]) => {
     if (view === state.view) app.querySelector('#tk').innerHTML = korbenHtml(k?.videos?.[id], b?.builds?.[id], v.n, ic);
   });
@@ -886,10 +900,9 @@ export async function viewTank(id, view) {
     pmData().catch(() => []),
     pm3Data().catch(() => null),
     rolesData().catch(() => ({})),
-    picked ? playerTanks(picked.id).catch(() => null) : null,
+    Promise.all(people.map((p) => playerTanks(p.id).catch(() => null))),
   ]);
   if (view !== state.view) return;
-  const me = mine?.[id];
 
   const tm = app.querySelector('#tm');
   if (mk instanceof Error) tm.innerHTML = errBox(mk);
@@ -901,19 +914,31 @@ export async function viewTank(id, view) {
   else if (!ms[id]) tx.innerHTML = '<p class="muted">Немає даних для цього танка.</p>';
   else tx.innerHTML = tierBlock(ms[id], ['III', 'II', 'I', 'Майстер']) + '<p class="faint small" style="margin:10px 0 0">Досвід за один бій.</p>';
 
-  if (picked) {
+  {
     const box = app.querySelector('#me');
-    if (me && me.battles > 0) {
-      const s = summarize([me], state.ev);
-      box.innerHTML = `<div class="cards" style="margin-bottom:18px">
-        <div class="card rise" style="--i:1"><div class="k">${avatar(picked.nick, 'sm')}${esc(picked.nick)}</div><div class="v">${wn8Html(s.wn8)}</div><div class="d">WN8 на цьому танку</div></div>
-        <div class="card rise" style="--i:2"><div class="k">${icon('battles')}Боїв</div><div class="v">${num(me.battles)}</div><div class="d">вінрейт ${fmtPct(pct(me.wins, me.battles))}</div></div>
-        <div class="card rise" style="--i:3"><div class="k">${icon('flame')}Сер. урон</div><div class="v">${num(per(me.damage, me.battles))}</div><div class="d">без допомоги</div></div>
-        <div class="card rise" style="--i:4"><div class="k">${icon('marks')}Позначки</div><div class="v">${moeHtml(me.marks)}</div></div>
-        <div class="card rise" style="--i:5"><div class="k">${icon('medal')}Знак класності</div><div class="v">${masteryHtml(me.mastery)}</div></div>
-      </div>`;
-    } else box.innerHTML = `<div class="src" style="margin-bottom:16px">${icon('info')}<span>${esc(picked.nick)} не грав на цьому танку у випадкових боях.</span></div>`;
-    countUp(box);
+    const rows = people
+      .map((p, i) => ({ ...p, t: mine[i]?.[id] }))
+      .filter((r) => r.t && r.t.battles > 0)
+      .map((r) => ({ ...r, s: summarize([r.t], state.ev) }));
+    if (rows.length) {
+      box.innerHTML = `<div class="section rise" style="--i:1;margin-bottom:18px"><div class="section-head"><h2>${icon('users')}Хто грав на цьому танку</h2><span class="small muted">випадкові бої, уся статистика</span></div><div id="mett"></div></div>`;
+      sortableTable(
+        box.querySelector('#mett'),
+        [
+          { key: 'nick', label: 'Гравець', sort: (r) => r.nick, html: (r) => (state.players.some((p) => String(p.account_id) === String(r.id)) ? `<a class="cell-player" href="#/player/${r.id}">${avatar(r.nick, 'sm')}${esc(r.nick)}</a>` : `<span class="cell-player">${avatar(r.nick, 'sm')}${esc(r.nick)}</span>`) },
+          { key: 'wn8', label: 'WN8', cls: 'num', sort: (r) => r.s.wn8, html: (r) => wn8Html(r.s.wn8) },
+          { key: 'b', label: 'Боїв', cls: 'num', sort: (r) => r.t.battles, html: (r) => num(r.t.battles) },
+          { key: 'wr', label: 'Вінрейт', cls: 'num', sort: (r) => pct(r.t.wins, r.t.battles), html: (r) => fmtPct(pct(r.t.wins, r.t.battles)) },
+          { key: 'dmg', label: 'Сер. урон', cls: 'num', sort: (r) => per(r.t.damage, r.t.battles), html: (r) => num(per(r.t.damage, r.t.battles)) },
+          { key: 'mk', label: 'Позначки', sort: (r) => r.t.marks || 0, html: (r) => moeHtml(r.t.marks), hideSm: true },
+          { key: 'ms', label: 'Знак', sort: (r) => r.t.mastery || 0, html: (r) => masteryHtml(r.t.mastery), hideSm: true },
+        ],
+        rows,
+        { sortKey: 'b' },
+      );
+    } else if (people.length) {
+      box.innerHTML = `<div class="src" style="margin-bottom:16px">${icon('info')}<span>Ніхто з ${people.length > 1 ? 'друзів' : esc(people[0].nick)} ще не грав на цьому танку у випадкових боях.</span></div>`;
+    }
   }
 
   const role = roleName(roles[id]);

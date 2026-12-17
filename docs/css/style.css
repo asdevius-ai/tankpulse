@@ -613,3 +613,7 @@ a.tank:hover .tn { text-decoration: underline; text-decoration-color: rgba(242,1
 .pop-name b.prem { color: var(--gold, #f2c25e); }
 .pop-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 560px) { .pop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Collector vehicles (from the game client) */
+.tn.coll, .pop-name b.coll, .tank-hero h1.coll { color: #8fb3d9; }
+.tag.coll { color: #8fb3d9; background: rgba(143, 179, 217, 0.08); border-color: rgba(143, 179, 217, 0.25); }

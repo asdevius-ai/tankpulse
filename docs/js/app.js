@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxs2u53w';
-import { rollingWn8, summarize } from './wn8.js?v=mxs2u53w';
+import { CONFIG } from './config.js?v=mxs369pt';
+import { rollingWn8, summarize } from './wn8.js?v=mxs369pt';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxs2u53w';
-import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxs2u53w';
+} from './ui.js?v=mxs369pt';
+import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxs369pt';
 
 const app = document.getElementById('app');
 const state = {
@@ -47,8 +47,15 @@ async function wg(path, params) {
 }
 
 async function loadReference() {
-  const [veh, ev] = await Promise.all([getJson('data/vehicles.json').catch(() => null), getJson('data/expected.json').catch(() => null)]);
+  const [veh, ev, vc] = await Promise.all([
+    getJson('data/vehicles.json').catch(() => null),
+    getJson('data/expected.json').catch(() => null),
+    getJson('data/vclass.json').catch(() => null),
+  ]);
   state.veh = veh?.data || {};
+  // k: 'c' collector vehicle, 'r' personal-mission reward (both from the game client, see scripts/extract-pm3.py).
+  for (const id of vc?.collector || []) if (state.veh[id]) state.veh[id].k = 'c';
+  for (const id of vc?.reward || []) if (state.veh[id]) state.veh[id].k = 'r';
   state.ev = ev?.data || {};
 }
 
