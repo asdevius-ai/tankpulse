@@ -190,9 +190,17 @@ export async function handleRequest(req, env, ctx, { poll }) {
       const cache = { 'Cache-Control': 'public, max-age=20', ...cors };
       if (path === '/' || path === '/api') return json({ name: 'wn8-tracker', endpoints: ['/api/players', '/api/aggregate', '/api/records', '/api/status'] }, 200, cors);
       if (path === '/api/players') {
-        const [players, meta] = await Promise.all([activePlayers(env), env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first()]);
+        const [players, meta, last] = await Promise.all([
+          activePlayers(env),
+          env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first(),
+          env.DB.prepare('SELECT detected_at FROM records ORDER BY id DESC LIMIT 1').first(),
+        ]);
         const lp = meta ? JSON.parse(meta.value) : null;
-        return json({ players, last_check: lp ? lp.at : null, last_errors: lp ? lp.stats.errors : [] }, 200, cache);
+        return json(
+          { players, last_check: lp ? lp.at : null, last_data: last ? last.detected_at : null, last_errors: lp ? lp.stats.errors : [] },
+          200,
+          cache,
+        );
       }
       if (path === '/api/aggregate') return json(await aggregate(env, url), 200, cache);
       if (path === '/api/records') {

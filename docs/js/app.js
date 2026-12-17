@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxrz5ttq';
-import { rollingWn8, summarize } from './wn8.js?v=mxrz5ttq';
+import { CONFIG } from './config.js?v=mxs2akvg';
+import { rollingWn8, summarize } from './wn8.js?v=mxs2akvg';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxrz5ttq';
-import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxrz5ttq';
+} from './ui.js?v=mxs2akvg';
+import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxs2akvg';
 
 const app = document.getElementById('app');
 const state = {
@@ -12,6 +12,7 @@ const state = {
   ev: {},
   players: [],
   lastCheck: null,
+  lastData: null,
   sel: loadSel(),
   recTotal: null,
   reload: null, // soft refresh of the current view (new battles arrived)
@@ -57,6 +58,7 @@ async function refreshPlayers() {
     const before = new Map(state.players.map((p) => [p.account_id, p.rec_battles]));
     state.players = r.players;
     state.lastCheck = r.last_check;
+    state.lastData = r.last_data ?? null;
     state.playersError = null;
     const total = r.players.reduce((a, p) => a + p.rec_records, 0);
     if (state.recTotal != null && total > state.recTotal) {
@@ -80,9 +82,13 @@ function renderStatus() {
     el.innerHTML = state.playersError ? `<span class="dot stale"></span>Немає зв’язку` : '';
     return;
   }
+  // The dot shows whether the tracker is polling; the time is when Wargaming last gave us new battles.
   const stale = Date.now() / 1000 - state.lastCheck > 300;
-  el.title = `Бої оновлено: ${fmtTimeFull(state.lastCheck)}`;
-  el.innerHTML = `<span class="dot ${stale ? 'stale' : ''}"></span><span class="long">${stale ? 'Оновлення затримується' : 'Оновлено'} ·</span> <b>${ago(state.lastCheck)}</b>`;
+  const shown = state.lastData ?? state.lastCheck;
+  el.title =
+    (state.lastData ? `Нові бої від Wargaming: ${fmtTimeFull(state.lastData)}\n` : '') +
+    `Остання перевірка: ${fmtTimeFull(state.lastCheck)}${stale ? ' (затримується)' : ''}`;
+  el.innerHTML = `<span class="dot ${stale ? 'stale' : ''}"></span><span class="long">${stale ? 'Оновлення затримується' : 'Нові бої'} ·</span> <b>${ago(shown)}</b>`;
 }
 
 // ----------------------------------------------------------- selection ----
