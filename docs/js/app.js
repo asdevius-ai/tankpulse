@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxryk712';
-import { rollingWn8, summarize } from './wn8.js?v=mxryk712';
+import { CONFIG } from './config.js?v=mxryw5on';
+import { rollingWn8, summarize } from './wn8.js?v=mxryw5on';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxryk712';
-import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxryk712';
+} from './ui.js?v=mxryw5on';
+import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxryw5on';
 
 const app = document.getElementById('app');
 const state = {
@@ -727,7 +727,7 @@ document.addEventListener('keydown', (e) => {
   setTimeout(() => document.getElementById('q')?.focus(), 30);
 });
 
-setupServices({ app, state, wg, getJson, wgTankRow });
+setupServices({ app, state, wg, api, getJson, wgTankRow });
 syncTabs(tabFor(location.hash.split('/')[1]));
 await Promise.all([loadReference(), refreshPlayers()]);
 route();

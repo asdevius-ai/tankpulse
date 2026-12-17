@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxryk712';
+import { summarize } from './wn8.js?v=mxryw5on';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, wn8Html,
-} from './ui.js?v=mxryk712';
+} from './ui.js?v=mxryw5on';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -110,6 +110,15 @@ const playerTanks = (id) =>
     }
     return map;
   });
+
+/** A tracked friend's tanks over all recorded battles (same row shape as playerTanks). */
+const recordedTanks = (id) =>
+  cached(`rec-all-${id}`, 2 * 60e3, async () => {
+    const r = await ctx.api('/api/aggregate', { from: 0, to: 2 ** 31, account_id: id });
+    const p = (r.players || []).find((x) => String(x.account_id) === String(id));
+    return Object.fromEntries((p?.tanks || []).map((t) => [t.tank_id, t]));
+  });
+const isTracked = (id) => ctx.state.players.some((p) => String(p.account_id) === String(id));
 
 // ------------------------------------------------------ player picker ------
 
@@ -618,6 +627,13 @@ export async function viewPm(view) {
         : `<span class="faint small">${emptyText}</span>`
     }</div>`;
 
+  const srcNote = (picked) =>
+    !picked
+      ? ' Оберіть гравця вгорі, щоб побачити, на яких його танках виконувати завдання.'
+      : isTracked(picked.id)
+        ? ` Танки й WN8 ${esc(picked.nick || '')} — з усіх записаних боїв.`
+        : ` Танки й WN8 ${esc(picked.nick || '')} — із загальної статистики на сервері EU.`;
+
   const drawNew = (body) => {
     const ops = pm3.ops.filter((o) => (pmSel.camp === 'fossa' ? o.campaign === 'Fossa' : o.campaign !== 'Fossa'));
     const op = ops.find((o) => o.id === pmSel.op) || ops[0];
@@ -631,9 +647,7 @@ export async function viewPm(view) {
         ${pmSel.camp === 's3' ? segHtml('pop', ops.map((o) => [o.id, esc(o.name)]), op.id) : ''}
         ${segHtml('pcat', CATS.map(([k, l]) => [k, l]), pmSel.cat)}
       </div>
-      <div class="src" style="margin:10px 2px 14px">${icon('info')}<span>${esc(op.descr)} Техніка ${tierRoman(op.min)}–${tierRoman(op.max)} рівнів. «${cat[1]}» — ${cat[2]}.${
-        picked ? '' : ' Оберіть гравця вгорі, щоб побачити, на яких його танках виконувати завдання.'
-      }</span></div>
+      <div class="src" style="margin:10px 2px 14px">${icon('info')}<span>${esc(op.descr)} Техніка ${tierRoman(op.min)}–${tierRoman(op.max)} рівнів. «${cat[1]}» — ${cat[2]}.${srcNote(picked)}</span></div>
       <div class="pm-list">${missions
         .map((m, i) => {
           const el = mineCat.filter((x) => veh[x.t.tank_id].t >= m.min && veh[x.t.tank_id].t <= m.max);
@@ -672,7 +686,7 @@ export async function viewPm(view) {
         ${segHtml('pop', camp.ops.map((o) => [o.id, esc(o.name)]), op.id)}
         ${segHtml('pcl', CLASSES, pmSel.cls)}
       </div>
-      <div class="src" style="margin:10px 2px 14px">${icon('info')}<span>Перша кампанія ЛБЗ. Умови цієї кампанії доступні лише англійською.${picked ? '' : ' Оберіть гравця вгорі, щоб побачити, на яких його танках виконувати завдання.'}</span></div>
+      <div class="src" style="margin:10px 2px 14px">${icon('info')}<span>Перша кампанія ЛБЗ. Умови цієї кампанії доступні лише англійською.${srcNote(picked)}</span></div>
       <div class="pm-list">${missions
         .map((m, i) => {
           const el = rank(played().filter((t) => veh[t.tank_id].c === m.cls && veh[t.tank_id].t >= m.min && veh[t.tank_id].t <= m.max));
@@ -719,7 +733,7 @@ export async function viewPm(view) {
       [pm3, roles, mine, pm1] = await Promise.all([
         pm3Data(),
         rolesData(),
-        picked ? playerTanks(picked.id) : null,
+        picked ? (isTracked(picked.id) ? recordedTanks(picked.id) : playerTanks(picked.id)) : null,
         pmSel.camp === 'pm1' ? pmData().catch(() => []) : pm1,
       ]);
     } catch (e) {
