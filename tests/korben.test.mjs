@@ -52,3 +52,11 @@ test('parseChapters reads build timecodes from a description', () => {
   assert.deepEqual(parseChapters(desc), { eq: 147, fm: 174, cr: 197, ar: 237, pc: 268 });
   assert.deepEqual(parseChapters('без таймкодов'), {});
 });
+
+test('matchTitle tells tanks apart by hyphens when their names normalize alike', () => {
+  const twins = buildIndex([[1, 'T-34'], [2849, 'T34'], [3873, 'T29'], [47873, 'T-29']]);
+  assert.deepEqual(matchTitle('ЛЕГЕНДАРНЫЙ КУСОК - T34', twins), [2849]);
+  assert.deepEqual(matchTitle('КУСОК НАВСЕГДА - Т34', twins), [2849]);
+  assert.deepEqual(matchTitle('ЛУЧШИЙ ТАНК 7 УРОВНЯ - Т29 - ГАЙД', twins), [3873]);
+  assert.deepEqual(matchTitle('СТАРИЧОК - Т-34', twins), [1]);
+});
