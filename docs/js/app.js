@@ -230,7 +230,7 @@ async function viewRecorded() {
     out.querySelector('#lb'),
     [
       { key: 'nick', label: 'Гравець', cls: 'sticky', sort: (r) => r.nickname.toLowerCase(), html: (r) => `<a href="#/player/${r.account_id}">${esc(r.nickname)}</a>` },
-      { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => wn8Html(r.wn8) },
+      { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => wn8Html(r.wn8, r.s.battles ? '' : 'Немає боїв у вибірці') },
       { key: 'b', label: 'Бої', cls: 'num', sort: (r) => r.s.battles, html: (r) => fmtBattles(r.s.battles) + approxTag(r.boundary) },
       { key: 'wr', label: 'Вінрейт', cls: 'num', sort: (r) => r.wr, html: (r) => fmtPct(r.wr) },
       { key: 'dmg', label: 'Сер. урон', cls: 'num', sort: (r) => r.dmg, html: (r) => fmt0(r.dmg) },
