@@ -1,17 +1,20 @@
 import { CONFIG } from './config.js';
-import { lastN, rollingWn8, summarize } from './wn8.js';
+import { rollingWn8, summarize } from './wn8.js';
 import {
-  ago, esc, fmt0, fmt1, fmt2, fmtBattles, fmtPct, fmtTime, fmtTimeFull, pct, per, scaleLegend, sortableTable, tankHtml, wn8Chart, wn8Html,
+  accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
+  pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
 } from './ui.js';
 
 const app = document.getElementById('app');
 const state = {
   veh: {},
   ev: {},
-  evMeta: null,
   players: [],
   lastCheck: null,
   sel: loadSel(),
+  recTotal: null,
+  reload: null, // soft refresh of the current view (new battles arrived)
+  view: 0, // bumps on every navigation; stale async renders bail out
 };
 
 // ---------------------------------------------------------------- data ----
@@ -39,17 +42,28 @@ async function loadReference() {
   const [veh, ev] = await Promise.all([getJson('data/vehicles.json').catch(() => null), getJson('data/expected.json').catch(() => null)]);
   state.veh = veh?.data || {};
   state.ev = ev?.data || {};
-  state.evMeta = ev;
   document.getElementById('ref-info').textContent = ev
-    ? `Expected values: ${ev.source} ${ev.version || ''} (${Object.keys(state.ev).length} танків) · довідник танків: ${Object.keys(state.veh).length}`
+    ? `Expected values: ${ev.source} ${ev.version || ''} · ${Object.keys(state.ev).length} танків з EV · довідник: ${Object.keys(state.veh).length}`
     : 'Expected values ще не завантажені';
 }
 
 async function refreshPlayers() {
   try {
     const r = await api('/api/players');
+    const before = new Map(state.players.map((p) => [p.account_id, p.rec_battles]));
     state.players = r.players;
     state.lastCheck = r.last_check;
+    state.playersError = null;
+    const total = r.players.reduce((a, p) => a + p.rec_records, 0);
+    if (state.recTotal != null && total > state.recTotal) {
+      const who = r.players
+        .filter((p) => p.rec_battles > (before.get(p.account_id) ?? p.rec_battles))
+        .map((p) => `<b>${esc(p.nickname)}</b> +${fmt0(p.rec_battles - before.get(p.account_id))}`)
+        .join(', ');
+      toast(`${icon('spark')}<span>Записано нові бої${who ? `: ${who}` : ''}</span>`);
+      state.reload?.();
+    }
+    state.recTotal = total;
   } catch (e) {
     state.playersError = e.message;
   }
@@ -65,9 +79,8 @@ function renderStatus() {
   const stale = Date.now() / 1000 - state.lastCheck > 300;
   const tb = state.players.reduce((a, p) => a + p.rec_battles, 0);
   const ts = state.players.reduce((a, p) => a + p.rec_single, 0);
-  el.innerHTML =
-    `<span class="dot ${stale ? 'stale' : ''}"></span>Остання перевірка: <span title="${fmtTimeFull(state.lastCheck)}">${ago(state.lastCheck)}</span>` +
-    (tb ? ` · окремо записано ${fmtPct(pct(ts, tb))} з ${fmt0(tb)} боїв` : '');
+  el.title = `Остання перевірка WG API: ${fmtTimeFull(state.lastCheck)}${tb ? `\nОкремо записано ${fmtPct(pct(ts, tb))} з ${fmt0(tb)} боїв` : ''}`;
+  el.innerHTML = `<span class="dot ${stale ? 'stale' : ''}"></span><span class="long">${stale ? 'Немає перевірок' : 'Онлайн'} ·</span> <b>${ago(state.lastCheck)}</b>`;
 }
 
 // ----------------------------------------------------------- selection ----
@@ -82,7 +95,6 @@ function loadSel() {
 function saveSel() {
   localStorage.setItem('sel', JSON.stringify(state.sel));
 }
-
 function dayStart(d) {
   const x = new Date(d);
   x.setHours(0, 0, 0, 0);
@@ -95,7 +107,7 @@ function isoDate(d) {
 
 /** Selection → API params + human label. */
 function selParams(sel = state.sel) {
-  if (sel.mode === 'last') return { params: { n: sel.n }, label: `останні ${sel.n} боїв` };
+  if (sel.mode === 'last') return { params: { n: sel.n }, label: `останні ${fmt0(sel.n)} боїв` };
   const now = new Date();
   let from;
   let to = new Date(now.getTime() + 60000);
@@ -117,66 +129,96 @@ function selParams(sel = state.sel) {
   return { params: { from: Math.floor(from / 1000), to: Math.floor(to / 1000) }, label };
 }
 
+/** Toolbar that updates itself in place (sliding pills) and calls onChange() to reload data only. */
 function selectionControl(onChange) {
-  const s = state.sel;
   const wrap = document.createElement('div');
-  wrap.className = 'sel';
-  const period = s.mode === 'period';
+  wrap.className = 'toolbar rise';
+  wrap.style.setProperty('--i', 1);
   wrap.innerHTML = `
-    <div class="seg" role="group" aria-label="Режим">
-      <button data-mode="last" class="${!period ? 'on' : ''}">Останні N боїв</button>
-      <button data-mode="period" class="${period ? 'on' : ''}">Період</button>
+    <div class="seg" id="sel-mode" role="group" aria-label="Режим вибірки">
+      <button data-mode="last">${'Останні N боїв'}</button>
+      <button data-mode="period">Період</button>
     </div>
-    ${
-      !period
-        ? `<div class="row">
-             <label>N = <input type="number" min="1" max="100000" step="1" value="${s.n}" id="sel-n"></label>
-             <div class="seg">${[100, 500, 1000].map((n) => `<button data-n="${n}" class="${s.n === n ? 'on' : ''}">${n}</button>`).join('')}</div>
-           </div>`
-        : `<div class="row">
-             <div class="seg">${[
-               ['today', 'Сьогодні'],
-               ['7d', '7 днів'],
-               ['30d', '30 днів'],
-               ['range', 'Діапазон'],
-             ]
-               .map(([k, l]) => `<button data-p="${k}" class="${s.p === k ? 'on' : ''}">${l}</button>`)
-               .join('')}</div>
-             ${
-               s.p === 'range'
-                 ? `<input type="date" id="sel-from" value="${s.from || isoDate(Date.now() - 6 * 86400000)}"> — <input type="date" id="sel-to" value="${s.to || isoDate(Date.now())}">`
-                 : ''
-             }
-           </div>`
-    }`;
-  const set = (ns) => {
+    <div class="sub-row" id="sel-sub"></div>
+    <div class="summary" id="sel-sum"></div>`;
+  const modeSeg = wrap.querySelector('#sel-mode');
+  const sub = wrap.querySelector('#sel-sub');
+
+  const set = (ns, redrawSub = false) => {
     state.sel = ns;
     saveSel();
+    syncMode();
+    if (redrawSub) drawSub();
+    else syncSub();
     onChange();
   };
-  wrap.querySelectorAll('[data-mode]').forEach((b) =>
+  const syncMode = () => {
+    modeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.sel.mode));
+    placeIndicator(modeSeg);
+  };
+  const syncSub = () => {
+    const s = state.sel;
+    sub.querySelectorAll('[data-n]').forEach((b) => b.classList.toggle('on', s.mode === 'last' && s.n === Number(b.dataset.n)));
+    sub.querySelectorAll('[data-p]').forEach((b) => b.classList.toggle('on', s.p === b.dataset.p));
+    sub.querySelectorAll('.seg').forEach((g) => placeIndicator(g));
+    const ni = sub.querySelector('#sel-n');
+    if (ni && document.activeElement !== ni) ni.value = s.n;
+    const dates = sub.querySelector('.dates');
+    if (dates) dates.hidden = s.p !== 'range';
+  };
+  const drawSub = () => {
+    const s = state.sel;
+    if (s.mode === 'last') {
+      sub.innerHTML = `<label class="field"><span>N</span><input type="number" min="1" max="100000" step="1" id="sel-n" value="${s.n}" inputmode="numeric" aria-label="Кількість боїв"></label>
+        <div class="seg sm">${[100, 500, 1000].map((n) => `<button data-n="${n}">${n}</button>`).join('')}</div>`;
+    } else {
+      sub.innerHTML = `<div class="seg sm">${[
+        ['today', 'Сьогодні'],
+        ['7d', '7 днів'],
+        ['30d', '30 днів'],
+        ['range', 'Діапазон'],
+      ]
+        .map(([k, l]) => `<button data-p="${k}">${l}</button>`)
+        .join('')}</div>
+        <div class="dates"><label class="field"><input type="date" id="sel-from" value="${s.from || isoDate(Date.now() - 6 * 86400000)}" aria-label="Від"></label><span class="muted">—</span><label class="field"><input type="date" id="sel-to" value="${s.to || isoDate(Date.now())}" aria-label="До"></label></div>`;
+    }
+    sub.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => set({ ...state.sel, mode: 'last', n: Number(b.dataset.n) })));
+    const ni = sub.querySelector('#sel-n');
+    if (ni) {
+      const apply = () => {
+        const n = Math.max(1, Math.min(100000, Math.round(Number(ni.value) || 100)));
+        ni.value = n;
+        if (n !== state.sel.n) set({ ...state.sel, mode: 'last', n });
+      };
+      ni.addEventListener('change', apply);
+      ni.addEventListener('keydown', (e) => e.key === 'Enter' && apply());
+    }
+    sub.querySelectorAll('[data-p]').forEach((b) =>
+      b.addEventListener('click', () =>
+        set({ ...state.sel, mode: 'period', p: b.dataset.p, from: state.sel.from || isoDate(Date.now() - 6 * 86400000), to: state.sel.to || isoDate(Date.now()) }),
+      ),
+    );
+    const fi = sub.querySelector('#sel-from');
+    const ti = sub.querySelector('#sel-to');
+    if (fi && ti) {
+      const upd = () => fi.value && ti.value && set({ ...state.sel, from: fi.value <= ti.value ? fi.value : ti.value, to: fi.value <= ti.value ? ti.value : fi.value });
+      fi.addEventListener('change', upd);
+      ti.addEventListener('change', upd);
+    }
+    requestAnimationFrame(syncSub);
+  };
+  modeSeg.querySelectorAll('[data-mode]').forEach((b) =>
     b.addEventListener('click', () => {
-      if (b.dataset.mode === 'last') set({ mode: 'last', n: state.sel.n || 100 });
-      else set({ mode: 'period', p: state.sel.p || '7d', from: state.sel.from, to: state.sel.to, n: state.sel.n });
+      if (b.dataset.mode === state.sel.mode) return;
+      if (b.dataset.mode === 'last') set({ ...state.sel, mode: 'last', n: state.sel.n || 100 }, true);
+      else set({ ...state.sel, mode: 'period', p: state.sel.p || '7d' }, true);
     }),
   );
-  wrap.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => set({ mode: 'last', n: Number(b.dataset.n) })));
-  const ni = wrap.querySelector('#sel-n');
-  if (ni)
-    ni.addEventListener('change', () => {
-      const n = Math.max(1, Math.min(100000, Math.round(Number(ni.value) || 100)));
-      set({ mode: 'last', n });
-    });
-  wrap.querySelectorAll('[data-p]').forEach((b) =>
-    b.addEventListener('click', () => set({ ...state.sel, mode: 'period', p: b.dataset.p, from: state.sel.from || isoDate(Date.now() - 6 * 86400000), to: state.sel.to || isoDate(Date.now()) })),
-  );
-  const fi = wrap.querySelector('#sel-from');
-  const ti = wrap.querySelector('#sel-to');
-  if (fi && ti) {
-    const upd = () => fi.value && ti.value && set({ ...state.sel, from: fi.value <= ti.value ? fi.value : ti.value, to: fi.value <= ti.value ? ti.value : fi.value });
-    fi.addEventListener('change', upd);
-    ti.addEventListener('change', upd);
-  }
+  drawSub();
+  requestAnimationFrame(syncMode);
+  wrap.setSummary = (html) => {
+    wrap.querySelector('#sel-sum').innerHTML = html;
+  };
   return wrap;
 }
 
@@ -193,6 +235,7 @@ function playerSummary(p) {
     frags: per(s.frags, s.battles),
     spots: per(s.spotted, s.battles),
     surv: pct(s.survived, s.battles),
+    xp: per(s.xp, s.battles),
     singleShare: pct(p.single, s.battles),
   };
 }
@@ -201,150 +244,228 @@ function approxTag(boundary) {
   return boundary > 1 ? ` <span class="tag warn" title="Межа N припала на запис із ${boundary} боїв; його частку взято пропорційно">≈ ±${boundary - 1}</span>` : '';
 }
 
-function missingNote(s) {
+function missingNote(s, who = '') {
   if (!s.missing.length) return '';
   const names = [...new Set(s.missing)].map((id) => state.veh[id]?.n || `#${id}`);
-  return `<div class="note">${fmtBattles(s.missingBattles)} боїв на танках без expected values не входять у WN8: ${esc(names.slice(0, 12).join(', '))}${names.length > 12 ? '…' : ''}</div>`;
+  return `<div class="note">${icon('info')}<div>${who ? `<b>${esc(who)}:</b> ` : ''}${fmtBattles(s.missingBattles)} боїв на танках без expected values не входять у WN8: ${esc(names.slice(0, 12).join(', '))}${names.length > 12 ? '…' : ''}</div></div>`;
+}
+
+const skCards = (n = 3, h = 230) => `<div class="pcards">${Array.from({ length: n }, () => `<div class="sk" style="height:${h}px;border-radius:18px"></div>`).join('')}</div>`;
+const skKpis = (n = 8) => `<div class="cards">${Array.from({ length: n }, () => '<div class="sk" style="height:86px;border-radius:16px"></div>').join('')}</div>`;
+const skBlock = (h) => `<div class="sk" style="height:${h}px;border-radius:18px;margin-top:14px"></div>`;
+
+function kpi(ic, k, v, d = '', i = 0) {
+  return `<div class="card rise" style="--i:${i}"><div class="k">${icon(ic)}${k}</div><div class="v">${v}</div>${d ? `<div class="d">${d}</div>` : ''}</div>`;
 }
 
 // ------------------------------------------------------------- views -------
 
-async function viewRecorded() {
-  app.innerHTML = '<h1>Записані бої</h1>';
-  const ctl = selectionControl(() => route());
+async function viewRecorded(view) {
+  app.innerHTML = `<div class="page-head rise"><div><div class="eyebrow">${icon('users')}Друзі</div><h1>Записані бої</h1><div class="sub">Лідерборд за боями, які трекер записав автоматично.</div></div></div>`;
+  const ctl = selectionControl(() => load(true));
   app.append(ctl);
   const out = document.createElement('div');
-  out.innerHTML = '<p class="muted">Завантаження…</p>';
+  out.style.marginTop = '18px';
   app.append(out);
-  const { params, label } = selParams();
-  let data;
-  try {
-    data = await api('/api/aggregate', params);
-  } catch (e) {
-    out.innerHTML = `<div class="err">Не вдалося отримати дані з бекенду: ${esc(e.message)}</div>`;
-    return;
+
+  let seq = 0;
+  async function load(soft = false) {
+    const my = ++seq;
+    const { params, label } = selParams();
+    ctl.setSummary(`Вибірка: <b>${esc(label)}</b>`);
+    if (!soft || !out.children.length) out.innerHTML = skCards(Math.max(1, state.players.length || 3)) + skBlock(220);
+    else out.style.opacity = 0.55;
+    let data;
+    try {
+      data = await api('/api/aggregate', params);
+    } catch (e) {
+      if (my !== seq || view !== state.view) return;
+      out.style.opacity = '';
+      out.innerHTML = `<div class="err">${icon('info')}<div>Не вдалося отримати дані з бекенду: ${esc(e.message)}</div></div>`;
+      return;
+    }
+    if (my !== seq || view !== state.view) return;
+    out.style.opacity = '';
+    const rows = data.players.map(playerSummary).sort((a, b) => (b.wn8 ?? -1) - (a.wn8 ?? -1) || b.s.battles - a.s.battles);
+    const any = rows.some((r) => r.s.battles > 0);
+    out.innerHTML = `
+      <div class="pcards">${rows.map((r, i) => playerCard(r, i)).join('')}</div>
+      ${any ? '' : `<div class="panel rise" style="--i:4;margin-top:14px"><div class="empty-state">${icon('battles')}<b>У вибірці ще немає записаних боїв</b>Записуються бої, зіграні після додавання гравця у трекер. WG викладає статистику пакетами, тож бій з’являється із затримкою від хвилини до кількох десятків хвилин.</div></div>`}
+      <div class="section rise" style="--i:5"><div class="section-head"><h2>Детально</h2><span class="small muted">натисніть на заголовок, щоб відсортувати</span></div><div id="lb"></div></div>
+      <div id="lbnotes"></div>
+      ${scaleStrip()}`;
+    countUp(out);
+    sortableTable(
+      out.querySelector('#lb'),
+      [
+        { key: 'nick', label: 'Гравець', cls: 'sticky', sort: (r) => r.nickname.toLowerCase(), html: (r) => `<a class="cell-player" href="#/player/${r.account_id}">${avatar(r.nickname, 'sm')}${esc(r.nickname)}</a>` },
+        { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => wn8Html(r.wn8, r.s.battles ? '' : 'Немає боїв у вибірці') },
+        { key: 'b', label: 'Бої', cls: 'num', sort: (r) => r.s.battles, html: (r) => fmtBattles(r.s.battles) + approxTag(r.boundary) },
+        { key: 'wr', label: 'Вінрейт', cls: 'num', sort: (r) => r.wr, html: (r) => fmtPct(r.wr) },
+        { key: 'dmg', label: 'Сер. урон', cls: 'num', sort: (r) => r.dmg, html: (r) => fmt0(r.dmg) },
+        { key: 'fr', label: 'Фраги', title: 'Фраги за бій', cls: 'num', sort: (r) => r.frags, html: (r) => fmt2(r.frags) },
+        { key: 'sp', label: 'Засвіти', title: 'Засвіти за бій', cls: 'num', sort: (r) => r.spots, html: (r) => fmt2(r.spots) },
+        { key: 'sv', label: 'Виживання', cls: 'num', sort: (r) => r.surv, html: (r) => fmtPct(r.surv) },
+        { key: 'one', label: 'Окремо', title: 'Частка боїв, записаних окремо (точна статистика бою)', cls: 'num', hideSm: true, sort: (r) => r.singleShare, html: (r) => fmtPct(r.singleShare) },
+      ],
+      rows,
+      { sortKey: 'wn8', href: (r) => `#/player/${r.account_id}` },
+    );
+    out.querySelector('#lbnotes').innerHTML = rows.map((r) => missingNote(r.s, r.nickname)).join('');
   }
-  const rows = data.players.map(playerSummary);
-  out.innerHTML = `<p class="muted">Лідерборд друзів — ${esc(label)}. Лише бої, записані трекером.</p><div id="lb"></div><div id="lbnotes"></div>${scaleLegend()}`;
-  sortableTable(
-    out.querySelector('#lb'),
-    [
-      { key: 'nick', label: 'Гравець', cls: 'sticky', sort: (r) => r.nickname.toLowerCase(), html: (r) => `<a href="#/player/${r.account_id}">${esc(r.nickname)}</a>` },
-      { key: 'wn8', label: 'WN8', sort: (r) => r.wn8, html: (r) => wn8Html(r.wn8, r.s.battles ? '' : 'Немає боїв у вибірці') },
-      { key: 'b', label: 'Бої', cls: 'num', sort: (r) => r.s.battles, html: (r) => fmtBattles(r.s.battles) + approxTag(r.boundary) },
-      { key: 'wr', label: 'Вінрейт', cls: 'num', sort: (r) => r.wr, html: (r) => fmtPct(r.wr) },
-      { key: 'dmg', label: 'Сер. урон', cls: 'num', sort: (r) => r.dmg, html: (r) => fmt0(r.dmg) },
-      { key: 'fr', label: 'Фраги', title: 'Фраги за бій', cls: 'num', sort: (r) => r.frags, html: (r) => fmt2(r.frags) },
-      { key: 'sp', label: 'Засвіти', title: 'Засвіти за бій', cls: 'num', sort: (r) => r.spots, html: (r) => fmt2(r.spots) },
-      { key: 'sv', label: 'Виживання', cls: 'num', sort: (r) => r.surv, html: (r) => fmtPct(r.surv) },
-      { key: 'one', label: 'Окремо', title: 'Частка боїв, записаних окремо (точна статистика бою)', cls: 'num', hideSm: true, sort: (r) => r.singleShare, html: (r) => fmtPct(r.singleShare) },
-    ],
-    rows,
-    { sortKey: 'wn8' },
-  );
-  const notes = rows.map((r) => (r.s.missing.length ? `<b>${esc(r.nickname)}:</b> ${missingNote(r.s)}` : '')).join('');
-  out.querySelector('#lbnotes').innerHTML = notes;
-  if (!rows.some((r) => r.s.battles > 0))
-    out.querySelector('#lbnotes').innerHTML += '<div class="note">У вибірці ще немає записаних боїв. Записуються бої, зіграні після додавання гравця у трекер.</div>';
+  state.reload = () => load(true);
+  await load();
 }
 
-const chartState = { range: 30 };
+function playerCard(r, i) {
+  const has = r.s.battles > 0;
+  const rank = has ? i + 1 : null;
+  return `<a class="pcard rise" href="#/player/${r.account_id}" style="--c:${accentFor(r.wn8)};--i:${i + 2}">
+    <div class="pc-top">
+      ${rank ? `<span class="rank r${rank}">${rank}</span>` : '<span class="rank">–</span>'}
+      ${avatar(r.nickname)}
+      <div class="pc-name"><b>${esc(r.nickname)}</b><span>${has ? `${fmtBattles(r.s.battles)} боїв у вибірці` : 'немає боїв у вибірці'}${approxTag(r.boundary)}</span></div>
+      <span class="pc-go">${icon('next')}</span>
+    </div>
+    <div class="pc-wn8">${wn8Html(r.wn8, has ? '' : 'Немає боїв у вибірці', 'xl')}</div>
+    ${has ? bandBar(r.wn8) : '<div class="bar"></div><div class="bar-note"><span>Чекаємо на бої</span></div>'}
+    <div class="pc-stats">
+      <div><span>Вінрейт</span><b>${has ? num(r.wr, 'p') : '—'}</b></div>
+      <div><span>Сер. урон</span><b>${has ? num(r.dmg) : '—'}</b></div>
+      <div><span>Фраги</span><b>${has ? num(r.frags, 2) : '—'}</b></div>
+    </div>
+  </a>`;
+}
 
-async function viewPlayer(id) {
+const chartState = { range: Number(localStorage.getItem('chartRange') ?? 30) };
+
+async function viewPlayer(id, view) {
   const p = state.players.find((x) => String(x.account_id) === String(id));
-  app.innerHTML = `<p><a href="#/">← Лідерборд</a></p><h1>${esc(p?.nickname || `Гравець ${id}`)}</h1>`;
-  if (p)
-    app.insertAdjacentHTML(
-      'beforeend',
-      `<p class="muted small">Відстежується з ${fmtTimeFull(p.baseline_at)} · записано ${fmt0(p.rec_battles)} боїв (${fmtPct(pct(p.rec_single, p.rec_battles))} окремо) · <a href="#/overall/${id}">загальна статистика</a></p>`,
-    );
-  const ctl = selectionControl(() => route());
+  const name = p?.nickname || `Гравець ${id}`;
+  app.innerHTML = `<a class="crumb rise" href="#/">${icon('back')}Лідерборд</a>
+    <div class="panel hero rise" id="hero" style="--i:0">
+      <div>
+        <div class="hero-id">${avatar(name, 'lg')}<div style="min-width:0"><h1>${esc(name)}</h1>
+          <div class="hero-meta">${
+            p
+              ? `<span>${icon('calendar')}Відстежується з ${fmtDate(p.baseline_at)}</span><span>${icon('battles')}Записано ${fmt0(p.rec_battles)} боїв</span>${p.rec_battles ? `<span>${icon('check')}${fmtPct(pct(p.rec_single, p.rec_battles))} окремо</span>` : ''}`
+              : ''
+          }</div></div></div>
+        <div class="hero-actions"><a class="btn sm" href="#/overall/${esc(id)}">${icon('chart')}Загальна статистика</a></div>
+      </div>
+      <div id="hero-ring"><div class="sk" style="width:150px;height:150px;border-radius:50%"></div></div>
+    </div>`;
+  const ctl = selectionControl(() => load(true));
   app.append(ctl);
   const out = document.createElement('div');
-  out.innerHTML = '<p class="muted">Завантаження…</p>';
+  out.style.marginTop = '18px';
   app.append(out);
 
-  const { params, label } = selParams();
-  let agg;
-  let recs;
-  try {
-    [agg, recs] = await Promise.all([api('/api/aggregate', { ...params, account_id: id }), api('/api/records', { account_id: id, limit: 5000 })]);
-  } catch (e) {
-    out.innerHTML = `<div class="err">Не вдалося отримати дані: ${esc(e.message)}</div>`;
-    return;
-  }
-  const pl = agg.players[0];
-  if (!pl) {
-    out.innerHTML = '<div class="err">Гравця немає у списку відстеження.</div>';
-    return;
-  }
-  const ps = playerSummary(pl);
-  const s = ps.s;
-  out.innerHTML = `
-    <div class="cards">
-      <div class="card"><div class="k">WN8 (${esc(label)})</div><div class="v">${wn8Html(s.wn8)}</div></div>
-      <div class="card"><div class="k">Бої</div><div class="v">${fmtBattles(s.battles)}${approxTag(pl.boundary)}</div></div>
-      <div class="card"><div class="k">Вінрейт</div><div class="v">${fmtPct(ps.wr)}</div></div>
-      <div class="card"><div class="k">Сер. урон</div><div class="v">${fmt0(ps.dmg)}</div></div>
-      <div class="card"><div class="k">Фраги / бій</div><div class="v">${fmt2(ps.frags)}</div></div>
-      <div class="card"><div class="k">Засвіти / бій</div><div class="v">${fmt2(ps.spots)}</div></div>
-      <div class="card"><div class="k">Виживання</div><div class="v">${fmtPct(ps.surv)}</div></div>
-      <div class="card"><div class="k">Записано окремо</div><div class="v">${fmtPct(ps.singleShare)}</div></div>
-    </div>
-    ${missingNote(s)}
-    <h2>WN8 у часі</h2>
-    <div class="row" style="margin-bottom:8px"><div class="seg" id="crange">${[
-      [7, '7 днів'],
-      [30, '30 днів'],
-      [90, '90 днів'],
-      [0, 'Усе'],
-    ]
-      .map(([d, l]) => `<button data-d="${d}" class="${chartState.range === d ? 'on' : ''}">${l}</button>`)
-      .join('')}</div></div>
-    <div class="panel" id="chart"></div>
-    <h2>По танках <span class="muted small">(${esc(label)})</span></h2>
-    <div id="tanks"></div>
-    <h2>Історія боїв</h2>
-    <div id="hist"></div>`;
-
-  // Chart
-  const all = recs.records; // newest first
-  const rollN = state.sel.mode === 'last' ? state.sel.n : 100;
-  const drawChart = () => {
-    const since = chartState.range ? Date.now() / 1000 - chartState.range * 86400 : 0;
-    const asc = all.slice().reverse();
-    const byDay = new Map();
-    for (const r of all) {
-      if (r.ts < since) continue;
-      const d = new Date(r.ts * 1000);
-      d.setHours(12, 0, 0, 0);
-      const k = d.getTime();
-      if (!byDay.has(k)) byDay.set(k, []);
-      byDay.get(k).push(r);
+  let seq = 0;
+  let recs = null;
+  async function load(soft = false, refetchRecords = false) {
+    const my = ++seq;
+    const { params, label } = selParams();
+    ctl.setSummary(`Вибірка: <b>${esc(label)}</b>`);
+    if (!soft || !out.children.length) out.innerHTML = skKpis() + skBlock(320) + skBlock(240);
+    else out.style.opacity = 0.55;
+    let agg;
+    try {
+      [agg, recs] = await Promise.all([
+        api('/api/aggregate', { ...params, account_id: id }),
+        recs && !refetchRecords ? recs : api('/api/records', { account_id: id, limit: 5000 }),
+      ]);
+    } catch (e) {
+      if (my !== seq || view !== state.view) return;
+      out.style.opacity = '';
+      out.innerHTML = `<div class="err">${icon('info')}<div>Не вдалося отримати дані: ${esc(e.message)}</div></div>`;
+      return;
     }
-    const daily = [...byDay.entries()].map(([t, rows]) => {
-      const x = summarize(rows, state.ev);
-      return { t, wn8: x.wn8, battles: x.battles };
-    });
-    const rolling = rollingWn8(asc, state.ev, rollN)
-      .filter((p) => p.ts >= since)
-      .map((p) => ({ t: p.ts * 1000, wn8: p.wn8 }));
-    out.querySelector('#chart').innerHTML = wn8Chart(daily, rolling, `Ковзний WN8 за останні ${rollN} боїв`) + (recs.more ? '<p class="muted small">Графік побудовано за останніми 5000 записами.</p>' : '');
-  };
-  out.querySelectorAll('#crange button').forEach((b) =>
-    b.addEventListener('click', () => {
-      chartState.range = Number(b.dataset.d);
-      out.querySelectorAll('#crange button').forEach((x) => x.classList.toggle('on', x === b));
-      drawChart();
-    }),
-  );
-  drawChart();
+    if (my !== seq || view !== state.view) return;
+    out.style.opacity = '';
+    const pl = agg.players[0];
+    if (!pl) {
+      out.innerHTML = `<div class="err">${icon('info')}<div>Гравця немає у списку відстеження.</div></div>`;
+      return;
+    }
+    const ps = playerSummary(pl);
+    const s = ps.s;
+    const hero = app.querySelector('#hero');
+    hero.style.setProperty('--c', accentFor(s.wn8));
+    const ringBox = app.querySelector('#hero-ring');
+    ringBox.innerHTML = wn8Ring(s.wn8, label.startsWith('останні') ? `WN8 · ${fmt0(state.sel.n)}` : 'WN8');
+    countUp(ringBox, 1200);
 
-  // Tanks
-  tankTable(out.querySelector('#tanks'), pl.tanks);
+    out.innerHTML = `
+      <div class="cards">
+        ${kpi('battles', 'Бої', num(s.battles, 'b') + approxTag(pl.boundary), `${fmt0(s.wins)} перемог`, 1)}
+        ${kpi('target', 'Вінрейт', num(ps.wr, 'p'), '', 2)}
+        ${kpi('flame', 'Сер. урон', num(ps.dmg), '', 3)}
+        ${kpi('cross', 'Фраги / бій', num(ps.frags, 2), '', 4)}
+        ${kpi('eye', 'Засвіти / бій', num(ps.spots, 2), '', 5)}
+        ${kpi('heart', 'Виживання', num(ps.surv, 'p'), '', 6)}
+        ${kpi('star', 'Сер. досвід', num(ps.xp), '', 7)}
+        ${kpi('check', 'Записано окремо', num(ps.singleShare, 'p'), 'точна статистика бою', 8)}
+      </div>
+      ${missingNote(s)}
+      <div class="section rise" style="--i:6">
+        <div class="section-head"><h2>WN8 у часі</h2><div class="seg sm" id="crange">${[
+          [7, '7 днів'],
+          [30, '30 днів'],
+          [90, '90 днів'],
+          [0, 'Усе'],
+        ]
+          .map(([d, l]) => `<button data-d="${d}" class="${chartState.range === d ? 'on' : ''}">${l}</button>`)
+          .join('')}</div></div>
+        <div class="panel" id="chart"></div>
+      </div>
+      <div class="section rise" style="--i:7"><div class="section-head"><h2>По танках <span class="count">${pl.tanks.length}</span></h2><span class="small muted">${esc(label)}</span></div><div id="tanks"></div></div>
+      <div class="section rise" style="--i:8"><div class="section-head"><h2>Історія боїв</h2><span class="small muted">згруповано по днях</span></div><div id="hist"></div></div>`;
+    countUp(out);
 
-  // History
-  historyList(out.querySelector('#hist'), all, recs.more, id);
+    const all = recs.records; // newest first
+    const rollN = state.sel.mode === 'last' ? state.sel.n : 100;
+    const drawChart = () => {
+      const since = chartState.range ? Date.now() / 1000 - chartState.range * 86400 : 0;
+      const asc = all.slice().reverse();
+      const byDay = new Map();
+      for (const r of all) {
+        if (r.ts < since) continue;
+        const d = new Date(r.ts * 1000);
+        d.setHours(12, 0, 0, 0);
+        const k = d.getTime();
+        if (!byDay.has(k)) byDay.set(k, []);
+        byDay.get(k).push(r);
+      }
+      const daily = [...byDay.entries()].map(([t, rows]) => {
+        const x = summarize(rows, state.ev);
+        return { t, wn8: x.wn8, battles: x.battles };
+      });
+      // Records published in one WG update share a timestamp: keep one point per timestamp (the last one).
+      const byTs = new Map();
+      for (const q of rollingWn8(asc, state.ev, rollN)) if (q.ts >= since) byTs.set(q.ts, { t: q.ts * 1000, wn8: q.wn8 });
+      const rolling = [...byTs.values()];
+      const box = out.querySelector('#chart');
+      renderWn8Chart(box, daily, rolling, `Ковзний WN8 за останні ${fmt0(rollN)} боїв`);
+      if (recs.more) box.insertAdjacentHTML('beforeend', '<p class="muted small">Графік побудовано за останніми 5000 записами.</p>');
+    };
+    const crange = out.querySelector('#crange');
+    crange.querySelectorAll('button').forEach((b) =>
+      b.addEventListener('click', () => {
+        chartState.range = Number(b.dataset.d);
+        localStorage.setItem('chartRange', chartState.range);
+        crange.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        placeIndicator(crange);
+        drawChart();
+      }),
+    );
+    requestAnimationFrame(() => placeIndicator(crange));
+    drawChart();
+    tankTable(out.querySelector('#tanks'), pl.tanks);
+    historyList(out.querySelector('#hist'), all, recs.more);
+  }
+  state.reload = () => load(true, true);
+  await load();
 }
 
 function tankRows(tanks) {
@@ -387,44 +508,65 @@ function tankTable(el, tanks, { sortKey = 'b' } = {}) {
 
 function resultHtml(r) {
   if (r.battles === 1) {
-    if (r.wins) return '<span class="win">Перемога</span>';
-    if (r.losses) return '<span class="loss">Поразка</span>';
-    return '<span class="draw">Нічия</span>';
+    const surv = r.survived ? `<span class="surv" title="Вижив">${icon('heart')}</span>` : '';
+    if (r.wins) return `<span class="res win">Перемога</span>${surv}`;
+    if (r.losses) return `<span class="res loss">Поразка</span>${surv}`;
+    return `<span class="res draw">Нічия</span>${surv}`;
   }
-  return `<span class="tag warn" title="Між двома перевірками на цьому танку зіграно кілька боїв — статистика сумарна">${r.battles} боїв разом</span> <span class="win">${r.wins} пер.</span> · <span class="loss">${r.losses} пор.</span>`;
+  return `<span class="tag warn" title="WG виклав ці бої одним оновленням — статистика сумарна">${r.battles} боїв разом</span> <span class="wl"><span class="win">${r.wins} пер.</span> <span class="faint">·</span> <span class="loss">${r.losses} пор.</span></span>`;
 }
 
-function historyList(el, records, more, id) {
+function historyList(el, records, more) {
   let shown = 50;
   const render = () => {
     const rows = records.slice(0, shown);
+    // Group by local day (records are newest first).
+    const groups = [];
+    for (const r of rows) {
+      const d = new Date(r.ts * 1000);
+      d.setHours(0, 0, 0, 0);
+      const k = d.getTime();
+      if (!groups.length || groups[groups.length - 1].k !== k) groups.push({ k, rows: [] });
+      groups[groups.length - 1].rows.push(r);
+    }
+    const body = groups
+      .map((g) => {
+        const dayAll = records.filter((r) => {
+          const d = new Date(r.ts * 1000);
+          d.setHours(0, 0, 0, 0);
+          return d.getTime() === g.k;
+        });
+        const ds = summarize(dayAll, state.ev);
+        const head = `<tr class="day"><td colspan="8"><div class="dwrap"><b>${esc(dayLabel(g.k))}</b><span>${fmtBattles(ds.battles)} боїв</span><span>вінрейт ${fmtPct(pct(ds.wins, ds.battles))}</span><span>урон ${fmt0(per(ds.damage, ds.battles))}</span>${ds.wn8 != null ? `<span>WN8 ${wn8Html(ds.wn8)}</span>` : ''}</div></td></tr>`;
+        return (
+          head +
+          g.rows
+            .map((r) => {
+              const k = r.battles;
+              const s = summarize([r], state.ev);
+              const avg = (v) => (k === 1 ? fmt0(v) : `${fmt0(v)} <span class="faint small">(${fmt1(v / k)}/бій)</span>`);
+              return `<tr>
+                <td class="muted" title="${fmtTimeFull(r.ts)}">${fmtClock(r.ts)}</td>
+                <td class="sticky">${tankHtml(state.veh, r.tank_id)}</td>
+                <td>${resultHtml(r)}</td>
+                <td class="num">${avg(r.damage)}</td>
+                <td class="num">${avg(r.frags)}</td>
+                <td class="num">${avg(r.spotted)}</td>
+                <td class="num hide-sm">${avg(r.xp)}</td>
+                <td>${state.ev[r.tank_id] ? wn8Html(s.wn8) : '<span class="tag warn">немає EV</span>'}</td>
+              </tr>`;
+            })
+            .join('')
+        );
+      })
+      .join('');
     el.innerHTML = `<div class="tw"><table><thead><tr>
         <th>Час</th><th class="sticky">Танк</th><th>Результат</th><th class="num">Урон</th><th class="num">Фраги</th><th class="num">Засвіти</th><th class="num hide-sm">Досвід</th><th>WN8</th>
-      </tr></thead><tbody>${
-        rows.length
-          ? rows
-              .map((r) => {
-                const k = r.battles;
-                const s = summarize([r], state.ev);
-                const avg = (v) => (k === 1 ? fmt0(v) : `${fmt0(v)} <span class="muted small">(${fmt1(v / k)}/бій)</span>`);
-                return `<tr>
-              <td title="${fmtTimeFull(r.ts)}">${fmtTime(r.ts)}</td>
-              <td class="sticky">${tankHtml(state.veh, r.tank_id)}</td>
-              <td>${resultHtml(r)}${r.battles === 1 && !r.survived ? '' : r.battles === 1 ? ' <span class="muted small" title="Вижив">♥</span>' : ''}</td>
-              <td class="num">${avg(r.damage)}</td>
-              <td class="num">${avg(r.frags)}</td>
-              <td class="num">${avg(r.spotted)}</td>
-              <td class="num hide-sm">${avg(r.xp)}</td>
-              <td>${state.ev[r.tank_id] ? wn8Html(s.wn8) : '<span class="tag warn">немає EV</span>'}</td>
-            </tr>`;
-              })
-              .join('')
-          : '<tr><td colspan="8" class="muted">Ще немає записаних боїв</td></tr>'
-      }</tbody></table></div>`;
+      </tr></thead><tbody>${body || `<tr><td colspan="8" class="empty">Ще немає записаних боїв</td></tr>`}</tbody></table></div>`;
     if (records.length > shown) {
       const m = document.createElement('div');
       m.className = 'more';
-      m.innerHTML = `<button class="btn">Показати ще (${records.length - shown})</button>`;
+      m.innerHTML = `<button class="btn">Показати ще <span class="muted">${fmt0(records.length - shown)}</span></button>`;
       m.querySelector('button').addEventListener('click', () => {
         shown += 100;
         render();
@@ -457,19 +599,25 @@ function wgTankRow(t) {
   };
 }
 
-async function viewOverall(id) {
-  app.innerHTML = `<h1>Загальна статистика</h1>
-    <p class="muted">Уся статистика випадкових боїв акаунта — прямо з Wargaming API (сервер EU).</p>
-    <div class="row" style="margin-bottom:12px">
+async function viewOverall(id, view) {
+  state.reload = null;
+  app.innerHTML = `
+    <div class="panel search-hero rise">
+      <div class="eyebrow">${icon('chart')}Wargaming API · EU</div>
+      <h1>Загальна статистика</h1>
+      <div class="sub muted" style="margin:6px 0 18px">Уся статистика випадкових боїв будь-якого гравця EU — прямо з Wargaming.</div>
       <div class="search">
-        <input type="search" id="q" placeholder="Нікнейм гравця EU…" autocomplete="off" spellcheck="false" aria-label="Пошук гравця">
+        <label class="field">${icon('search')}<input type="search" id="q" placeholder="Нікнейм гравця…" autocomplete="off" spellcheck="false" aria-label="Пошук гравця"><kbd class="hide-sm">/</kbd></label>
         <div class="sugg" id="sugg" hidden></div>
       </div>
+      <div class="chips"><span class="lbl">Відстежуються:</span>${state.players
+        .map((p) => `<a class="chip ${String(p.account_id) === String(id) ? 'on' : ''}" href="#/overall/${p.account_id}">${avatar(p.nickname, 'sm')}${esc(p.nickname)}</a>`)
+        .join('')}</div>
     </div>
-    <div class="chips">${state.players.map((p) => `<a class="chip" href="#/overall/${p.account_id}">${esc(p.nickname)}</a>`).join('')}</div>
-    <div id="ov" style="margin-top:14px"></div>`;
+    <div id="ov"></div>`;
   setupSearch();
-  if (id) await showOverall(id, app.querySelector('#ov'));
+  if (id) await showOverall(id, app.querySelector('#ov'), view);
+  else if (matchMedia('(hover: hover)').matches) app.querySelector('#q').focus();
 }
 
 function setupSearch() {
@@ -485,17 +633,21 @@ function setupSearch() {
   };
   const go = (it) => {
     close();
+    q.blur();
     location.hash = `#/overall/${it.account_id}`;
   };
+  const tracked = (aid) => state.players.some((p) => p.account_id === aid);
   const draw = () => {
     box.innerHTML = items.length
-      ? items.map((it, i) => `<button data-i="${i}" class="${i === idx ? 'on' : ''}">${esc(it.nickname)}</button>`).join('')
-      : '<div class="muted" style="padding:8px 12px">Нічого не знайдено</div>';
+      ? items.map((it, i) => `<button data-i="${i}" class="${i === idx ? 'on' : ''}">${avatar(it.nickname, 'sm')}${esc(it.nickname)}${tracked(it.account_id) ? '<span class="tag">відстежується</span>' : ''}</button>`).join('')
+      : '<div class="msg">Нічого не знайдено</div>';
     box.hidden = false;
-    box.querySelectorAll('button').forEach((b) => b.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      go(items[Number(b.dataset.i)]);
-    }));
+    box.querySelectorAll('button').forEach((b) =>
+      b.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        go(items[Number(b.dataset.i)]);
+      }),
+    );
   };
   q.addEventListener('input', () => {
     clearTimeout(timer);
@@ -510,10 +662,10 @@ function setupSearch() {
         idx = -1;
         draw();
       } catch (e) {
-        box.innerHTML = `<div class="err" style="margin:0">${esc(e.message)}</div>`;
+        box.innerHTML = `<div class="msg">${esc(e.message)}</div>`;
         box.hidden = false;
       }
-    }, 300);
+    }, 280);
   });
   q.addEventListener('keydown', async (e) => {
     if (e.key === 'ArrowDown' && items.length) {
@@ -536,13 +688,16 @@ function setupSearch() {
           draw();
         }
       } catch {}
-    } else if (e.key === 'Escape') close();
+    } else if (e.key === 'Escape') {
+      close();
+      q.blur();
+    }
   });
   q.addEventListener('blur', () => setTimeout(close, 150));
 }
 
-async function showOverall(id, el) {
-  el.innerHTML = '<p class="muted">Завантаження з Wargaming API…</p>';
+async function showOverall(id, el, view) {
+  el.innerHTML = `<div class="sk" style="height:200px;border-radius:18px"></div><div style="margin-top:18px">${skKpis()}</div>${skBlock(300)}`;
   let info;
   let tanks;
   try {
@@ -550,68 +705,107 @@ async function showOverall(id, el) {
       wg('/account/info/', {
         account_id: id,
         extra: 'statistics.random',
-        fields: 'nickname,created_at,last_battle_time,global_rating,statistics.random.battles,statistics.random.wins,statistics.random.damage_dealt,statistics.random.frags,statistics.random.spotted,statistics.random.survived_battles,statistics.random.dropped_capture_points,statistics.random.xp',
+        fields:
+          'nickname,created_at,last_battle_time,global_rating,statistics.random.battles,statistics.random.wins,statistics.random.damage_dealt,statistics.random.frags,statistics.random.spotted,statistics.random.survived_battles,statistics.random.dropped_capture_points,statistics.random.xp',
       }),
       wg('/tanks/stats/', { account_id: id, extra: 'random', fields: TANK_FIELDS }),
     ]);
   } catch (e) {
-    el.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+    if (view !== state.view) return;
+    el.innerHTML = `<div class="err">${icon('info')}<div>${esc(e.message)}</div></div>`;
     return;
   }
+  if (view !== state.view) return;
   const a = info?.[id];
   if (!a) {
-    el.innerHTML = '<div class="err">Гравця не знайдено на сервері EU.</div>';
+    el.innerHTML = `<div class="err">${icon('info')}<div>Гравця не знайдено на сервері EU.</div></div>`;
     return;
   }
   const rows = (tanks?.[id] || []).map(wgTankRow).filter((r) => r.battles > 0);
   const s = summarize(rows, state.ev);
   const r = a.statistics?.random || {};
   const tracked = state.players.some((p) => String(p.account_id) === String(id));
+  const cmd = `curl -X POST -H "Authorization: Bearer <ADMIN_TOKEN>" -H "Content-Type: application/json" \\\n  -d '{"nickname":"${a.nickname}"}' ${CONFIG.API_BASE}/api/admin/players`;
   el.innerHTML = `
-    <h2 style="margin-top:0">${esc(a.nickname)} ${tracked ? `<a class="tag" href="#/player/${id}">відстежується → записані бої</a>` : ''}</h2>
-    <p class="muted small">Акаунт з ${fmtTimeFull(a.created_at).slice(0, 10)} · останній бій ${fmtTimeFull(a.last_battle_time)} · рейтинг WG ${fmt0(a.global_rating)}</p>
+    <div class="panel hero rise" style="--c:${accentFor(s.wn8)}">
+      <div>
+        <div class="hero-id">${avatar(a.nickname, 'lg')}<div style="min-width:0"><h1>${esc(a.nickname)}</h1>
+          <div class="hero-meta"><span>${icon('calendar')}Акаунт з ${fmtDate(a.created_at)}</span><span>${icon('clock')}Останній бій ${fmtTimeFull(a.last_battle_time).slice(0, 17)}</span><span>${icon('star')}Рейтинг WG ${fmt0(a.global_rating)}</span></div></div></div>
+        <div class="hero-actions">${tracked ? `<a class="btn sm gold" href="#/player/${id}">${icon('trophy')}Записані бої</a>` : '<span class="tag">не відстежується</span>'}</div>
+      </div>
+      ${wn8Ring(s.wn8, 'WN8 · random')}
+    </div>
     <div class="cards">
-      <div class="card"><div class="k">WN8 (random)</div><div class="v">${wn8Html(s.wn8)}</div></div>
-      <div class="card"><div class="k">Бої</div><div class="v">${fmt0(r.battles)}</div></div>
-      <div class="card"><div class="k">Вінрейт</div><div class="v">${fmtPct(pct(r.wins, r.battles))}</div></div>
-      <div class="card"><div class="k">Сер. урон</div><div class="v">${fmt0(per(r.damage_dealt, r.battles))}</div></div>
-      <div class="card"><div class="k">Фраги / бій</div><div class="v">${fmt2(per(r.frags, r.battles))}</div></div>
-      <div class="card"><div class="k">Засвіти / бій</div><div class="v">${fmt2(per(r.spotted, r.battles))}</div></div>
-      <div class="card"><div class="k">Виживання</div><div class="v">${fmtPct(pct(r.survived_battles, r.battles))}</div></div>
-      <div class="card"><div class="k">Сер. досвід</div><div class="v">${fmt0(per(r.xp, r.battles))}</div></div>
+      ${kpi('battles', 'Бої', num(r.battles), `${fmt0(r.wins)} перемог`, 1)}
+      ${kpi('target', 'Вінрейт', num(pct(r.wins, r.battles), 'p'), '', 2)}
+      ${kpi('flame', 'Сер. урон', num(per(r.damage_dealt, r.battles)), '', 3)}
+      ${kpi('cross', 'Фраги / бій', num(per(r.frags, r.battles), 2), '', 4)}
+      ${kpi('eye', 'Засвіти / бій', num(per(r.spotted, r.battles), 2), '', 5)}
+      ${kpi('heart', 'Виживання', num(pct(r.survived_battles, r.battles), 'p'), '', 6)}
+      ${kpi('star', 'Сер. досвід', num(per(r.xp, r.battles)), '', 7)}
+      ${kpi('layers', 'Танків', num(rows.length), 'з боями у випадкових', 8)}
     </div>
     ${missingNote(s)}
     ${
       tracked
         ? ''
-        : `<div class="note"><b>Цей гравець не відстежується.</b> Трекер записує лише бої гравців зі списку. Щоб додати <b>${esc(a.nickname)}</b>, попросіть власника трекера виконати:
-           <pre>curl -X POST -H "Authorization: Bearer &lt;ADMIN_TOKEN&gt;" -H "Content-Type: application/json" \\
-  -d '{"nickname":"${esc(a.nickname)}"}' ${esc(CONFIG.API_BASE)}/api/admin/players</pre>
-           Запис почнеться з наступного бою після додавання; минулі бої не відновлюються.</div>`
+        : `<div class="note">${icon('info')}<div><b>Цей гравець не відстежується.</b> Трекер записує лише бої гравців зі списку. Щоб додати <b>${esc(a.nickname)}</b>, власник трекера виконує:
+           <pre id="cmd">${esc(cmd)}</pre><button class="btn sm" id="copy">${icon('copy')}Скопіювати команду</button>
+           <div class="small" style="margin-top:8px">Запис почнеться з наступного бою після додавання; минулі бої не відновлюються.</div></div></div>`
     }
-    <h2>По танках <span class="muted small">(${rows.length})</span></h2>
-    <div id="ovt"></div>`;
+    <div class="section rise" style="--i:6"><div class="section-head"><h2>По танках <span class="count">${rows.length}</span></h2></div><div id="ovt"></div></div>`;
+  countUp(el, 1100);
+  el.querySelector('#copy')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      toast(`${icon('check')}<span>Команду скопійовано</span>`, 2200);
+    } catch {
+      toast(`${icon('info')}<span>Не вдалося скопіювати</span>`, 2200);
+    }
+  });
   tankTable(el.querySelector('#ovt'), rows);
 }
 
 // -------------------------------------------------------------- router -----
 
+function syncTabs(tab) {
+  const nav = document.querySelector('.tabs');
+  nav.querySelectorAll('a').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  placeIndicator(nav);
+}
+
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
   const [, a, b] = h.split('/');
-  document.querySelectorAll('.tabs a').forEach((x) => x.classList.toggle('on', x.dataset.tab === (a === 'overall' ? 'overall' : 'recorded')));
-  window.scrollTo(0, 0);
+  const view = ++state.view;
+  state.reload = null;
+  syncTabs(a === 'overall' ? 'overall' : 'recorded');
+  window.scrollTo({ top: 0, behavior: 'instant' });
   try {
-    if (a === 'player' && b) await viewPlayer(b);
-    else if (a === 'overall') await viewOverall(b);
-    else await viewRecorded();
+    if (a === 'player' && b) await viewPlayer(b, view);
+    else if (a === 'overall') await viewOverall(b, view);
+    else await viewRecorded(view);
   } catch (e) {
     console.error(e);
-    app.innerHTML = `<div class="err">Помилка: ${esc(e.message)}</div>`;
+    if (view === state.view) app.innerHTML = `<div class="err">${icon('info')}<div>Помилка: ${esc(e.message)}</div></div>`;
   }
 }
 
 window.addEventListener('hashchange', route);
+window.addEventListener('resize', () => {
+  placeIndicator(document.querySelector('.tabs'));
+  document.querySelectorAll('.seg').forEach((g) => placeIndicator(g));
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t.closest('input, textarea, select, [contenteditable]')) return;
+  e.preventDefault();
+  if (!location.hash.startsWith('#/overall')) location.hash = '#/overall';
+  setTimeout(() => document.getElementById('q')?.focus(), 30);
+});
+
+syncTabs(location.hash.startsWith('#/overall') ? 'overall' : 'recorded');
 await Promise.all([loadReference(), refreshPlayers()]);
 route();
 setInterval(refreshPlayers, 30_000);
