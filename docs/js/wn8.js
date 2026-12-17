@@ -115,18 +115,18 @@ export function rollingWn8(recordsOldestFirst, ev, n) {
   return out;
 }
 
-// Generally used WN8 colour scale (wotlabs / XVM-style bands).
+// Original WN8 colour scale by the WN8 authors (WN Efficiency wiki, "Color Scale",
+// rev. 26 Aug 2014): http://wiki.wnefficiency.net/pages/Color_Scale
 export const WN8_SCALE = [
-  { min: -Infinity, color: '#930d0d', label: 'Дуже погано' },
+  { min: -Infinity, color: '#000000', label: 'Дуже погано' },
   { min: 300, color: '#cd3333', label: 'Погано' },
-  { min: 450, color: '#cc7a00', label: 'Нижче середнього' },
-  { min: 650, color: '#ccb800', label: 'Середньо' },
-  { min: 900, color: '#849b24', label: 'Вище середнього' },
-  { min: 1200, color: '#4d7326', label: 'Добре' },
-  { min: 1600, color: '#4099bf', label: 'Дуже добре' },
-  { min: 2000, color: '#3972c6', label: 'Відмінно' },
-  { min: 2450, color: '#793db6', label: 'Унікум' },
-  { min: 2900, color: '#401070', label: 'Супер-унікум' },
+  { min: 600, color: '#d77900', label: 'Нижче середнього' },
+  { min: 900, color: '#d7b600', label: 'Середньо' },
+  { min: 1250, color: '#6d9521', label: 'Добре' },
+  { min: 1600, color: '#4c762e', label: 'Дуже добре' },
+  { min: 1900, color: '#4a92b7', label: 'Відмінно' },
+  { min: 2350, color: '#83579d', label: 'Унікум' },
+  { min: 2900, color: '#5a3175', label: 'Супер-унікум' },
 ];
 
 export function wn8Band(v) {

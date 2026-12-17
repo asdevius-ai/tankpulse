@@ -110,9 +110,13 @@ test('rollingWn8 window', () => {
   assert.ok(pts[2].wn8 > 1565); // one won battle with expected values → rWIN = 2
 });
 
-test('colour bands', () => {
-  assert.equal(wn8Band(100).label, 'Дуже погано');
+test('original WN8 colour bands (WN Efficiency)', () => {
+  const cases = [
+    [0, '#000000'], [299, '#000000'], [300, '#cd3333'], [599, '#cd3333'], [600, '#d77900'], [899, '#d77900'],
+    [900, '#d7b600'], [1249, '#d7b600'], [1250, '#6d9521'], [1599, '#6d9521'], [1600, '#4c762e'], [1899, '#4c762e'],
+    [1900, '#4a92b7'], [2349, '#4a92b7'], [2350, '#83579d'], [2899, '#83579d'], [2900, '#5a3175'], [5000, '#5a3175'],
+  ];
+  for (const [v, c] of cases) assert.equal(wn8Band(v).color, c, `WN8 ${v}`);
   assert.equal(wn8Band(1565).label, 'Добре');
-  assert.equal(wn8Band(3000).label, 'Супер-унікум');
   assert.equal(wn8Band(null), null);
 });
