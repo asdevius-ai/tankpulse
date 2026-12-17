@@ -85,7 +85,10 @@ export function diffTanks(snapshotRows, apiTanks) {
 export function decide({ stored, current, found, pendingSince, now, timeout = 15 * 60 }) {
   const counter = stored + found;
   const remaining = current - counter;
-  if (remaining <= 0) return { commit: found > 0, counter, pendingSince: null, timedOut: false };
+  // Never move past the account counter: if tanks explain more battles than the
+  // account delta (counters diverge, or a late diff after a timeout), sync to
+  // `current` so the next battle is still detected on its own.
+  if (remaining <= 0) return { commit: found > 0, counter: current, pendingSince: null, timedOut: false };
   const since = pendingSince ?? now;
   if (now - since >= timeout) {
     // Accept the account counter as-is; these battles cannot be attributed to tanks.

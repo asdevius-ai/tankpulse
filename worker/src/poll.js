@@ -3,23 +3,19 @@
 import { STAT_KEYS, TANK_FIELDS, apiTankToRow, decide, diffTanks } from './diff.js';
 import { newStats, spend, wgGet } from './wg.js';
 
-const SNAP_COLS = ['account_id', 'tank_id', ...STAT_KEYS];
-const ROWS_PER_INSERT = Math.floor(100 / SNAP_COLS.length); // D1: max 100 bound params per query
+// One statement for any number of rows: rows go in as a single JSON parameter and
+// SQLite unpacks them with json_each on the D1 side (keeps Worker CPU low, e.g. for
+// the ~500-row baseline snapshot).
+const SNAPSHOT_UPSERT_SQL =
+  `INSERT INTO tank_snapshots (account_id, tank_id, ${STAT_KEYS.join(',')}) ` +
+  `SELECT ?1, json_extract(value, '$[0]'), ${STAT_KEYS.map((_, i) => `json_extract(value, '$[${i + 1}]')`).join(', ')} ` +
+  `FROM json_each(?2) WHERE true ` +
+  `ON CONFLICT(account_id, tank_id) DO UPDATE SET ${STAT_KEYS.map((k) => `${k}=excluded.${k}`).join(',')}`;
 
 function snapshotUpserts(db, accountId, rows) {
-  const out = [];
-  for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
-    const chunk = rows.slice(i, i + ROWS_PER_INSERT);
-    const ph = chunk.map(() => `(${SNAP_COLS.map(() => '?').join(',')})`).join(',');
-    const sql =
-      `INSERT INTO tank_snapshots (${SNAP_COLS.join(',')}) VALUES ${ph} ` +
-      `ON CONFLICT(account_id, tank_id) DO UPDATE SET ` +
-      STAT_KEYS.map((k) => `${k}=excluded.${k}`).join(',');
-    const args = [];
-    for (const r of chunk) args.push(accountId, r.tank_id, ...STAT_KEYS.map((k) => r[k]));
-    out.push(db.prepare(sql).bind(...args));
-  }
-  return out;
+  if (!rows.length) return [];
+  const packed = JSON.stringify(rows.map((r) => [r.tank_id, ...STAT_KEYS.map((k) => r[k])]));
+  return [db.prepare(SNAPSHOT_UPSERT_SQL).bind(accountId, packed)];
 }
 
 const REC_COLS = ['account_id', 'tank_id', 'ts', ...STAT_KEYS, 'acct_seen_at', 'detected_at', 'source', 'status'];
