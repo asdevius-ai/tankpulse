@@ -22,7 +22,8 @@ jobs:
           node-version: 22
       - name: Fetch
         env:
-          WG_APP_ID: ${{ secrets.WG_APP_ID }}
+          # The site's public browser key (already in docs/js), so this job never eats into the tracker's limit.
+          WG_POP_APP_ID: 6ade12a6f50d9884af317a0ec3379806
         run: node scripts/update-popular.mjs
       - name: Commit if changed
         run: |

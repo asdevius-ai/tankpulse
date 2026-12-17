@@ -6,7 +6,7 @@
 //   data/popular-state.json — { sample: { at, ids }, snaps: [{ at, players, sums }] } (not served)
 //   docs/data/popular.json  — { updated, players, hours, total, top: [[tank_id, battles, share]] }
 //
-// Env: WG_APP_ID (required).
+// Env: WG_POP_APP_ID (preferred; a key of its own so the battle tracker's request limit is untouched) or WG_APP_ID.
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { sumBattles, rollSnapshots, pickBase, topDiff, shiftSnapshots } from './popular-lib.mjs';
@@ -14,19 +14,19 @@ import { sumBattles, rollSnapshots, pickBase, topDiff, shiftSnapshots } from './
 const STATE = new URL('../data/popular-state.json', import.meta.url);
 const OUT = new URL('../docs/data/popular.json', import.meta.url);
 const WG = 'https://api.worldoftanks.eu/wot';
-const APP = process.env.WG_APP_ID;
+const APP = process.env.WG_POP_APP_ID || process.env.WG_APP_ID;
 const SAMPLE = 20000; // active players
-const PARALLEL = 6; // concurrent WG requests (server keys allow ~20/s)
+const PARALLEL = 4; // concurrent WG requests
 const INACTIVE_DAYS = 7; // a player who hasn't played this long is replaced
 const now = Math.floor(Date.now() / 1000);
 
 if (!APP) {
-  console.log('WG_APP_ID is not set, skipping');
+  console.log('WG_POP_APP_ID / WG_APP_ID is not set, skipping');
   process.exit(0);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function wg(path, params, tries = 4) {
+async function wg(path, params, tries = 8) {
   const qs = new URLSearchParams({ application_id: APP, ...params });
   let err;
   for (let i = 0; i < tries; i++) {
@@ -37,7 +37,7 @@ async function wg(path, params, tries = 4) {
       throw new Error(`${path}: ${b.error?.message || res.status}`);
     } catch (e) {
       err = e;
-      await sleep(1500 * (i + 1));
+      await sleep((/REQUEST_LIMIT/.test(e.message) ? 3000 : 1500) * (i + 1));
     }
   }
   throw err;
@@ -122,7 +122,8 @@ if (!state?.sample || state.sample.ids.length < SAMPLE * 0.9) {
 }
 
 const ids = state.sample.ids;
-const [rows, last] = await Promise.all([tanksOf(ids), lastBattles(ids)]);
+const rows = await tanksOf(ids);
+const last = await lastBattles(ids);
 
 // Replace players who stopped playing (or whose account is gone) with new active ones.
 const stale = ids.filter((id) => last[id] == null || now - last[id] > INACTIVE_DAYS * 86400 || !Array.isArray(rows[id]));
