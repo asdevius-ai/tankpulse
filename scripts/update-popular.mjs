@@ -1,6 +1,7 @@
 // Tank popularity on the EU server (run by GitHub Actions every 6 hours).
-// Wargaming has no "popular tanks" endpoint, so we keep a fixed sample of active EU players
-// (taken from random clans) and diff their per-tank battle counters between snapshots.
+// Wargaming has no "popular tanks" endpoint, so we keep a sample of active EU players (taken from random clans,
+// at most 20 per clan) and diff their per-tank battle counters between snapshots. Players who haven't played
+// for INACTIVE_DAYS are swapped for new active ones on every run (see shiftSnapshots), so the sample stays current.
 //
 //   data/popular-state.json — { sample: { at, ids }, snaps: [{ at, players, sums }] } (not served)
 //   docs/data/popular.json  — { updated, players, hours, total, top: [[tank_id, battles, share]] }
@@ -8,14 +9,15 @@
 // Env: WG_APP_ID (required).
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { sumBattles, rollSnapshots, pickBase, topDiff } from './popular-lib.mjs';
+import { sumBattles, rollSnapshots, pickBase, topDiff, shiftSnapshots } from './popular-lib.mjs';
 
 const STATE = new URL('../data/popular-state.json', import.meta.url);
 const OUT = new URL('../docs/data/popular.json', import.meta.url);
 const WG = 'https://api.worldoftanks.eu/wot';
 const APP = process.env.WG_APP_ID;
-const SAMPLE = 3000; // active players
-const RESAMPLE_DAYS = 30;
+const SAMPLE = 20000; // active players
+const PARALLEL = 6; // concurrent WG requests (server keys allow ~20/s)
+const INACTIVE_DAYS = 7; // a player who hasn't played this long is replaced
 const now = Math.floor(Date.now() / 1000);
 
 if (!APP) {
@@ -47,14 +49,29 @@ const shuffle = (a) => {
   }
   return a;
 };
+/** Run fn over items with at most `n` in flight; results keep the input order. */
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i);
+      }
+    }),
+  );
+  return out;
+}
 const chunks = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 
-async function buildSample() {
+/** Find `need` active players (played in the last 3 days) from random clans, skipping `exclude`. */
+async function findActive(need, exclude = new Set()) {
   const total = (await wg('/clans/list/', { limit: 1, fields: 'clan_id' })).meta.total;
   const pages = Math.ceil(total / 100);
-  const seen = new Set();
+  const seen = new Set(exclude);
   const active = [];
-  for (let round = 0; round < 200 && active.length < SAMPLE; round++) {
+  for (let round = 0; round < 2000 && active.length < need; round++) {
     const page = 1 + Math.floor(Math.random() * pages);
     const clans = (await wg('/clans/list/', { limit: 100, page_no: page, fields: 'clan_id,members_count' })).data
       .filter((c) => c.members_count >= 5)
@@ -65,33 +82,63 @@ async function buildSample() {
     const members = Object.values(info)
       .flatMap((c) => shuffle((c?.members || []).map((m) => m.account_id)).slice(0, 20))
       .filter((id) => !seen.has(id) && seen.add(id));
-    for (const ids of chunks(members, 100)) {
-      const acc = (await wg('/account/info/', { account_id: ids.join(','), fields: 'last_battle_time' })).data;
+    const infos = await pool(chunks(members, 100), PARALLEL, (ids) =>
+      wg('/account/info/', { account_id: ids.join(','), fields: 'last_battle_time' }).then((r) => r.data),
+    );
+    for (const acc of infos)
       for (const [id, a] of Object.entries(acc)) if (a && now - a.last_battle_time < 3 * 86400) active.push(Number(id));
-    }
-    console.log(`sample: ${active.length}/${SAMPLE} after ${round + 1} clan pages`);
+    if (round % 20 === 0) console.log(`active players: ${active.length}/${need} after ${round + 1} clan pages`);
   }
-  return { at: now, ids: shuffle(active).slice(0, SAMPLE) };
+  return shuffle(active).slice(0, need);
 }
 
-async function snapshot(ids) {
+/** { account_id: [{ tank_id, statistics: { battles } }] } for the given players. */
+async function tanksOf(ids) {
   const rows = {};
-  for (const part of chunks(ids, 100)) {
-    Object.assign(rows, (await wg('/account/tanks/', { account_id: part.join(','), fields: 'tank_id,statistics.battles' })).data);
-  }
-  return { at: now, ...sumBattles(rows) };
+  const parts = await pool(chunks(ids, 100), PARALLEL, (part) =>
+    wg('/account/tanks/', { account_id: part.join(','), fields: 'tank_id,statistics.battles' }).then((r) => r.data),
+  );
+  for (const d of parts) Object.assign(rows, d);
+  return rows;
+}
+
+/** { account_id: last_battle_time or null } */
+async function lastBattles(ids) {
+  const out = {};
+  const parts = await pool(chunks(ids, 100), PARALLEL, (part) =>
+    wg('/account/info/', { account_id: part.join(','), fields: 'last_battle_time' }).then((r) => r.data),
+  );
+  for (const d of parts) for (const [id, a] of Object.entries(d)) out[id] = a ? a.last_battle_time : null;
+  return out;
 }
 
 let state = null;
 try {
   state = JSON.parse(await readFile(STATE, 'utf8'));
 } catch {}
-if (!state?.sample || now - state.sample.at > RESAMPLE_DAYS * 86400) {
+if (!state?.sample || state.sample.ids.length < SAMPLE * 0.9) {
   console.log('building a new player sample');
-  state = { sample: await buildSample(), snaps: [] };
+  state = { sample: { at: now, ids: await findActive(SAMPLE) }, snaps: [] };
 }
 
-const cur = await snapshot(state.sample.ids);
+const ids = state.sample.ids;
+const [rows, last] = await Promise.all([tanksOf(ids), lastBattles(ids)]);
+
+// Replace players who stopped playing (or whose account is gone) with new active ones.
+const stale = ids.filter((id) => last[id] == null || now - last[id] > INACTIVE_DAYS * 86400 || !Array.isArray(rows[id]));
+if (stale.length) {
+  const fresh = await findActive(stale.length, new Set(ids));
+  const freshRows = await tanksOf(fresh);
+  const gone = Object.fromEntries(stale.map((id) => [id, rows[id]]));
+  shiftSnapshots(state.snaps, gone, freshRows);
+  for (const id of stale) delete rows[id];
+  Object.assign(rows, freshRows);
+  const drop = new Set(stale);
+  state.sample.ids = [...ids.filter((id) => !drop.has(id)), ...fresh];
+  console.log(`replaced ${stale.length} inactive players with ${fresh.length} active ones`);
+}
+
+const cur = { at: now, ...sumBattles(rows) };
 console.log(`snapshot: ${cur.players} players, ${Object.keys(cur.sums).length} tanks`);
 const base = pickBase(state.snaps, now);
 state.snaps = rollSnapshots(state.snaps, cur);

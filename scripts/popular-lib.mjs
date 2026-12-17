@@ -43,3 +43,18 @@ export function topDiff(cur, base, n = 40) {
   d.sort((a, b) => b[1] - a[1]);
   return { total, top: d.slice(0, n).map(([id, x]) => [id, x, total ? Math.round((x / total) * 10000) / 10000 : 0]) };
 }
+
+/**
+ * Swap players in the sample without breaking the diffs: take the removed players' current counters out of
+ * every stored snapshot and put the new players' current counters in. A removed player's battles inside the
+ * window still count (base loses his current value, which includes them); a new player counts from now on.
+ */
+export function shiftSnapshots(snaps, removedRows, addedRows) {
+  const minus = sumBattles(removedRows).sums;
+  const plus = sumBattles(addedRows).sums;
+  for (const s of snaps || []) {
+    for (const [id, b] of Object.entries(minus)) s.sums[id] = (s.sums[id] || 0) - b;
+    for (const [id, b] of Object.entries(plus)) s.sums[id] = (s.sums[id] || 0) + b;
+  }
+  return snaps;
+}

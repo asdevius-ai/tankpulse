@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxs369pt';
+import { summarize } from './wn8.js?v=mxs3pqtx';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, vehKind, wn8Html,
-} from './ui.js?v=mxs369pt';
+} from './ui.js?v=mxs3pqtx';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -24,16 +24,21 @@ const CLASSES = [
 // ------------------------------------------------------------- caching -----
 
 const mem = {};
-async function cached(key, ttlMs, loader) {
+// keep(v): store the value only when it is worth keeping (an empty data file may be filled soon).
+async function cached(key, ttlMs, loader, keep = () => true) {
   if (mem[key]) return mem[key];
   try {
     const s = JSON.parse(sessionStorage.getItem(key));
-    if (s && Date.now() - s.t < ttlMs) return (mem[key] = s.v);
+    if (s && Date.now() - s.t < ttlMs && keep(s.v)) return (mem[key] = s.v);
   } catch {}
   const p = loader();
   mem[key] = p;
   try {
     const v = await p;
+    if (!keep(v)) {
+      delete mem[key];
+      return v;
+    }
     mem[key] = v;
     try {
       sessionStorage.setItem(key, JSON.stringify({ t: Date.now(), v }));
@@ -465,7 +470,7 @@ const pm3Data = () => cached('pm3-v2', 24 * 3600e3, () => ctx.getJson('data/pm3.
 /** { tank_id: 'HT_break' | 'MT_sniper' | 'SPG' | … } — vehicle roles from the game client. */
 const rolesData = () => cached('roles-v1', 24 * 3600e3, () => ctx.getJson('data/roles.json'));
 /** { videos: { tank_id: [{ v, t, d, ch }] } } — KorbenDallas videos per tank (scripts/update-korben.mjs). */
-const korbenData = () => cached('korben-v1', 3 * 3600e3, () => ctx.getJson('data/korben.json'));
+const korbenData = () => cached('korben-v1', 3 * 3600e3, () => ctx.getJson('data/korben.json'), (v) => Object.keys(v?.videos || {}).length > 0);
 /** { builds: { tank_id: { v, t, s, a?, n? } } } — equipment KorbenDallas recommends, read from his reviews. */
 const korbenBuilds = () => cached('korben-builds-v1', 24 * 3600e3, () => ctx.getJson('data/korben-builds.json'));
 
@@ -750,6 +755,9 @@ const tankIcons = (ids) =>
     return Object.fromEntries(ids.map((id) => [id, d?.[id]?.images?.small_icon?.replace(/^http:/, 'https:') || null]));
   });
 
+const kindTags = (k) =>
+  k ? `<span class="tag ${k.cls === 'coll' ? 'coll' : 'warn'}">${k.label}</span>${k.extra ? `<span class="tag">${k.extra}</span>` : ''}` : '';
+
 const battlesWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бій' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'бої' : 'боїв');
 
 const popCard = (id, sub, img) => {
@@ -768,7 +776,7 @@ async function popularTanks(view) {
   const [agg, kd, pop] = await Promise.all([
     cached('rec-all', 5 * 60e3, () => ctx.api('/api/aggregate', { from: 0, to: 2 ** 31 })).catch(() => null),
     korbenData().catch(() => null),
-    cached('popular-v1', 3 * 3600e3, () => ctx.getJson('data/popular.json')).catch(() => null),
+    cached('popular-v1', 3 * 3600e3, () => ctx.getJson('data/popular.json'), (v) => v?.top?.length > 0).catch(() => null),
   ]);
   const played = {};
   for (const p of agg?.players || [])
@@ -836,10 +844,10 @@ export async function viewTank(id, view) {
   }
   const korben = `https://www.youtube.com/results?search_query=${encodeURIComponent(`KorbenDallas ${v.n}`)}`;
   app.innerHTML = `${crumb('#/tank', 'Інший танк')}
-    <div class="panel hero tank-hero rise" style="--c:${v.k === 'c' ? '#8fb3d9' : v.p ? '#f2c25e' : '#4a92b7'}">
+    <div class="panel hero tank-hero rise" style="--c:${v.k ? '#8fb3d9' : v.p ? '#f2c25e' : '#4a92b7'}">
       <div>
         <div class="hero-id"><span class="tier-xl">${tierRoman(v.t)}</span><div style="min-width:0"><h1 class="${vehKind(v)?.cls || ''}">${esc(v.fn || v.n)}</h1>
-          <div class="hero-meta"><span><span class="cls">${classGlyph(v.c)}</span>${esc(className(v.c))}</span><span>${esc(nationName(v.na))}</span><span>${v.t} рівень</span><span id="trole" hidden></span>${vehKind(v) ? `<span class="tag ${vehKind(v).cls === 'coll' ? 'coll' : 'warn'}">${vehKind(v).label}</span>` : ''}</div></div></div>
+          <div class="hero-meta"><span><span class="cls">${classGlyph(v.c)}</span>${esc(className(v.c))}</span><span>${esc(nationName(v.na))}</span><span>${v.t} рівень</span><span id="trole" hidden></span>${kindTags(vehKind(v))}</div></div></div>
         <div class="hero-actions"><div id="ts" style="min-width:min(320px,100%)"></div></div>
       </div>
       <div class="tank-img" id="timg"></div>

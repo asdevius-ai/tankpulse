@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sumBattles, rollSnapshots, pickBase, topDiff } from '../scripts/popular-lib.mjs';
+import { sumBattles, rollSnapshots, pickBase, topDiff, shiftSnapshots } from '../scripts/popular-lib.mjs';
 
 test('sumBattles adds battles per tank and skips missing accounts', () => {
   const r = sumBattles({
@@ -33,4 +33,15 @@ test('topDiff ranks battles played between snapshots and ignores drops', () => {
   const r = topDiff({ 1: 110, 2: 50, 3: 7 }, { 1: 100, 2: 20, 3: 9 });
   assert.equal(r.total, 40);
   assert.deepEqual(r.top, [[2, 30, 0.75], [1, 10, 0.25]]);
+});
+
+test('shiftSnapshots keeps the diff exact when players are swapped', () => {
+  // Players 1 and 2; player 2 plays 3 battles on tank 10 and then goes inactive; player 3 replaces him.
+  const base = { at: 0, sums: { 10: 100 + 50 } };
+  const p1now = [{ tank_id: 10, statistics: { battles: 104 } }];
+  const p2now = [{ tank_id: 10, statistics: { battles: 53 } }];
+  const p3now = [{ tank_id: 10, statistics: { battles: 900 } }];
+  const [b] = shiftSnapshots([base], { 2: p2now }, { 3: p3now });
+  const cur = sumBattles({ 1: p1now, 3: p3now }).sums;
+  assert.deepEqual(topDiff(cur, b.sums).top, [[10, 7, 1]]); // 4 by player 1 + 3 by player 2
 });

@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=mxs369pt';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=mxs3pqtx';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -195,11 +195,14 @@ export const nationName = (n) => NATION[n] || n || '';
 export const classGlyph = (c) => `<svg viewBox="0 0 12 12" aria-hidden="true">${CLS_GLYPH[c] || ''}</svg>`;
 
 /** Tank label; links to the tank page unless link=false. */
-/** What kind of vehicle it is: { label, cls } for premium, PM reward and collector vehicles, else null. */
+/**
+ * What kind of vehicle it is: { label, cls, extra } for collector, PM reward and premium vehicles, else null.
+ * PM reward tanks count as collector vehicles (main label), with "нагорода ЛБЗ" as a second label.
+ */
 export function vehKind(v) {
   if (!v) return null;
   if (v.k === 'c') return { label: 'колекційний', cls: 'coll' };
-  if (v.k === 'r') return { label: 'нагорода ЛБЗ', cls: 'prem' };
+  if (v.k === 'r') return { label: 'колекційний', cls: 'coll', extra: 'нагорода ЛБЗ' };
   if (v.p) return { label: 'преміум', cls: 'prem' };
   return null;
 }
@@ -210,7 +213,7 @@ export function tankHtml(veh, id, link = true) {
   const href = link ? ` href="#/tank/${esc(id)}"` : '';
   if (!v) return `<${tag} class="tank"${href}><span class="tier-b">?</span><span class="muted">Танк #${esc(id)}</span></${tag}>`;
   const k = vehKind(v);
-  return `<${tag} class="tank"${href} title="${esc(v.fn || v.n)} · ${esc(className(v.c))}${k ? ` · ${k.label}` : ''}"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><span class="tn ${k?.cls || ''}">${esc(v.n)}</span></${tag}>`;
+  return `<${tag} class="tank"${href} title="${esc(v.fn || v.n)} · ${esc(className(v.c))}${k ? ` · ${k.label}` : ''}${k?.extra ? ` · ${k.extra}` : ''}"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><span class="tn ${k?.cls || ''}">${esc(v.n)}</span></${tag}>`;
 }
 
 /** Marks of excellence on a gun: 0..3 bars. */

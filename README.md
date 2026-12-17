@@ -48,7 +48,7 @@ More details, including the design for a future client mod: [ARCHITECTURE.md](AR
 | Mark of excellence and Ace Tanker thresholds | [poliroid.me](https://poliroid.me/) public API (EU) |
 | First personal missions campaign | Wargaming API `encyclopedia/personalmissions` (English only) |
 | KorbenDallas videos per tank, with jump links to the equipment / field modification / crew chapters | YouTube Data API v3 (`scripts/update-korben.mjs`, every 6 hours; needs the `YT_API_KEY` secret) |
-| Tank popularity on EU (share of battles over the last 7 days) | Wargaming API: a fixed sample of ~3,000 active EU players from random clans, per-tank battle counters diffed between snapshots (`scripts/update-popular.mjs`, every 6 hours) |
+| Tank popularity on EU (share of battles over the last 7 days) | Wargaming API: a fixed sample of ~20,000 active EU players from random clans, per-tank battle counters diffed between snapshots; players inactive for 7 days are swapped for new ones (`scripts/update-popular.mjs`, every 6 hours) |
 | Sector 3 and Fossa missions, vehicle roles | Extracted from the game client by [`scripts/extract-pm3.py`](scripts/extract-pm3.py) into `docs/data/pm3.json` and `docs/data/roles.json` |
 
 Wargaming does not publish credits earned per battle, so there is no "how much a tank earns" service yet.
