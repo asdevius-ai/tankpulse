@@ -1,0 +1,229 @@
+// HTTP API for the site (GET, CORS) + admin endpoints.
+
+import { newStats, wgGet } from './wg.js';
+
+const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
+
+function corsHeaders(req, env) {
+  const origin = req.headers.get('Origin');
+  const allowed = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const h = { Vary: 'Origin' };
+  if (origin && allowed.includes(origin)) {
+    h['Access-Control-Allow-Origin'] = origin;
+    h['Access-Control-Allow-Methods'] = 'GET, OPTIONS';
+    h['Access-Control-Allow-Headers'] = 'Content-Type';
+    h['Access-Control-Max-Age'] = '86400';
+  }
+  return h;
+}
+
+function json(data, status = 200, extra = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...extra },
+  });
+}
+
+const int = (v, def, min, max) => {
+  const n = Number.parseInt(v ?? '', 10);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(max, Math.max(min, n));
+};
+
+async function activePlayers(env, accountId) {
+  const sql =
+    'SELECT account_id, nickname, last_battle_time, last_record_at, baseline_at, rec_battles, rec_single, rec_records, pending_since FROM players WHERE active=1' +
+    (accountId ? ' AND account_id=?' : '') +
+    ' ORDER BY nickname COLLATE NOCASE';
+  const st = env.DB.prepare(sql);
+  const { results } = await (accountId ? st.bind(accountId) : st).all();
+  return results;
+}
+
+// --- aggregates -------------------------------------------------------------
+
+// Last N battles: newest records first; the record that crosses N is taken proportionally.
+const LAST_N_SQL = `
+WITH r AS (
+  SELECT id, tank_id, ts, ${SUM_COLS.join(',')}
+  FROM records WHERE account_id = ?1 AND status = 'final'
+  ORDER BY ts DESC, id DESC LIMIT ?2
+), c AS (
+  SELECT *, SUM(battles) OVER (ORDER BY ts DESC, id DESC ROWS UNBOUNDED PRECEDING) AS cum FROM r
+), f AS (
+  SELECT *, CASE WHEN cum <= ?2 THEN 1.0 ELSE (?2 - (cum - battles)) * 1.0 / battles END AS k
+  FROM c WHERE cum - battles < ?2
+)
+SELECT tank_id,
+  ${SUM_COLS.map((c) => `SUM(${c} * k) AS ${c}`).join(',\n  ')},
+  SUM(CASE WHEN battles = 1 THEN 1 ELSE 0 END) AS single,
+  MAX(CASE WHEN k < 1 THEN battles ELSE 0 END) AS boundary,
+  MIN(ts) AS first_ts, MAX(ts) AS last_ts
+FROM f GROUP BY tank_id`;
+
+const PERIOD_SQL = `
+SELECT tank_id,
+  ${SUM_COLS.map((c) => `SUM(${c}) AS ${c}`).join(',\n  ')},
+  SUM(CASE WHEN battles = 1 THEN 1 ELSE 0 END) AS single,
+  0 AS boundary,
+  MIN(ts) AS first_ts, MAX(ts) AS last_ts
+FROM records WHERE account_id = ?1 AND status = 'final' AND ts >= ?2 AND ts < ?3
+GROUP BY tank_id`;
+
+async function aggregate(env, url) {
+  const accountId = url.searchParams.get('account_id');
+  const players = await activePlayers(env, accountId);
+  if (!players.length) return { mode: null, players: [] };
+  const period = url.searchParams.has('from');
+  let stmts;
+  let mode;
+  if (period) {
+    const from = int(url.searchParams.get('from'), 0, 0, 2 ** 31);
+    const to = int(url.searchParams.get('to'), 2 ** 31, 0, 2 ** 31);
+    mode = { type: 'period', from, to };
+    stmts = players.map((p) => env.DB.prepare(PERIOD_SQL).bind(p.account_id, from, to));
+  } else {
+    const n = int(url.searchParams.get('n'), 100, 1, 100000);
+    mode = { type: 'last', n };
+    stmts = players.map((p) => env.DB.prepare(LAST_N_SQL).bind(p.account_id, n));
+  }
+  const res = await env.DB.batch(stmts); // one subrequest for all players
+  return {
+    mode,
+    players: players.map((p, i) => {
+      const tanks = res[i].results;
+      let battles = 0;
+      let single = 0;
+      let boundary = 0;
+      for (const t of tanks) {
+        battles += t.battles;
+        single += t.single;
+        boundary = Math.max(boundary, t.boundary);
+      }
+      return { ...p, battles: Math.round(battles * 1000) / 1000, single, boundary, tanks };
+    }),
+  };
+}
+
+async function records(env, url) {
+  const accountId = int(url.searchParams.get('account_id'), 0, 0, 2 ** 53);
+  if (!accountId) return json({ error: 'account_id required' }, 400);
+  const limit = int(url.searchParams.get('limit'), 100, 1, 5000);
+  const beforeTs = int(url.searchParams.get('before_ts'), 2 ** 31, 0, 2 ** 31);
+  const beforeId = int(url.searchParams.get('before_id'), 2 ** 53, 0, 2 ** 53);
+  const since = int(url.searchParams.get('since'), 0, 0, 2 ** 31);
+  const { results } = await env.DB.prepare(
+    `SELECT id, tank_id, ts, ${SUM_COLS.join(',')}, acct_seen_at, detected_at, source
+     FROM records WHERE account_id=? AND status='final' AND ts >= ? AND (ts < ? OR (ts = ? AND id < ?))
+     ORDER BY ts DESC, id DESC LIMIT ?`,
+  )
+    .bind(accountId, since, beforeTs, beforeTs, beforeId, limit)
+    .all();
+  return { account_id: accountId, records: results, more: results.length === limit };
+}
+
+function median(a) {
+  if (!a.length) return null;
+  const s = [...a].sort((x, y) => x - y);
+  return s[Math.floor(s.length / 2)];
+}
+function pct(a, p) {
+  if (!a.length) return null;
+  const s = [...a].sort((x, y) => x - y);
+  return s[Math.min(s.length - 1, Math.floor(s.length * p))];
+}
+
+async function status(env) {
+  const [meta, lat, ev] = await env.DB.batch([
+    env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'"),
+    env.DB.prepare(
+      'SELECT detected_at - ts AS total, acct_seen_at - ts AS acct, detected_at - acct_seen_at AS tanks FROM records WHERE battles=1 AND source=\'api\' AND ts > ? ORDER BY id DESC LIMIT 500',
+    ).bind(Math.floor(Date.now() / 1000) - 7 * 86400),
+    env.DB.prepare("SELECT ts, account_id, kind, detail FROM events WHERE kind != 'poll' ORDER BY id DESC LIMIT 20"),
+  ]);
+  const rows = lat.results;
+  const pick = (k) => rows.map((r) => r[k]).filter((v) => v != null);
+  return {
+    last_poll: meta.results[0] ? JSON.parse(meta.results[0].value) : null,
+    latency_s: {
+      sample: rows.length,
+      battle_to_record: { median: median(pick('total')), p90: pct(pick('total'), 0.9) },
+      battle_to_account_info: { median: median(pick('acct')), p90: pct(pick('acct'), 0.9) },
+      account_info_to_tanks_stats: { median: median(pick('tanks')), p90: pct(pick('tanks'), 0.9) },
+    },
+    events: ev.results,
+  };
+}
+
+// --- admin ------------------------------------------------------------------
+
+function isAdmin(req, env) {
+  const h = req.headers.get('Authorization') || '';
+  return env.ADMIN_TOKEN && h === `Bearer ${env.ADMIN_TOKEN}`;
+}
+
+async function addPlayer(env, nickname) {
+  const stats = newStats();
+  const list = await wgGet(env, '/account/list/', { search: nickname, type: 'exact', limit: 1 }, stats);
+  if (!list || !list.length) return json({ error: `nickname not found on EU: ${nickname}` }, 404);
+  const { account_id, nickname: nick } = list[0];
+  await env.DB.prepare(
+    `INSERT INTO players (account_id, nickname, active, added_at) VALUES (?, ?, 1, ?)
+     ON CONFLICT(account_id) DO UPDATE SET active=1, nickname=excluded.nickname`,
+  )
+    .bind(account_id, nick, Math.floor(Date.now() / 1000))
+    .run();
+  return json({ ok: true, account_id, nickname: nick, note: 'baseline will be taken on the next minute poll' });
+}
+
+// --- router -----------------------------------------------------------------
+
+export async function handleRequest(req, env, ctx, { poll }) {
+  const url = new URL(req.url);
+  const cors = corsHeaders(req, env);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+
+  try {
+    if (req.method === 'GET') {
+      const cache = { 'Cache-Control': 'public, max-age=20', ...cors };
+      if (path === '/' || path === '/api') return json({ name: 'wn8-tracker', endpoints: ['/api/players', '/api/aggregate', '/api/records', '/api/status'] }, 200, cors);
+      if (path === '/api/players') {
+        const [players, meta] = await Promise.all([activePlayers(env), env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first()]);
+        const lp = meta ? JSON.parse(meta.value) : null;
+        return json({ players, last_check: lp ? lp.at : null, last_errors: lp ? lp.stats.errors : [] }, 200, cache);
+      }
+      if (path === '/api/aggregate') return json(await aggregate(env, url), 200, cache);
+      if (path === '/api/records') {
+        const r = await records(env, url);
+        return r instanceof Response ? r : json(r, 200, cache);
+      }
+      if (path === '/api/status') return json(await status(env), 200, cache);
+    }
+
+    // Admin: add / deactivate players, run a poll manually.
+    if (path.startsWith('/api/admin/')) {
+      if (!isAdmin(req, env)) return json({ error: 'unauthorized' }, 401);
+      if (path === '/api/admin/players' && req.method === 'POST') {
+        const body = await req.json().catch(() => ({}));
+        if (!body.nickname) return json({ error: 'nickname required' }, 400);
+        return addPlayer(env, String(body.nickname).trim());
+      }
+      const m = path.match(/^\/api\/admin\/players\/(\d+)$/);
+      if (m && req.method === 'DELETE') {
+        await env.DB.prepare('UPDATE players SET active=0 WHERE account_id=?').bind(Number(m[1])).run();
+        return json({ ok: true });
+      }
+      if (path === '/api/admin/poll' && req.method === 'POST') return json(await poll(env));
+    }
+
+    // Reserved for the future client mod (see ARCHITECTURE.md).
+    if (path === '/battle' && req.method === 'POST') return json({ error: 'mod endpoint is not enabled yet' }, 501);
+
+    return json({ error: 'not found' }, 404, cors);
+  } catch (e) {
+    console.error(e);
+    return json({ error: e.message }, 500, cors);
+  }
+}

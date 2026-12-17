@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>WN8 трекер</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%234d7326'/%3E%3Ctext x='16' y='22' font-size='14' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='700'%3EW8%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/">WN8 трекер</a>
+    <nav class="tabs" aria-label="Розділи">
+      <a href="#/" data-tab="recorded">Записані бої</a>
+      <a href="#/overall" data-tab="overall">Загальна статистика</a>
+    </nav>
+    <div class="status" id="status" aria-live="polite"></div>
+  </header>
+  <main id="app"><p class="muted">Завантаження…</p></main>
+  <footer class="foot">
+    <span id="ref-info"></span>
+    <span>Дані: Wargaming API (EU). WN8 рахується на рівні вибірки.</span>
+  </footer>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

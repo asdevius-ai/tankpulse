@@ -1,0 +1,11 @@
+{
+  "name": "wot-wn8-tracker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/",
+    "reference": "node scripts/update-reference.mjs",
+    "dev:worker": "cd worker && npx wrangler dev --test-scheduled",
+    "dev:site": "npx http-server docs -p 8080 -c-1"
+  }
+}

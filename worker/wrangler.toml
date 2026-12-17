@@ -1,0 +1,20 @@
+name = "wn8-tracker"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wn8"
+database_id = "0b672e70-cb52-4e8c-8478-205a79a87a3f"
+
+[vars]
+# Comma-separated origins allowed to call the GET API from a browser.
+ALLOWED_ORIGINS = "https://asdevius-ai.github.io,http://localhost:8080,http://127.0.0.1:8080"
+
+# Secrets (wrangler secret put): WG_APP_ID, ADMIN_TOKEN
+
+[observability]
+enabled = true
