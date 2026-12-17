@@ -74,6 +74,14 @@ const P = {
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
   tank: '<path d="M3 15h18l-2 4H5l-2-4z"/><path d="M6 15v-4h9l2 4"/><path d="M10 11V8h4M14 9.5h7"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+  marks: '<path d="M6 20l3-16M11 20l3-16M16 20l3-16"/>',
+  medal: '<circle cx="12" cy="14" r="6"/><path d="M8.5 9.2 6 3h4l2 4 2-4h4l-2.5 6.2"/><path d="M12 11.5l.9 1.8 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  coins: '<ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7"/><path d="M9 15v3c0 1.7 2.7 3 6 3s6-1.3 6-3v-5c0-1.7-2.7-3-6-3"/>',
+  play: '<rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z"/>',
+  ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
 export const icon = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 
@@ -179,10 +187,34 @@ const CLASS = { lightTank: 'Легкий танк', mediumTank: 'Середні�
 export const tierRoman = (t) => ROMAN[t] || '';
 export const className = (c) => CLASS[c] || '';
 
-export function tankHtml(veh, id) {
+const NATION = {
+  ussr: 'СРСР', germany: 'Німеччина', usa: 'США', uk: 'Велика Британія', france: 'Франція', china: 'Китай', japan: 'Японія',
+  czech: 'Чехословаччина', sweden: 'Швеція', poland: 'Польща', italy: 'Італія', intunion: 'Міжнародний союз',
+};
+export const nationName = (n) => NATION[n] || n || '';
+export const classGlyph = (c) => `<svg viewBox="0 0 12 12" aria-hidden="true">${CLS_GLYPH[c] || ''}</svg>`;
+
+/** Tank label; links to the tank page unless link=false. */
+export function tankHtml(veh, id, link = true) {
   const v = veh[id];
-  if (!v) return `<span class="tank"><span class="tier-b">?</span><span class="muted">Танк #${esc(id)}</span></span>`;
-  return `<span class="tank" title="${esc(v.fn || v.n)} · ${esc(className(v.c))}${v.p ? ' · преміум' : ''}"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls"><svg viewBox="0 0 12 12" aria-hidden="true">${CLS_GLYPH[v.c] || ''}</svg></span><span class="tn ${v.p ? 'prem' : ''}">${esc(v.n)}</span></span>`;
+  const tag = link ? 'a' : 'span';
+  const href = link ? ` href="#/tank/${esc(id)}"` : '';
+  if (!v) return `<${tag} class="tank"${href}><span class="tier-b">?</span><span class="muted">Танк #${esc(id)}</span></${tag}>`;
+  return `<${tag} class="tank"${href} title="${esc(v.fn || v.n)} · ${esc(className(v.c))}${v.p ? ' · преміум' : ''}"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><span class="tn ${v.p ? 'prem' : ''}">${esc(v.n)}</span></${tag}>`;
+}
+
+/** Marks of excellence on a gun: 0..3 bars. */
+export function moeHtml(n) {
+  if (n == null) return '<span class="faint">—</span>';
+  return `<span class="moe" title="${n ? `${n} ${n === 1 ? 'позначка' : 'позначки'} на стволі` : 'Немає позначок'}">${[1, 2, 3].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span>`;
+}
+
+const MASTERY = ['', 'III', 'II', 'I', 'М'];
+const MASTERY_T = ['Немає знака', 'Знак класності III ступеня', 'Знак класності II ступеня', 'Знак класності I ступеня', '«Майстер»'];
+/** Mastery badge: 0 none, 1 = III class … 4 = Ace Tanker. */
+export function masteryHtml(m) {
+  if (!m) return '<span class="faint">—</span>';
+  return `<span class="mb m${m}" title="${MASTERY_T[m]}">${MASTERY[m]}</span>`;
 }
 
 // ------------------------------------------------------------ tables -------
@@ -192,7 +224,7 @@ export function tankHtml(veh, id) {
  * columns: [{ key, label, sort?: row => value, html: row => string, cls?, title?, hideSm? }]
  * opts.href: row => url (whole row clickable)
  */
-export function sortableTable(container, columns, rows, { sortKey, asc = false, empty = 'Немає даних', href } = {}) {
+export function sortableTable(container, columns, rows, { sortKey, asc = false, empty = 'Немає даних', href, onSort } = {}) {
   let key = sortKey;
   let dir = asc;
   let first = true;
@@ -232,6 +264,7 @@ export function sortableTable(container, columns, rows, { sortKey, asc = false, 
           key = k;
           dir = false;
         }
+        onSort?.(key, dir);
         render();
       };
       th.addEventListener('click', go);

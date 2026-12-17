@@ -4,6 +4,7 @@ import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
 } from './ui.js';
+import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js';
 
 const app = document.getElementById('app');
 const state = {
@@ -621,79 +622,9 @@ async function viewOverall(id, view) {
 }
 
 function setupSearch() {
-  const q = app.querySelector('#q');
-  const box = app.querySelector('#sugg');
-  let timer;
-  let seq = 0;
-  let items = [];
-  let idx = -1;
-  const close = () => {
-    box.hidden = true;
-    idx = -1;
-  };
-  const go = (it) => {
-    close();
-    q.blur();
+  attachPlayerSearch(app.querySelector('#q'), app.querySelector('#sugg'), (it) => {
     location.hash = `#/overall/${it.account_id}`;
-  };
-  const tracked = (aid) => state.players.some((p) => p.account_id === aid);
-  const draw = () => {
-    box.innerHTML = items.length
-      ? items.map((it, i) => `<button data-i="${i}" class="${i === idx ? 'on' : ''}">${avatar(it.nickname, 'sm')}${esc(it.nickname)}${tracked(it.account_id) ? '<span class="tag">відстежується</span>' : ''}</button>`).join('')
-      : '<div class="msg">Нічого не знайдено</div>';
-    box.hidden = false;
-    box.querySelectorAll('button').forEach((b) =>
-      b.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        go(items[Number(b.dataset.i)]);
-      }),
-    );
-  };
-  q.addEventListener('input', () => {
-    clearTimeout(timer);
-    const v = q.value.trim();
-    if (v.length < 3) return close();
-    timer = setTimeout(async () => {
-      const my = ++seq;
-      try {
-        const res = await wg('/account/list/', { search: v, type: 'startswith', limit: 8 });
-        if (my !== seq) return;
-        items = res || [];
-        idx = -1;
-        draw();
-      } catch (e) {
-        box.innerHTML = `<div class="msg">${esc(e.message)}</div>`;
-        box.hidden = false;
-      }
-    }, 280);
   });
-  q.addEventListener('keydown', async (e) => {
-    if (e.key === 'ArrowDown' && items.length) {
-      idx = Math.min(items.length - 1, idx + 1);
-      draw();
-      e.preventDefault();
-    } else if (e.key === 'ArrowUp' && items.length) {
-      idx = Math.max(0, idx - 1);
-      draw();
-      e.preventDefault();
-    } else if (e.key === 'Enter') {
-      if (idx >= 0 && items[idx]) return go(items[idx]);
-      const v = q.value.trim();
-      if (!v) return;
-      try {
-        const res = await wg('/account/list/', { search: v, type: 'exact', limit: 1 });
-        if (res && res[0]) go(res[0]);
-        else {
-          items = [];
-          draw();
-        }
-      } catch {}
-    } else if (e.key === 'Escape') {
-      close();
-      q.blur();
-    }
-  });
-  q.addEventListener('blur', () => setTimeout(close, 150));
 }
 
 async function showOverall(id, el, view) {
@@ -774,16 +705,23 @@ function syncTabs(tab) {
   placeIndicator(nav);
 }
 
+const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank'];
+const tabFor = (a) => (a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
+
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
   const [, a, b] = h.split('/');
   const view = ++state.view;
   state.reload = null;
-  syncTabs(a === 'overall' ? 'overall' : 'recorded');
+  syncTabs(tabFor(a));
   window.scrollTo({ top: 0, behavior: 'instant' });
   try {
     if (a === 'player' && b) await viewPlayer(b, view);
     else if (a === 'overall') await viewOverall(b, view);
+    else if (a === 'services') viewServices();
+    else if (a === 'marks' || a === 'mastery') await viewThresholds(a, view);
+    else if (a === 'pm') await viewPm(view);
+    else if (a === 'tank') await viewTank(b, view);
     else await viewRecorded(view);
   } catch (e) {
     console.error(e);
@@ -805,7 +743,8 @@ document.addEventListener('keydown', (e) => {
   setTimeout(() => document.getElementById('q')?.focus(), 30);
 });
 
-syncTabs(location.hash.startsWith('#/overall') ? 'overall' : 'recorded');
+setupServices({ app, state, wg, getJson, wgTankRow });
+syncTabs(tabFor(location.hash.split('/')[1]));
 await Promise.all([loadReference(), refreshPlayers()]);
 route();
 setInterval(refreshPlayers, 30_000);
