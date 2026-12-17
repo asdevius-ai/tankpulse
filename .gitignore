@@ -6,3 +6,4 @@ worker/.dev.vars
 
 # KorbenDallas subtitles (local only)
 korben-subs/
+__pycache__/
