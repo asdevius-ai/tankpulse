@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxs2akvg';
+import { summarize } from './wn8.js?v=mxs2u53w';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, wn8Html,
-} from './ui.js?v=mxs2akvg';
+} from './ui.js?v=mxs2u53w';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -743,12 +743,79 @@ export async function viewPm(view) {
 
 // --------------------------------------------------------- tank page -------
 
+/** Small tank pictures for a list of ids (one WG call, cached for a week). */
+const tankIcons = (ids) =>
+  cached(`ticons-${ids.join(',')}`, 7 * 86400e3, async () => {
+    const d = await ctx.wg('/encyclopedia/vehicles/', { tank_id: ids.join(','), fields: 'images.small_icon' });
+    return Object.fromEntries(ids.map((id) => [id, d?.[id]?.images?.small_icon?.replace(/^http:/, 'https:') || null]));
+  });
+
+const battlesWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бій' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'бої' : 'боїв');
+
+const popCard = (id, sub, img) => {
+  const v = ctx.state.veh[id];
+  if (!v) return '';
+  return `<a class="pop-card" href="#/tank/${id}">
+    <span class="pop-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : icon('tank')}</span>
+    <span class="pop-name"><span class="tier-b">${tierRoman(v.t)}</span><span class="cls">${classGlyph(v.c)}</span><b class="${v.p ? 'prem' : ''}">${esc(v.n)}</b></span>
+    <span class="pop-sub">${sub}</span>
+  </a>`;
+};
+
+/** Under the tank search: what the friends play most, and KorbenDallas' latest reviews. */
+async function popularTanks(view) {
+  const { state } = ctx;
+  const [agg, kd] = await Promise.all([
+    cached('rec-all', 5 * 60e3, () => ctx.api('/api/aggregate', { from: 0, to: 2 ** 31 })).catch(() => null),
+    korbenData().catch(() => null),
+  ]);
+  const played = {};
+  for (const p of agg?.players || [])
+    for (const t of p.tanks) {
+      const e = (played[t.tank_id] ??= { b: 0, who: {} });
+      e.b += t.battles;
+      e.who[p.nickname] = (e.who[p.nickname] || 0) + t.battles;
+    }
+  const friends = Object.entries(played)
+    .filter(([id]) => state.veh[id])
+    .sort((a, b) => b[1].b - a[1].b)
+    .slice(0, 8);
+  const fresh = Object.entries(kd?.videos || {})
+    .filter(([id, l]) => state.veh[id] && l[0]?.d)
+    .sort((a, b) => b[1][0].d.localeCompare(a[1][0].d))
+    .slice(0, 8);
+  if (!friends.length && !fresh.length) return;
+  const ids = [...new Set([...friends.map(([id]) => id), ...fresh.map(([id]) => id)])];
+  const img = await tankIcons(ids).catch(() => ({}));
+  if (view !== state.view) return;
+  const box = ctx.app.querySelector('#pop');
+  if (!box) return;
+  const sec = (title, ic, cards) =>
+    cards.length ? `<div class="section rise"><div class="section-head"><h2>${icon(ic)}${title}</h2></div><div class="pop-grid">${cards.join('')}</div></div>` : '';
+  box.innerHTML =
+    sec(
+      'Популярні в друзів',
+      'flame',
+      friends.map(([id, e]) => {
+        const top = Object.entries(e.who).sort((a, b) => b[1] - a[1])[0];
+        return popCard(id, `${fmt0(e.b)} ${battlesWord(e.b)} · найбільше ${esc(top[0])}`, img[id]);
+      }),
+    ) +
+    sec(
+      'Свіжі огляди KorbenDallas',
+      'play',
+      fresh.map(([id, l]) => popCard(id, `огляд ${fmtYtDate(l[0].d)}`, img[id])),
+    );
+}
+
 export async function viewTank(id, view) {
   const { app, state } = ctx;
   if (!id) {
     app.innerHTML = `${crumb('#/services', 'Сервіси')}<div class="panel search-hero rise"><div class="eyebrow">${icon('tank')}Довідка по танку · EU</div><h1>Оберіть танк</h1><div class="sub muted" style="margin:6px 0 18px">Позначки, «Майстер», очікувані значення WN8, ЛБЗ і відео KorbenDallas.</div><div id="ts"></div></div>`;
     app.querySelector('#ts').append(tankSearch('Назва танка…'));
     if (matchMedia('(hover: hover)').matches) app.querySelector('#ts input').focus();
+    app.insertAdjacentHTML('beforeend', '<div id="pop"></div>');
+    popularTanks(view).catch(() => {});
     return;
   }
   const v = state.veh[id];
