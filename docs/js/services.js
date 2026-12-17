@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxryw5on';
+import { summarize } from './wn8.js?v=mxrz5ttq';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, wn8Html,
-} from './ui.js?v=mxryw5on';
+} from './ui.js?v=mxrz5ttq';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -345,12 +345,6 @@ export function viewServices() {
           </a>`,
         )
         .join('')}
-      <div class="svc off rise" style="--g:linear-gradient(135deg,#4b5563,#1f2937);--i:5">
-        <span class="svc-ico">${icon('coins')}</span>
-        <b>Як фармить танк <span class="tag">Скоро</span></b>
-        <span class="svc-d">Скільки кредитів у середньому приносить бій на кожному танку.</span>
-        <span class="svc-bg">${icon('coins')}</span>
-      </div>
     </div>`;
   app.querySelector('#ts').append(tankSearch('Знайти танк, напр. Об. 907'));
 }

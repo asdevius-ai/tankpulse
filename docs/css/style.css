@@ -436,8 +436,6 @@ a.tank:hover .tn { text-decoration: underline; text-decoration-color: rgba(242,1
 .svc .svc-bg { position: absolute; right: -24px; bottom: -28px; color: #fff; opacity: .05; transition: transform .6s var(--ease), opacity .4s; }
 .svc .svc-bg .ico { width: 150px; height: 150px; }
 .svc:hover .svc-bg { transform: rotate(-8deg) scale(1.06); opacity: .08; }
-.svc.off { opacity: .7; }
-.svc.off:hover { transform: none; }
 
 .picker { margin-bottom: 12px; }
 .picker .lbl, .filters .lbl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 600; padding-left: 4px; }
