@@ -463,6 +463,36 @@ const pm3Data = () => cached('pm3-v2', 24 * 3600e3, () => ctx.getJson('data/pm3.
 const rolesData = () => cached('roles-v1', 24 * 3600e3, () => ctx.getJson('data/roles.json'));
 /** { videos: { tank_id: [{ v, t, d, ch }] } } — KorbenDallas videos per tank (scripts/update-korben.mjs). */
 const korbenData = () => cached('korben-v1', 3 * 3600e3, () => ctx.getJson('data/korben.json'));
+/** { builds: { tank_id: { v, t, s, a?, n? } } } — equipment KorbenDallas recommends, read from his reviews. */
+const korbenBuilds = () => cached('korben-builds-v1', 24 * 3600e3, () => ctx.getJson('data/korben-builds.json'));
+
+const EQ_NAMES = {
+  ram: 'Досилач',
+  hard: 'Покращене загартування',
+  turbo: 'Турбонагнітач',
+  stab: 'Стабілізатор',
+  vent: 'Покращена вентиляція',
+  optics: 'Просвітлена оптика',
+  gld: 'Посилені приводи наведення',
+  fcs: 'Система керування вогнем',
+  vision: 'Командирський оглядовий прилад',
+  lownoise: 'Малошумна вихлопна система',
+  ump: 'Покращений механізм повороту',
+  grousers: 'Додаткові ґрунтозачепи',
+  binoc: 'Стереотруба',
+  camo: 'Маскувальна сітка',
+};
+const eqSlot = (x) =>
+  Array.isArray(x)
+    ? `<div class="eq-slot"><b>${esc(EQ_NAMES[x[0]])}</b><span class="faint">або ${x.slice(1).map((k) => esc(EQ_NAMES[k].toLowerCase())).join(', ')}</span></div>`
+    : `<div class="eq-slot"><b>${esc(EQ_NAMES[x])}</b></div>`;
+
+function buildHtml(b) {
+  return `<div class="eq-wrap"><div class="kv-label" style="margin-top:0">Обладнання, яке радить KorbenDallas:</div>
+    <div class="eq-slots">${b.s.map(eqSlot).join('')}</div>
+    ${b.a ? `<div class="eq-alt"><span class="faint">Інша збірка:</span> ${b.a.map((k) => esc(EQ_NAMES[k])).join(' · ')}</div>` : ''}
+    ${b.n ? `<p class="eq-note">${esc(b.n)}</p>` : ''}</div>`;
+}
 
 const CHAPTER_NAMES = [
   ['eq', 'Обладнання'],
@@ -474,13 +504,14 @@ const CHAPTER_NAMES = [
 const ytUrl = (id, t) => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}${t ? `&t=${t}s` : ''}`;
 const fmtYtDate = (d) => (d ? d.split('-').reverse().join('.') : '');
 
-function korbenHtml(list, name) {
+function korbenHtml(list, build, name) {
+  if (!list?.length && build) list = [{ v: build.v, t: build.t }];
   if (!list?.length) return `<p class="muted small" style="margin:0">Окремого огляду ${esc(name)} у KorbenDallas поки немає.</p>`;
   const [top, ...rest] = list;
   const chips = CHAPTER_NAMES.filter(([k]) => top.ch?.[k] != null)
     .map(([k, l]) => `<a class="chip" href="${ytUrl(top.v, top.ch[k])}" target="_blank" rel="noopener">${icon('play')}${l}</a>`)
     .join('');
-  return `<a class="kv-video" href="${ytUrl(top.v)}" target="_blank" rel="noopener">
+  return `${build ? buildHtml(build) : ''}<a class="kv-video" href="${ytUrl(top.v)}" target="_blank" rel="noopener">
       <img src="https://i.ytimg.com/vi/${encodeURIComponent(top.v)}/mqdefault.jpg" alt="" loading="lazy">
       <span><b>${esc(top.t)}</b><span class="faint small">${fmtYtDate(top.d)}</span></span></a>
     ${chips ? `<div class="kv-label">Збірка у відео — одразу до потрібного моменту:</div><div class="chips" style="margin:6px 0 0">${chips}</div>` : ''}
@@ -742,13 +773,9 @@ export async function viewTank(id, view) {
       .join('')}</div>`;
 
   const picked = getPicked();
-  korbenData()
-    .then((k) => {
-      if (view === state.view) app.querySelector('#tk').innerHTML = korbenHtml(k?.videos?.[id], v.n);
-    })
-    .catch(() => {
-      if (view === state.view) app.querySelector('#tk').innerHTML = '';
-    });
+  Promise.all([korbenData().catch(() => null), korbenBuilds().catch(() => null)]).then(([k, b]) => {
+    if (view === state.view) app.querySelector('#tk').innerHTML = korbenHtml(k?.videos?.[id], b?.builds?.[id], v.n);
+  });
   const [mk, ms, pm, pm3, roles, mine] = await Promise.all([
     marksData().catch((e) => e),
     masteryData().catch((e) => e),

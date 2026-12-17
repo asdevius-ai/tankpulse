@@ -3,3 +3,6 @@ node_modules/
 worker/.dev.vars
 *.local
 .claude/
+
+# KorbenDallas subtitles (local only)
+korben-subs/
