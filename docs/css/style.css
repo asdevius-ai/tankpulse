@@ -213,9 +213,11 @@ input[type=number]::-webkit-inner-spin-button { opacity: 0.4; }
 /* ------------------------------------------------------------- hero ---- */
 .hero {
   display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: center;
-  padding: 24px; margin-bottom: 18px; position: relative; overflow: hidden;
+  padding: 24px; margin-bottom: 18px; position: relative;
 }
-.hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(600px 240px at 0% 0%, color-mix(in srgb, var(--c, #f2c25e) 18%, transparent), transparent 70%); }
+/* The search suggestions must hang out of the hero and over the panels below it. */
+.hero:focus-within, .search-hero:focus-within, .page-head:focus-within { position: relative; z-index: 40; }
+.hero::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(600px 240px at 0% 0%, color-mix(in srgb, var(--c, #f2c25e) 18%, transparent), transparent 70%); }
 .hero > * { position: relative; }
 .hero-id { display: flex; align-items: center; gap: 18px; min-width: 0; }
 .hero-id h1 { overflow: hidden; text-overflow: ellipsis; }
@@ -373,7 +375,7 @@ pre { position: relative; background: rgba(0, 0, 0, 0.35); border: 1px solid var
 .search kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 6px; padding: 1px 6px; }
 .sugg {
   position: absolute; left: 0; right: 0; top: 100%; margin-top: 8px; z-index: 30; overflow: hidden;
-  background: rgba(16, 18, 24, 0.96); border: 1px solid var(--line2); border-radius: 14px; padding: 6px;
+  background: rgba(16, 18, 24, 0.99); border: 1px solid var(--line2); border-radius: 14px; padding: 6px;
   box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.9); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   animation: drop 0.22s var(--ease) both;
 }

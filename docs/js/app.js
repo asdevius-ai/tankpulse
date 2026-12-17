@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxrycywp';
-import { rollingWn8, summarize } from './wn8.js?v=mxrycywp';
+import { CONFIG } from './config.js?v=mxryk712';
+import { rollingWn8, summarize } from './wn8.js?v=mxryk712';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxrycywp';
-import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxrycywp';
+} from './ui.js?v=mxryk712';
+import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxryk712';
 
 const app = document.getElementById('app');
 const state = {
