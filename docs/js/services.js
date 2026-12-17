@@ -461,6 +461,31 @@ export async function viewThresholds(kind, view) {
 const pm3Data = () => cached('pm3-v2', 24 * 3600e3, () => ctx.getJson('data/pm3.json'));
 /** { tank_id: 'HT_break' | 'MT_sniper' | 'SPG' | … } — vehicle roles from the game client. */
 const rolesData = () => cached('roles-v1', 24 * 3600e3, () => ctx.getJson('data/roles.json'));
+/** { videos: { tank_id: [{ v, t, d, ch }] } } — KorbenDallas videos per tank (scripts/update-korben.mjs). */
+const korbenData = () => cached('korben-v1', 3 * 3600e3, () => ctx.getJson('data/korben.json'));
+
+const CHAPTER_NAMES = [
+  ['eq', 'Обладнання'],
+  ['fm', 'Польова модернізація'],
+  ['cr', 'Перки екіпажу'],
+  ['ar', 'Броня'],
+  ['pc', 'Плюси й мінуси'],
+];
+const ytUrl = (id, t) => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}${t ? `&t=${t}s` : ''}`;
+const fmtYtDate = (d) => (d ? d.split('-').reverse().join('.') : '');
+
+function korbenHtml(list, name) {
+  if (!list?.length) return `<p class="muted small" style="margin:0">Окремого огляду ${esc(name)} у KorbenDallas поки немає.</p>`;
+  const [top, ...rest] = list;
+  const chips = CHAPTER_NAMES.filter(([k]) => top.ch?.[k] != null)
+    .map(([k, l]) => `<a class="chip" href="${ytUrl(top.v, top.ch[k])}" target="_blank" rel="noopener">${icon('play')}${l}</a>`)
+    .join('');
+  return `<a class="kv-video" href="${ytUrl(top.v)}" target="_blank" rel="noopener">
+      <img src="https://i.ytimg.com/vi/${encodeURIComponent(top.v)}/mqdefault.jpg" alt="" loading="lazy">
+      <span><b>${esc(top.t)}</b><span class="faint small">${fmtYtDate(top.d)}</span></span></a>
+    ${chips ? `<div class="kv-label">Збірка у відео — одразу до потрібного моменту:</div><div class="chips" style="margin:6px 0 0">${chips}</div>` : ''}
+    ${rest.length ? `<div class="kv-older">${rest.map((x) => `<a href="${ytUrl(x.v)}" target="_blank" rel="noopener">${icon('play')}<span>${esc(x.t)}</span><span class="faint">${fmtYtDate(x.d)}</span></a>`).join('')}</div>` : ''}`;
+}
 
 const CATS = [
   ['assault', 'Авангард', 'ТТ, СТ і ПТ-САУ з роллю «Прорив», «Штурмовий» або «Універсальний»'],
@@ -680,8 +705,8 @@ export async function viewTank(id, view) {
       <div class="panel rise" style="--i:4"><div class="section-head"><h2>${icon('target')}Очікувані значення WN8</h2></div><div id="tev"></div></div>
       <div class="panel rise korben" style="--i:5">
         <div class="section-head"><h2>${icon('play')}KorbenDallas про цей танк</h2></div>
-        <p class="muted small" style="margin:0 0 14px">Відео KorbenDallas (сервер EU) про ${esc(v.n)}: обладнання, польова модернізація і як на ньому грати.</p>
-        <a class="btn gold" href="${korben}" target="_blank" rel="noopener">${icon('ext')}Шукати відео на YouTube</a>
+        <div id="tk"><div class="sk" style="height:120px"></div></div>
+        <a class="btn ghost sm" href="${korben}" target="_blank" rel="noopener" style="margin-top:12px">${icon('search')}Усі відео про ${esc(v.n)} на YouTube</a>
       </div>
     </div>
     <div class="section rise" style="--i:6"><div class="section-head"><h2>${icon('flag')}ЛБЗ, для яких підходить</h2></div><div id="tpm"><div class="sk" style="height:120px;border-radius:18px"></div></div></div>
@@ -717,6 +742,13 @@ export async function viewTank(id, view) {
       .join('')}</div>`;
 
   const picked = getPicked();
+  korbenData()
+    .then((k) => {
+      if (view === state.view) app.querySelector('#tk').innerHTML = korbenHtml(k?.videos?.[id], v.n);
+    })
+    .catch(() => {
+      if (view === state.view) app.querySelector('#tk').innerHTML = '';
+    });
   const [mk, ms, pm, pm3, roles, mine] = await Promise.all([
     marksData().catch((e) => e),
     masteryData().catch((e) => e),

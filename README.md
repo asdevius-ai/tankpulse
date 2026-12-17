@@ -47,6 +47,7 @@ More details, including the design for a future client mod: [ARCHITECTURE.md](AR
 | WN8 expected values | XVM daily table, refreshed by GitHub Actions |
 | Mark of excellence and Ace Tanker thresholds | [poliroid.me](https://poliroid.me/) public API (EU) |
 | First personal missions campaign | Wargaming API `encyclopedia/personalmissions` (English only) |
+| KorbenDallas videos per tank, with jump links to the equipment / field modification / crew chapters | YouTube Data API v3 (`scripts/update-korben.mjs`, every 6 hours; needs the `YT_API_KEY` secret) |
 | Sector 3 and Fossa missions, vehicle roles | Extracted from the game client by [`scripts/extract-pm3.py`](scripts/extract-pm3.py) into `docs/data/pm3.json` and `docs/data/roles.json` |
 
 Wargaming does not publish credits earned per battle, so there is no "how much a tank earns" service yet.
@@ -105,6 +106,7 @@ Stop tracking a player: `DELETE /api/admin/players/<account_id>` with the same h
    Add your github.io origin to `ALLOWED_ORIGINS` in `wrangler.toml`.
 2. **GitHub:**
    - secret `WG_APP_ID` (Settings → Secrets and variables → Actions) for the daily reference refresh;
+   - optional secret `YT_API_KEY` (a Google Cloud API key with YouTube Data API v3 enabled) for the KorbenDallas videos;
    - Pages: Settings → Pages → Deploy from a branch → `main` / `docs`;
    - in `docs/js/config.js`, set the Worker URL and the **frontend** application_id. That ID is public by design.
 3. Run the "Reference data" workflow once by hand (Actions → Run workflow).
