@@ -117,6 +117,7 @@ Stop tracking a player: `DELETE /api/admin/players/<account_id>` with the same h
 
 ```bash
 npm test                                   # unit tests (WN8, diffs, reconciliation)
+npm run stamp                              # before committing site changes: version CSS/JS so browsers drop cached copies
 node tests/mock-wg.mjs 8790                # mock Wargaming API
 cd worker && npx wrangler dev --local --var WG_BASE:http://127.0.0.1:8790/wot --var ADMIN_TOKEN:testtoken
 python -m http.server 8080 --directory docs  # site; in the console: localStorage.setItem('api_base','http://127.0.0.1:8787')
