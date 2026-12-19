@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxs4g66w';
-import { rollingWn8, summarize } from './wn8.js?v=mxs4g66w';
+import { CONFIG } from './config.js?v=mxue9hxn';
+import { rollingWn8, summarize } from './wn8.js?v=mxue9hxn';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxs4g66w';
-import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxs4g66w';
+} from './ui.js?v=mxue9hxn';
+import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxue9hxn';
 
 const app = document.getElementById('app');
 const state = {
@@ -453,7 +453,7 @@ async function viewPlayer(id, view) {
       }
       const daily = [...byDay.entries()].map(([t, rows]) => {
         const x = summarize(rows, state.ev);
-        return { t, wn8: x.wn8, battles: x.battles };
+        return { t, wn8: x.wn8, battles: x.battles, wr: x.battles ? (100 * x.wins) / x.battles : null, dmg: x.battles ? x.damage / x.battles : null };
       });
       // Records published in one WG update share a timestamp: keep one point per timestamp (the last one).
       const byTs = new Map();

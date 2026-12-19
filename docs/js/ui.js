@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=mxs4g66w';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=mxue9hxn';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -297,104 +297,132 @@ export function sortableTable(container, columns, rows, { sortKey, asc = false, 
 // ------------------------------------------------------------- chart -------
 
 /**
- * WN8 over time into `el`: faint band backgrounds, rolling line with area, daily points, hover tooltip.
- * daily: [{ t (ms), wn8, battles }], rolling: [{ t (ms), wn8, battles? }]
+ * WN8 over time into `el`: one bar per calendar day (height and colour = that day's WN8),
+ * the rolling WN8 as a line on top, and a tooltip for the day under the pointer.
+ * daily: [{ t (ms, any time that day), wn8, battles, wr?, dmg? }], rolling: [{ t (ms), wn8 }]
  */
 export function renderWn8Chart(el, daily, rolling, rollingLabel) {
   const W = 900;
   const H = 300;
-  const PD = { l: 46, r: 14, t: 14, b: 28 };
+  const PD = { l: 52, r: 16, t: 16, b: 30 };
   const dl = daily.filter((d) => d.wn8 != null);
   const rl = rolling.filter((r) => r.wn8 != null);
-  const pts = [...dl, ...rl];
-  if (!pts.length) {
+  if (!dl.length && !rl.length) {
     el.innerHTML = `<div class="empty-state">${icon('chart')}<b>Ще немає даних для графіка</b>Зіграйте кілька випадкових боїв — вони з’являться тут.</div>`;
     return;
   }
-  let t0 = Math.min(...pts.map((p) => p.t));
-  let t1 = Math.max(...pts.map((p) => p.t));
-  if (t1 - t0 < 86400000) {
-    t0 -= 43200000;
-    t1 += 43200000;
-  }
-  const vmax = Math.max(1000, ...pts.map((p) => p.wn8)) * 1.08;
-  const x = (t) => PD.l + ((t - t0) / (t1 - t0)) * (W - PD.l - PD.r);
-  const y = (v) => H - PD.b - (Math.min(Math.max(v, 0), vmax) / vmax) * (H - PD.t - PD.b);
+  const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0);
+  // Every calendar day from the first data point to the last, days without battles included.
+  const first = dayStart(Math.min(...[...dl, ...rl].map((p) => p.t)));
+  // …up to today, so days without battles at the end show up too.
+  const last = Math.max(dayStart(Date.now()), dayStart(Math.max(...[...dl, ...rl].map((p) => p.t))));
+  const days = [];
+  for (let d = new Date(first); d.getTime() <= last; d.setDate(d.getDate() + 1)) days.push(d.getTime());
+  const slot = new Map(days.map((t, i) => [t, i]));
+  const byDay = new Map(dl.map((d) => [dayStart(d.t), d]));
 
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Графік WN8">
-    <defs>
-      <linearGradient id="area-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2c25e" stop-opacity=".28"/><stop offset="1" stop-color="#f2c25e" stop-opacity="0"/></linearGradient>
-    </defs>`;
-  for (let i = 0; i < WN8_SCALE.length; i++) {
-    const lo = Math.max(0, WN8_SCALE[i].min);
-    const hi = i + 1 < WN8_SCALE.length ? WN8_SCALE[i + 1].min : vmax;
-    if (lo >= vmax) break;
-    s += `<rect x="${PD.l}" y="${y(Math.min(hi, vmax))}" width="${W - PD.l - PD.r}" height="${y(lo) - y(Math.min(hi, vmax))}" fill="${WN8_SCALE[i].color}" opacity="0.08"/>`;
-  }
+  const vmax = Math.max(1000, ...dl.map((d) => d.wn8), ...rl.map((r) => r.wn8)) * 1.1;
+  const sw = (W - PD.l - PD.r) / days.length; // slot width
+  const sx = (i) => PD.l + i * sw;
+  // x of a moment: its day slot plus the fraction of that day that has passed.
+  const xt = (t) => {
+    const ds = dayStart(t);
+    const i = slot.get(ds) ?? 0;
+    const next = new Date(ds);
+    next.setDate(next.getDate() + 1);
+    return sx(i) + ((t - ds) / (next.getTime() - ds)) * sw;
+  };
+  const y = (v) => H - PD.b - (Math.min(Math.max(v, 0), vmax) / vmax) * (H - PD.t - PD.b);
+  const base = H - PD.b;
+
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Графік WN8 по днях">`;
+  // Y axis: grid, numbers and a thin strip with the WN8 colour scale.
   const step = vmax > 3000 ? 1000 : 500;
   for (let v = 0; v <= vmax; v += step) {
-    s += `<line class="grid" x1="${PD.l}" x2="${W - PD.r}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${PD.l - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+    s += `<line class="grid" x1="${PD.l}" x2="${W - PD.r}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${PD.l - 12}" y="${y(v) + 4}" text-anchor="end">${fmt0(v)}</text>`;
   }
-  const days = (t1 - t0) / 86400000;
-  const n = Math.min(8, Math.max(2, Math.floor(days)));
-  for (let i = 0; i <= n; i++) {
-    const t = t0 + ((t1 - t0) * i) / n;
-    s += `<text class="axis" x="${x(t)}" y="${H - 8}" text-anchor="middle">${fmtDay(t)}</text>`;
+  for (let i = 0; i < WN8_SCALE.length; i++) {
+    const lo = Math.max(0, WN8_SCALE[i].min);
+    if (lo >= vmax) break;
+    const hi = Math.min(i + 1 < WN8_SCALE.length ? WN8_SCALE[i + 1].min : vmax, vmax);
+    s += `<rect x="${PD.l - 5}" y="${y(hi)}" width="3" height="${y(lo) - y(hi)}" fill="${WN8_SCALE[i].color}"><title>${esc(WN8_SCALE[i].label)}</title></rect>`;
   }
+  // X axis: day labels, thinned to about 10.
+  const every = Math.ceil(days.length / 10);
+  days.forEach((t, i) => {
+    if ((days.length - 1 - i) % every) return; // keep the newest day labelled
+    s += `<text class="axis" x="${sx(i) + sw / 2}" y="${H - 9}" text-anchor="middle">${fmtDay(t)}</text>`;
+  });
+  s += `<rect class="hov" x="0" y="${PD.t}" width="${sw}" height="${base - PD.t}" rx="6"/>`;
+  // Bars.
+  const gap = Math.min(sw * 0.22, 14);
+  const bw = Math.min(64, Math.max(1.5, sw - gap));
+  const bx = (i) => sx(i) + (sw - bw) / 2; // bar centred in its day
+  const label = sw >= 34;
+  days.forEach((t, i) => {
+    const d = byDay.get(t);
+    if (!d) return;
+    const top = y(d.wn8);
+    const c = wn8Band(d.wn8).color;
+    const r = Math.min(5, bw / 3);
+    s += `<path class="bar" style="animation-delay:${150 + i * 25}ms" fill="${c}" d="M${bx(i)},${base} V${top + r} q0,-${r} ${r},-${r} H${bx(i) + bw - r} q${r},0 ${r},${r} V${base} Z"/>`;
+    if (label) s += `<text class="bar-n" x="${sx(i) + sw / 2}" y="${Math.min(top + 15, base - 4)}" text-anchor="middle">${fmt0(d.battles)}</text>`;
+  });
+  // Rolling WN8 line.
   if (rl.length > 1) {
-    const line = rl.map((r) => `${x(r.t).toFixed(1)},${y(r.wn8).toFixed(1)}`).join(' ');
-    s += `<polygon class="area" fill="url(#area-g)" points="${x(rl[0].t).toFixed(1)},${H - PD.b} ${line} ${x(rl[rl.length - 1].t).toFixed(1)},${H - PD.b}"/>`;
+    const line = rl.map((r) => `${xt(r.t).toFixed(1)},${y(r.wn8).toFixed(1)}`).join(' ');
     s += `<polyline class="roll" pathLength="1" points="${line}"/>`;
   }
-  const maxB = Math.max(1, ...dl.map((d) => d.battles));
-  dl.forEach((d, i) => {
-    const r = 4 + 6 * Math.sqrt(d.battles / maxB);
-    s += `<circle class="pt" cx="${x(d.t)}" cy="${y(d.wn8)}" r="${r.toFixed(1)}" fill="${wn8Band(d.wn8).color}" stroke="rgba(255,255,255,.85)" stroke-width="1.5" style="animation-delay:${300 + i * 35}ms"/>`;
-  });
-  s += `<line class="xh" x1="0" x2="0" y1="${PD.t}" y2="${H - PD.b}"/>`;
-  s += `<circle class="hl" r="6" fill="#f2c25e" stroke="#fff" stroke-width="2"/>`;
+  s += `<circle class="hl" r="5.5" fill="#f2c25e" stroke="#0e1015" stroke-width="2"/>`;
   s += '</svg>';
   el.innerHTML = `<div class="chart-wrap">${s}<div class="tip"></div></div>
-    <div class="legend"><span><i style="background:#d7b600;border-radius:50%"></i>WN8 за день (розмір — кількість боїв)</span>${rl.length > 1 ? `<span><i style="background:var(--gold);height:3px;border-radius:2px"></i>${esc(rollingLabel)}</span>` : ''}</div>`;
+    <div class="legend"><span><i style="background:linear-gradient(90deg,#d7b600,#4a92b7,#83579d)"></i>Стовпчик — WN8 за день, колір за шкалою WN8${label ? ', число — кількість боїв' : ''}</span>${rl.length > 1 ? `<span><i style="background:var(--gold);height:3px;border-radius:2px"></i>Лінія — ${esc(rollingLabel)}</span>` : ''}</div>`;
 
-  // Hover: nearest day / rolling point by x.
   const svg = el.querySelector('svg');
   const tip = el.querySelector('.tip');
-  const xh = svg.querySelector('.xh');
+  const hov = svg.querySelector('.hov');
   const hl = svg.querySelector('.hl');
   const wrap = el.querySelector('.chart-wrap');
-  const nearest = (arr, t) => arr.reduce((best, p) => (!best || Math.abs(p.t - t) < Math.abs(best.t - t) ? p : best), null);
+  const val = (v) => {
+    const b = wn8Band(v);
+    return b ? `<b class="tv" style="--c:${b.color}">${fmt0(v)}</b><span class="tb">${esc(b.label)}</span>` : '<b>—</b>';
+  };
   const move = (clientX) => {
     const box = svg.getBoundingClientRect();
-    const sx = ((clientX - box.left) / box.width) * W;
-    const t = t0 + ((sx - PD.l) / (W - PD.l - PD.r)) * (t1 - t0);
-    const d = nearest(dl, t);
-    const r = nearest(rl, t);
-    const anchor = d && (!r || Math.abs(d.t - t) <= Math.abs(r.t - t) + 3600000) ? d : r;
-    if (!anchor) return;
-    const ax = x(anchor.t);
-    xh.setAttribute('x1', ax);
-    xh.setAttribute('x2', ax);
-    xh.style.opacity = 1;
-    hl.setAttribute('cx', ax);
-    hl.setAttribute('cy', y(anchor.wn8));
-    hl.style.opacity = 1;
-    const rr = nearest(rl, anchor.t);
-    const isDay = anchor === d;
+    const px = ((clientX - box.left) / box.width) * W;
+    const i = Math.min(days.length - 1, Math.max(0, Math.floor((px - PD.l) / sw)));
+    const t = days[i];
+    const d = byDay.get(t);
+    // The rolling value at the end of that day (the last point up to then).
+    const end = new Date(t);
+    end.setDate(end.getDate() + 1);
+    let rr = null;
+    for (const r of rl) if (r.t < end.getTime()) rr = r;
+    hov.setAttribute('x', sx(i));
+    hov.style.opacity = 1;
+    if (rr && dayStart(rr.t) === t) {
+      hl.setAttribute('cx', xt(rr.t));
+      hl.setAttribute('cy', y(rr.wn8));
+      hl.style.opacity = 1;
+    } else hl.style.opacity = 0;
     tip.innerHTML =
-      `<div class="t">${isDay ? `${dayLabel(new Date(d.t).setHours(0, 0, 0, 0))}` : fmtTime(anchor.t / 1000)}</div>` +
-      (isDay ? `<div class="r"><span>WN8 за день</span>${wn8Html(d.wn8)}</div><div class="r"><span>Боїв</span><b>${fmtBattles(d.battles)}</b></div>` : '') +
-      (rr ? `<div class="r"><span>Ковзний</span>${wn8Html(rr.wn8)}</div>` : '');
-    const px = (ax / W) * box.width;
-    const py = (y(anchor.wn8) / H) * box.height;
-    const tw = tip.offsetWidth || 170;
-    tip.style.left = `${Math.min(box.width - tw, Math.max(0, px + (px > box.width / 2 ? -tw - 14 : 14)))}px`;
-    tip.style.top = `${Math.max(0, py - 30)}px`;
+      `<div class="t">${dayLabel(t)}</div>` +
+      (d
+        ? `<div class="r"><span>WN8 за день</span><span>${val(d.wn8)}</span></div>` +
+          `<div class="r"><span>Боїв</span><b>${fmtBattles(d.battles)}</b></div>` +
+          (d.wr != null ? `<div class="r"><span>Вінрейт</span><b>${fmtPct(d.wr)}</b></div>` : '') +
+          (d.dmg != null ? `<div class="r"><span>Сер. урон</span><b>${fmt0(d.dmg)}</b></div>` : '')
+        : '<div class="r"><span>Боїв не було</span></div>') +
+      (rr ? `<div class="r sep"><span>Ковзний WN8</span><span>${val(rr.wn8)}</span></div>` : '');
+    const cx = ((sx(i) + sw / 2) / W) * box.width;
+    const tw = tip.offsetWidth || 200;
+    tip.style.left = `${Math.min(box.width - tw, Math.max(0, cx + (cx > box.width / 2 ? -tw - 16 : 16)))}px`;
+    tip.style.top = `${(PD.t / H) * box.height}px`;
     tip.classList.add('on');
   };
   const leave = () => {
     tip.classList.remove('on');
-    xh.style.opacity = 0;
+    hov.style.opacity = 0;
     hl.style.opacity = 0;
   };
   wrap.addEventListener('pointermove', (e) => move(e.clientX));

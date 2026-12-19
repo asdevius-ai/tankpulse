@@ -337,8 +337,11 @@ pre { position: relative; background: rgba(0, 0, 0, 0.35); border: 1px solid var
 .chart .roll { fill: none; stroke: var(--gold); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.4s var(--ease) 0.2s forwards; filter: drop-shadow(0 4px 10px rgba(242, 194, 94, 0.35)); }
 .chart .area { opacity: 0; animation: fade 1s ease 0.6s forwards; }
 @keyframes draw { to { stroke-dashoffset: 0; } }
-.chart .pt { transform-box: fill-box; transform-origin: center; animation: pop 0.5s var(--ease) both; transition: r 0.2s; }
+.chart .bar { transform-box: fill-box; transform-origin: bottom; animation: barup 0.6s var(--ease) both; opacity: 0.9; stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; }
+.chart .bar-n { fill: rgba(255, 255, 255, 0.85); font-size: 11px; font-weight: 700; font-family: inherit; pointer-events: none; }
+.chart .hov { fill: rgba(255, 255, 255, 0.05); opacity: 0; transition: opacity 0.15s; pointer-events: none; }
 @keyframes pop { from { transform: scale(0); } }
+@keyframes barup { from { transform: scaleY(0); } }
 .chart .xh { stroke: rgba(255, 255, 255, 0.25); stroke-dasharray: 3 4; opacity: 0; transition: opacity 0.15s; }
 .chart .hl { opacity: 0; transition: opacity 0.15s; pointer-events: none; }
 .tip {
@@ -351,7 +354,9 @@ pre { position: relative; background: rgba(0, 0, 0, 0.35); border: 1px solid var
 .tip .t { color: var(--muted); font-size: 11.5px; margin-bottom: 6px; }
 .tip .r { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 3px; }
 .tip .r > span { color: var(--muted); }
-.tip .wn8 { font-size: 12px; padding: 1px 7px; min-width: 44px; }
+.tip .r .tv { color: color-mix(in srgb, var(--c) 55%, #fff); font-size: 14px; font-variant-numeric: tabular-nums; }
+.tip .r .tb { color: var(--faint); font-size: 11px; margin-left: 6px; }
+.tip .r.sep { border-top: 1px solid var(--line); margin-top: 7px; padding-top: 7px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); margin-top: 12px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); }
 
