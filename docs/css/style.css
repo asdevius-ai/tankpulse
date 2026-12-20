@@ -631,3 +631,22 @@ a.tank:hover .tn { text-decoration: underline; text-decoration-color: rgba(242,1
 /* Collector vehicles (from the game client) */
 .tn.coll, .pop-name b.coll, .tank-hero h1.coll { color: #8fb3d9; }
 .tag.coll { color: #8fb3d9; background: rgba(143, 179, 217, 0.08); border-color: rgba(143, 179, 217, 0.25); }
+
+/* Mods */
+.mod { padding: 22px 24px; }
+.mod + .mod { margin-top: 14px; }
+.mod-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.mod-head .svc-ico { background: var(--g); }
+.mod-title { flex: 1; min-width: 200px; }
+.mod-title h2 { font-size: 22px; display: flex; align-items: center; gap: 10px; margin: 0; }
+.mod-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 13px; margin-top: 6px; }
+.mod-meta span { display: inline-flex; align-items: center; gap: 6px; }
+.mod-meta .ico { width: 14px; height: 14px; }
+.mod-dl { padding: 11px 20px; font-size: 15px; }
+.mod-desc { color: var(--text); margin: 16px 0 6px; line-height: 1.55; }
+.mod-list { margin: 8px 0 0; padding-left: 20px; color: var(--muted); line-height: 1.7; }
+.mod h3 { font-size: 15px; margin: 18px 0 8px; }
+.mod-steps { margin: 0; padding-left: 20px; color: var(--muted); line-height: 1.75; }
+.mod-steps li::marker { color: var(--gold); font-weight: 700; }
+.mod-note { display: flex; gap: 10px; align-items: flex-start; margin-top: 16px; padding: 12px 14px; border-radius: 12px; background: rgba(242, 194, 94, 0.07); border: 1px solid rgba(242, 194, 94, 0.2); color: var(--muted); font-size: 13.5px; }
+.mod-note .ico { color: var(--gold); flex: none; margin-top: 1px; }

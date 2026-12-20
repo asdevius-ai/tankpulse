@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxw1w9bz';
-import { rollingWn8, summarize } from './wn8.js?v=mxw1w9bz';
+import { CONFIG } from './config.js?v=mxw30ygk';
+import { rollingWn8, summarize } from './wn8.js?v=mxw30ygk';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxw1w9bz';
-import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxw1w9bz';
+} from './ui.js?v=mxw30ygk';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxw30ygk';
 
 const app = document.getElementById('app');
 const state = {
@@ -747,7 +747,7 @@ function syncTabs(tab) {
   placeIndicator(nav);
 }
 
-const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank'];
+const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
 const tabFor = (a) => (a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 
 async function route() {
@@ -764,6 +764,7 @@ async function route() {
     else if (a === 'marks' || a === 'mastery') await viewThresholds(a, view);
     else if (a === 'pm') await viewPm(view);
     else if (a === 'tank') await viewTank(b, view);
+    else if (a === 'mods') await viewMods(view);
     else await viewRecorded(view);
   } catch (e) {
     console.error(e);
