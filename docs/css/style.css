@@ -738,3 +738,5 @@ td.bd-crit { white-space: normal; min-width: 190px; max-width: 280px; }
 .mod-dls .mod-dl { margin-left: 0; }
 .bm-note { display: flex; align-items: center; gap: 8px; justify-content: center; color: var(--muted); max-width: 680px; margin: 0 auto; text-align: center; }
 .bm-note .ico { width: 15px; height: 15px; color: var(--gold); flex: none; }
+.tag.unv { margin-left: 6px; }
+.tag.unv .ico { width: 12px; height: 12px; }

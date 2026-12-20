@@ -2,7 +2,7 @@
 // player's own minimap showed: own tank and allies, enemies while spotted), deaths,
 // shots and hits, with a time slider. Positions are world x/z inside the arena's
 // boundingBox, which the minimap image (img/maps/<map>.webp) covers exactly.
-import { esc, icon } from './ui.js?v=mxwbx9ll';
+import { esc, icon } from './ui.js?v=mxwccd4e';
 
 const VIEW = 1000; // SVG user units across the map
 const ALLY = '#5bd08a';

@@ -1,7 +1,7 @@
 // HTTP API for the site (GET, CORS) + admin endpoints.
 
 import { newStats, wgGet } from './wg.js';
-import { handleBattle } from './mod.js';
+import { VISIBLE_PENDING, handleBattle } from './mod.js';
 
 const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
 
@@ -33,7 +33,9 @@ const int = (v, def, min, max) => {
 
 async function activePlayers(env, accountId) {
   const sql =
-    'SELECT account_id, nickname, last_battle_time, last_record_at, baseline_at, rec_battles, rec_single, rec_records, pending_since FROM players WHERE active=1' +
+    'SELECT account_id, nickname, last_battle_time, last_record_at, baseline_at, rec_battles, rec_single, rec_records, pending_since,' +
+    ` (SELECT COUNT(*) FROM records r WHERE r.account_id = pl.account_id AND ${VISIBLE_PENDING}) AS unverified` +
+    ' FROM players pl WHERE active=1' +
     (accountId ? ' AND account_id=?' : '') +
     ' ORDER BY nickname COLLATE NOCASE';
   const st = env.DB.prepare(sql);
@@ -114,11 +116,12 @@ async function records(env, url) {
   const beforeId = int(url.searchParams.get('before_id'), 2 ** 53, 0, 2 ** 53);
   const since = int(url.searchParams.get('since'), 0, 0, 2 ** 31);
   const { results } = await env.DB.prepare(
-    `SELECT id, tank_id, ts, ${SUM_COLS.join(',')}, acct_seen_at, detected_at, source, arena_unique_id
-     FROM records WHERE account_id=? AND status='final' AND ts >= ? AND (ts < ? OR (ts = ? AND id < ?))
-     ORDER BY ts DESC, id DESC LIMIT ?`,
+    `SELECT r.id, r.tank_id, r.ts, ${SUM_COLS.map((c) => 'r.' + c).join(',')}, r.acct_seen_at, r.detected_at, r.source, r.arena_unique_id, r.status
+     FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
+     WHERE r.account_id = ?1 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND r.ts >= ?2 AND (r.ts < ?3 OR (r.ts = ?3 AND r.id < ?4))
+     ORDER BY r.ts DESC, r.id DESC LIMIT ?5`,
   )
-    .bind(accountId, since, beforeTs, beforeTs, beforeId, limit)
+    .bind(accountId, since, beforeTs, beforeId, limit)
     .all();
   return { account_id: accountId, records: results, more: results.length === limit };
 }

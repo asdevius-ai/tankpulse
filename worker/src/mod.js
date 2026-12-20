@@ -6,7 +6,8 @@
 //   - API record with battles = 1 and the same stats → the API record is deleted;
 //   - API record with battles > 1 whose stats cover the mod battle → the API record
 //     is reduced by the mod battle.
-// Then the mod record becomes 'final'. Matching runs as SQL at the end of the POST
+// Then the mod record becomes 'final'. Until then the battle history shows it marked
+// as not yet verified (see VISIBLE_PENDING), but no stats count it. Matching runs as SQL at the end of the POST
 // batch and after every poll, so whichever of the two comes second does it; each
 // D1 batch is one transaction.
 
@@ -19,7 +20,7 @@ export const LIMIT_HOUR = 60;
 export const LIMIT_DAY = 300;
 export const MAX_AGE = 7 * 86400; // battles older than this are not accepted
 const MATCH_ROUNDS = 4; // mod battles matched per batch; the rest wait for the next one
-const MATCH_TS_BEFORE = 120; // API ts is the account's last_battle_time, ≥ the battle end
+export const MATCH_TS_BEFORE = 120; // API ts is the account's last_battle_time, ≥ the battle end
 const MATCH_TS_AFTER = 86400;
 export const UNMATCHED_AFTER = 6 * 3600;
 
@@ -60,6 +61,12 @@ export function parseBattle(body) {
   const schema = isInt(body.schema) ? body.schema : null;
   return { arena, accountId: key.account_id, summary, detail, mod, schema };
 }
+
+// A pending mod battle the API has not reached yet: the history shows it right away.
+// Once the API's last battle time passes it, the poll that wrote the API record has
+// also matched it; one still pending then did not match and is hidden, so the same
+// battle never shows twice. Use with the records row as r and the players row as pl.
+export const VISIBLE_PENDING = `(r.status = 'pending' AND r.source = 'mod' AND r.ts - ${MATCH_TS_BEFORE} > COALESCE(pl.last_battle_time, 0))`;
 
 // --- matching ----------------------------------------------------------------
 

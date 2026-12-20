@@ -1,11 +1,11 @@
-import { CONFIG } from './config.js?v=mxwbx9ll';
-import { rollingWn8, summarize } from './wn8.js?v=mxwbx9ll';
+import { CONFIG } from './config.js?v=mxwccd4e';
+import { rollingWn8, summarize } from './wn8.js?v=mxwccd4e';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxwbx9ll';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwbx9ll';
-import { viewBattle } from './battle.js?v=mxwbx9ll';
+} from './ui.js?v=mxwccd4e';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwccd4e';
+import { viewBattle } from './battle.js?v=mxwccd4e';
 
 const app = document.getElementById('app');
 const state = {
@@ -16,6 +16,7 @@ const state = {
   lastData: null,
   sel: loadSel(),
   recTotal: null,
+  unvTotal: null,
   reload: null, // soft refresh of the current view (new battles arrived)
   view: 0, // bumps on every navigation; stale async renders bail out
 };
@@ -71,12 +72,22 @@ async function refreshPlayers() {
     state.lastData = r.last_data ?? null;
     state.playersError = null;
     const total = r.players.reduce((a, p) => a + p.rec_records, 0);
+    // Battles from BattleSync that the WG API has not confirmed yet: in the history at once.
+    const unv = r.players.reduce((a, p) => a + (p.unverified || 0), 0);
+    const unvBefore = state.unvBy || new Map();
+    state.unvBy = new Map(r.players.map((p) => [p.account_id, p.unverified || 0]));
+    const unvChanged = state.unvTotal != null && unv !== state.unvTotal;
+    state.unvTotal = unv;
     if (state.recTotal != null && total > state.recTotal) {
       const who = r.players
         .filter((p) => p.rec_battles > (before.get(p.account_id) ?? p.rec_battles))
         .map((p) => `<b>${esc(p.nickname)}</b> +${fmt0(p.rec_battles - before.get(p.account_id))}`)
         .join(', ');
       toast(`${icon('spark')}<span>Записано нові бої${who ? `: ${who}` : ''}</span>`);
+      state.reload?.();
+    } else if (unvChanged) {
+      const who = r.players.filter((p) => (p.unverified || 0) > (unvBefore.get(p.account_id) ?? 0)).map((p) => `<b>${esc(p.nickname)}</b>`);
+      if (who.length) toast(`${icon('spark')}<span>Новий бій від BattleSync: ${who.join(', ')}. У статистику він увійде після перевірки Wargaming.</span>`);
       state.reload?.();
     }
     state.recTotal = total;
@@ -484,7 +495,8 @@ async function viewPlayer(id, view) {
       <div class="section rise" style="--i:8"><div class="section-head"><h2>Історія боїв</h2><span class="small muted">згруповано по днях</span></div><div id="hist"></div></div>`;
     countUp(out);
 
-    const all = recs.records; // newest first
+    // newest first; battles not yet confirmed by the WG API are only listed in the history
+    const all = recs.records.filter((r) => r.status !== 'pending');
     const rollN = state.sel.mode === 'last' ? state.sel.n : 100;
     const drawChart = () => {
       const since = chartState.range ? Date.now() / 1000 - chartState.range * 86400 : 0;
@@ -523,7 +535,7 @@ async function viewPlayer(id, view) {
     requestAnimationFrame(() => placeIndicator(crange));
     drawChart();
     tankTable(out.querySelector('#tanks'), pl.tanks);
-    historyList(out.querySelector('#hist'), all, recs.more, (t) => ctl.pickDay(t), id);
+    historyList(out.querySelector('#hist'), recs.records, recs.more, (t) => ctl.pickDay(t), id);
   }
   state.reload = () => load(true, true);
   await load();
@@ -596,6 +608,7 @@ function historyList(el, records, more, onDay, acc) {
     const body = groups
       .map((g) => {
         const dayAll = records.filter((r) => {
+          if (r.status === 'pending') return false; // not in the stats until the WG API confirms it
           const d = new Date(r.ts * 1000);
           d.setHours(0, 0, 0, 0);
           return d.getTime() === g.k;
@@ -610,10 +623,13 @@ function historyList(el, records, more, onDay, acc) {
               const s = summarize([r], state.ev);
               const avg = (v) => (k === 1 ? fmt0(v) : `${fmt0(v)} <span class="faint small">(${fmt1(v / k)}/бій)</span>`);
               const href = battleHref(acc, r);
-              return `<tr${href ? ` data-href="${href}" class="has-detail"` : ''}>
+              const unv = r.status === 'pending'
+                ? ` <span class="tag unv" title="Бій щойно прийшов від BattleSync. У статистику (WN8, рейтинг, підсумок дня) він увійде, коли його підтвердить Wargaming API: зазвичай за кілька хвилин, буває й довше.">${icon('clock')}перевіряється</span>`
+                : '';
+              return `<tr${href ? ` data-href="${href}" class="has-detail${unv ? ' unv' : ''}"` : ''}>
                 <td class="muted" title="${fmtTimeFull(r.ts)}">${href ? `<a class="det-link" href="${href}" title="Детальні результати бою">${fmtClock(r.ts)}${icon('next')}</a>` : fmtClock(r.ts)}</td>
                 <td class="sticky">${tankHtml(state.veh, r.tank_id)}</td>
-                <td>${resultHtml(r)}</td>
+                <td>${resultHtml(r)}${unv}</td>
                 <td class="num">${avg(r.damage)}</td>
                 <td class="num">${avg(r.frags)}</td>
                 <td class="num">${avg(r.spotted)}</td>

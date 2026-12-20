@@ -2,7 +2,7 @@
 
 import { STAT_KEYS, TANK_FIELDS, apiTankToRow, decide, diffTanks } from './diff.js';
 import { newStats, spend, wgGet } from './wg.js';
-import { matchPending } from './mod.js';
+import { matchPending, matchStatements } from './mod.js';
 
 // One statement for any number of rows: rows go in as a single JSON parameter and
 // SQLite unpacks them with json_each on the D1 side (keeps Worker CPU low, e.g. for
@@ -86,6 +86,9 @@ async function processPlayer(env, p, acc, current, now, stats) {
         .bind(d.counter, d.pendingSince, acc.last_battle_time ?? null, diffs.length ? now : null, found, single, diffs.length, p.account_id),
     );
   }
+  // Match the player's mod battles in the same transaction, so the history never
+  // shows a battle both as the API record and as the pending mod battle.
+  if (diffs.length) stmts.push(...matchStatements(db, p.account_id, now));
   if (stmts.length) {
     spend(stats);
     await db.batch(stmts);

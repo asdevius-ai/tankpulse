@@ -233,19 +233,49 @@ test('no tokens: only tracked players, recent battles, sane bodies, limited rate
   assert.equal((await call(env, 'POST', `/api/admin/players/${ACC}/mod-token`, { headers: { Authorization: `Bearer ${ADMIN}` } })).status, 404);
 });
 
-test('the site only sees final records', async () => {
-  const { env, state } = await setup();
+test('an unverified battle shows in the history at once, but no stats count it', async () => {
+  const { env, DB, state } = await setup();
   const b1 = battle({ wins: 1, losses: 0, damage: 3000, xp: 1000 });
   const b2 = battle({ damage: 1000, xp: 400 }, { end: T0 + 400 });
   state.play(ACC, 7281, b1.stats, T0);
   await poll(env, T0 + 60);
   await send(env, b1); // matched
-  await send(env, b2); // API has not seen it yet: pending, invisible
-  const r = await call(env, 'GET', `/api/records?account_id=${ACC}`);
-  assert.deepEqual(r.body.records.map((x) => [x.source, x.damage]), [['mod', 3000]]);
+  await send(env, b2); // the API has not seen it yet
+  const hist = async () => (await call(env, 'GET', `/api/records?account_id=${ACC}`)).body.records.map((x) => [x.source, x.status, x.damage]);
+  assert.deepEqual(await hist(), [['mod', 'pending', 1000], ['mod', 'final', 3000]]);
   const agg = await call(env, 'GET', `/api/aggregate?account_id=${ACC}&n=100`);
   assert.equal(agg.body.players[0].battles, 1);
   assert.equal(agg.body.players[0].tanks[0].damage, 3000);
+  // The site learns about it from /api/players.
+  const pl = async () => (await call(env, 'GET', '/api/players')).body.players.find((x) => x.account_id === ACC);
+  assert.equal((await pl()).unverified, 1);
+  // The API catches up: the same row turns final, and it is there once.
+  state.play(ACC, 7281, b2.stats, T0 + 400);
+  await poll(env, T0 + 500);
+  assert.deepEqual(await hist(), [['mod', 'final', 1000], ['mod', 'final', 3000]]);
+  assert.equal((await pl()).unverified, 0);
+  assert.equal((await call(env, 'GET', `/api/aggregate?account_id=${ACC}&n=100`)).body.players[0].battles, 2);
+});
+
+test('a battle the API shows differently is never in the history twice', async () => {
+  const { env, DB, state } = await setup();
+  const b = battle({ damage: 2000, xp: 700 });
+  await send(env, b);
+  const hist = async () => (await call(env, 'GET', `/api/records?account_id=${ACC}`)).body.records.map((x) => [x.source, x.status]);
+  assert.deepEqual(await hist(), [['mod', 'pending']]);
+  state.play(ACC, 7281, { ...b.stats, damage: 1999 }, T0);
+  await poll(env, T0 + 60);
+  // The mod battle stays pending in the table, but the history shows only the API record.
+  assert.deepEqual(records(DB).map((x) => [x.source, x.status]), [['mod', 'pending'], ['api', 'final']]);
+  assert.deepEqual(await hist(), [['api', 'final']]);
+});
+
+test('a player the poller has not seen play yet still gets unverified battles shown', async () => {
+  const { env, DB } = await setup();
+  DB.raw.prepare('UPDATE players SET last_battle_time = NULL WHERE account_id=?').run(ACC);
+  await send(env, battle({ damage: 900 }));
+  const r = await call(env, 'GET', `/api/records?account_id=${ACC}`);
+  assert.deepEqual(r.body.records.map((x) => [x.status, x.damage]), [['pending', 900]]);
 });
 
 test('the site can read back the full results of a mod battle, and only those', async () => {
