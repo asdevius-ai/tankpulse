@@ -1,9 +1,9 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; the browser inflates them here.
-import { CONFIG } from './config.js?v=mxwccd4e';
-import { summarize } from './wn8.js?v=mxwccd4e';
-import { battleMap } from './battlemap.js?v=mxwccd4e';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwccd4e';
+import { CONFIG } from './config.js?v=mxwcvcgv';
+import { summarize } from './wn8.js?v=mxwcvcgv';
+import { battleMap } from './battlemap.js?v=mxwcvcgv';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwcvcgv';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const cache = new Map();
@@ -77,7 +77,6 @@ export async function viewBattle({ app, state }, acc, arena, view) {
   const byVid = new Map(players.map((p) => [p.vehicle_id, p]));
   const myRow = players.find((p) => String(p.account_id) === String(acc));
   const myVid = n.timeline?.meta?.player_vehicle_id ?? myRow?.vehicle_id;
-  const tracked = new Set(state.players.map((p) => String(p.account_id)));
   const [resCls, resLabel] = RES[b.result] || ['draw', b.result || '—'];
 
   const tankCell = (t) => (t && state.veh[t.tank_id] ? tankHtml(state.veh, t.tank_id) : `<span class="tank"><span class="tier-b">${tierRoman(t?.tier) || '?'}</span><span class="tn">${esc(t?.short_name || t?.user_name || '?')}</span></span>`);
@@ -124,22 +123,28 @@ export async function viewBattle({ app, state }, acc, arena, view) {
       ${card('star', 'Досвід', num(sc?.xp ?? one.xp), sc ? `базовий ${fmt0(one.xp)} · вільний ${fmt0(sc.free_xp)}` : '', 9)}
       ${card('clock', 'У бою', mmss(me.life_time), me.mileage_m != null ? `проїхав ${fmt1(me.mileage_m / 1000)} км` : '', 10)}
     </div>
-    <div class="section rise" style="--i:5"><div class="section-head"><h2>Карта бою</h2><span class="small muted">що було на моїй мінікарті</span></div><div id="bd-map"></div></div>
     ${sc ? economyHtml(sc) : ''}
     <div class="section rise" style="--i:6"><div class="section-head"><h2>Противники, з якими я взаємодіяв</h2></div><div id="bd-targets"></div></div>
     <div class="section rise" style="--i:7"><div class="section-head"><h2>Моя команда <span class="res ${resCls}">${resLabel}</span></h2></div><div id="bd-t1"></div></div>
     <div class="section rise" style="--i:8"><div class="section-head"><h2>Противники</h2></div><div id="bd-t2"></div></div>
-    <div class="section rise" style="--i:9"><div class="section-head"><h2>Хронологія</h2><span class="small muted">мої дії і те, що сталося зі мною</span></div><div id="bd-tl"></div></div>`;
+    <div class="section rise" style="--i:9"><div class="section-head"><h2>Карта бою</h2><span class="small muted">що було на моїй мінікарті, і хронологія поруч</span></div><div id="bd-map"></div></div>`;
   countUp(app);
-  const map = battleMap(app.querySelector('#bd-map'), n, { acc });
+  const ev = n.timeline?.events || [];
+  // Every player's name opens their overall stats (any EU player).
+  const playerLink = (id, name) => (id ? `<a class="bd-plink" href="#/overall/${id}" title="Загальна статистика гравця">${esc(name)}</a>` : esc(name));
 
   // Enemies I interacted with.
   const targets = (n.targets || []).filter((t) => t.team !== myTeam);
+  // When I first had to do with each of them: my hit, spotting, his hit on me...
+  const firstAt = new Map();
+  for (const e of ev) if (e.e === 'feedback' && e.target != null && e.rt != null && e.rt >= 0 && !firstAt.has(e.target)) firstAt.set(e.target, e.rt);
+  const whenOf = (t) => firstAt.get(t.vehicle_id) ?? Infinity;
   sortableTable(
     app.querySelector('#bd-targets'),
     [
+      { key: 'when', label: 'Коли', sort: whenOf, html: (t) => (Number.isFinite(whenOf(t)) ? `<span class="muted" title="Перша взаємодія">${mmss(whenOf(t))}</span>` : '<span class="faint">—</span>') },
       { key: 'tank', label: 'Танк', cls: 'sticky', sort: (t) => (t.tank?.short_name || '').toLowerCase(), html: (t) => tankCell(t.tank) },
-      { key: 'name', label: 'Гравець', sort: (t) => (t.name || '').toLowerCase(), html: (t) => esc(t.name) + (t.clan ? ` <span class="faint small">[${esc(t.clan)}]</span>` : '') },
+      { key: 'name', label: 'Гравець', sort: (t) => (t.name || '').toLowerCase(), html: (t) => playerLink(t.account_id, t.name) + (t.clan ? ` <span class="faint small">[${esc(t.clan)}]</span>` : '') },
       { key: 'dmg', label: 'Урон', cls: 'num', sort: (t) => t.stats.damageDealt || 0, html: (t) => fmt0(t.stats.damageDealt || 0) },
       { key: 'hits', label: 'Влуч. / проб.', cls: 'num', sort: (t) => t.stats.directHits || 0, html: (t) => `${fmt0(t.stats.directHits || 0)} / ${fmt0(t.stats.piercings || 0)}` },
       { key: 'sp', label: 'Засвіт', sort: (t) => t.stats.spotted || 0, html: (t) => (t.stats.spotted ? icon('eye') : '') },
@@ -148,7 +153,7 @@ export async function viewBattle({ app, state }, acc, arena, view) {
       { key: 'blk', label: 'Заблокував', cls: 'num', sort: (t) => t.stats.damageBlockedByArmor || 0, html: (t) => fmt0(t.stats.damageBlockedByArmor || 0) },
     ],
     targets,
-    { sortKey: 'dmg', empty: 'Жодної взаємодії з противниками' },
+    firstAt.size ? { sortKey: 'when', asc: true, empty: 'Жодної взаємодії з противниками' } : { sortKey: 'dmg', empty: 'Жодної взаємодії з противниками' },
   );
 
   // Both teams.
@@ -162,7 +167,7 @@ export async function viewBattle({ app, state }, acc, arena, view) {
       cls: 'sticky',
       sort: (p) => p.name.toLowerCase(),
       html: (p) => {
-        const nm = tracked.has(String(p.account_id)) ? `<a class="cell-player" href="#/player/${p.account_id}">${avatar(p.name, 'sm')}${esc(p.name)}</a>` : `<span class="bd-name">${esc(p.name)}</span>`;
+        const nm = p.account_id ? `<a class="cell-player" href="#/overall/${p.account_id}" title="Загальна статистика гравця">${avatar(p.name, 'sm')}${esc(p.name)}</a>` : `<span class="bd-name">${esc(p.name)}</span>`;
         const pl = p.platoon_id != null ? ` <span class="tag" title="Взвод">взвод ${platoonNo.get(p.platoon_id)}</span>` : '';
         return `${nm}${p.clan ? ` <span class="faint small">[${esc(p.clan)}]</span>` : ''}${pl}`;
       },
@@ -180,8 +185,7 @@ export async function viewBattle({ app, state }, acc, arena, view) {
   sortableTable(app.querySelector('#bd-t1'), teamCols, players.filter((p) => p.team === myTeam), { sortKey: 'xp', rowClass: (p) => (isMe(p) ? 'me' : '') });
   sortableTable(app.querySelector('#bd-t2'), teamCols, players.filter((p) => p.team !== myTeam), { sortKey: 'xp' });
 
-  // Timeline: what I did and what happened to me.
-  const ev = n.timeline?.events || [];
+  // Timeline: what I did, what happened to me, and who destroyed whom (visible kills).
   const crit = new Set(ev.filter((e) => e.type === 'PLAYER_DAMAGED_DEVICE_ENEMY').map((e) => `${e.rt}|${e.target}`));
   const lines = [];
   for (const e of ev) {
@@ -195,25 +199,18 @@ export async function viewBattle({ app, state }, acc, arena, view) {
       else if (e.type === 'PLAYER_USED_ARMOR') lines.push([e.rt, 'block', `Заблокував <b>${fmt0(e.damage)}</b> від ${t}`]);
       else if (e.type === 'ENEMY_DAMAGED_HP_PLAYER') lines.push([e.rt, 'recv', `Отримав <b>${fmt0(e.damage)}</b> від ${t}`]);
       else if (e.type === 'ENEMY_DAMAGED_DEVICE_PLAYER') lines.push([e.rt, 'recv', `Крит від ${t}`]);
-    } else if (e.e === 'kill' && e.victim === myVid) {
-      lines.push([e.rt, 'dead', e.killer && e.killer !== myVid ? `Мене знищив ${who(e.killer)}` : 'Танк знищено']);
+    } else if (e.e === 'kill') {
+      if (e.victim === myVid) lines.push([e.rt, 'dead', e.killer && e.killer !== myVid ? `Мене знищив ${who(e.killer)}` : 'Танк знищено']);
+      else if (e.killer !== myVid) {
+        const side = byVid.get(e.victim)?.team === myTeam ? 'ally' : 'enemy';
+        lines.push([e.rt, `other ${side}`, e.killer && byVid.has(e.killer) ? `${who(e.killer)} знищив ${who(e.victim)}` : `Знищено ${who(e.victim)}`]);
+      }
     }
   }
-  const tl = app.querySelector('#bd-tl');
-  if (!lines.length) {
-    tl.innerHTML = `<div class="panel muted">Хронології немає: мод не записував цей бій від початку.</div>`;
-  } else {
-    const ICON = { hit: 'flame', kill: 'cross', assist: 'users', spot: 'eye', block: 'layers', recv: 'heart', dead: 'cross' };
-    const draw = (all) => {
-      const shown = all ? lines : lines.slice(0, 60);
-      tl.innerHTML = `<div class="panel bd-tl">${shown
-        .map(([rt, k, html]) => `<button class="bd-ev ${k}" data-rt="${rt}" title="Показати на карті"><span class="bd-t">${mmss(rt)}</span>${icon(ICON[k])}<span>${html}</span></button>`)
-        .join('')}${lines.length > shown.length ? `<button class="btn sm bd-more">Показати всі <span class="muted">${fmt0(lines.length)}</span></button>` : ''}</div>`;
-      tl.querySelector('.bd-more')?.addEventListener('click', () => draw(true));
-      tl.querySelectorAll('.bd-ev').forEach((b) => b.addEventListener('click', () => map.seek(Number(b.dataset.rt))));
-    };
-    draw(false);
-  }
+  lines.sort((x, y) => x[0] - y[0]);
+  const ICON = { hit: 'flame', kill: 'cross', assist: 'users', spot: 'eye', block: 'layers', recv: 'heart', dead: 'cross' };
+  const timeline = lines.map(([rt, k, html]) => ({ rt, cls: k, html: `<span class="bd-t">${mmss(rt)}</span>${icon(ICON[k] || 'cross')}<span>${html}</span>` }));
+  battleMap(app.querySelector('#bd-map'), n, { acc, timeline });
 }
 
 function economyHtml(sc) {
