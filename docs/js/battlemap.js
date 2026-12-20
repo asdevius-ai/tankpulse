@@ -4,7 +4,7 @@
 // boundingBox, which the minimap image (img/maps/<map>.webp) covers exactly. Tanks are
 // drawn with the in-game class markers; the map zooms (wheel, pinch, buttons) and pans.
 // Beside it, the battle's timeline follows the replay.
-import { esc, icon, tierRoman } from './ui.js?v=mxwcvcgv';
+import { esc, icon, tierRoman } from './ui.js?v=mxwd7s9s';
 
 const VIEW = 1000; // SVG user units across the map
 const ALLY = '#5bd08a';
@@ -122,6 +122,13 @@ export function battleMap(el, n, { acc, timeline = [] }) {
   const shots = events.filter((e) => e.e === 'shot');
   const myHits = events.filter((e) => e.e === 'feedback' && e.type === 'PLAYER_DAMAGED_HP_ENEMY');
   const gotHits = events.filter((e) => e.e === 'feedback' && e.type === 'ENEMY_DAMAGED_HP_PLAYER');
+  // Every hit with damage I could see: arena health changes (any visible tank, with
+  // the attacker), plus my own hits and hits on me the arena did not report.
+  const dmgHits = events.filter((e) => e.e === 'health' && e.damage > 0).map((e) => ({ rt: e.rt, from: e.attacker, to: e.vehicle, dmg: e.damage }));
+  const known = (to, from, rt) => dmgHits.some((h) => h.to === to && (from == null || h.from === from) && Math.abs(h.rt - rt) < 1);
+  for (const e of myHits) if (e.damage > 0 && !known(e.target, myVid, e.rt)) dmgHits.push({ rt: e.rt, from: myVid, to: e.target, dmg: e.damage });
+  for (const e of gotHits) if (e.damage > 0 && !known(myVid, null, e.rt)) dmgHits.push({ rt: e.rt, from: e.target, to: myVid, dmg: e.damage });
+  dmgHits.sort((a, b) => a.rt - b.rt);
   let end = b.duration || 0;
   for (const list of tracks.values()) if (list.length) end = Math.max(end, list[list.length - 1].t);
   for (const e of events) end = Math.max(end, e.rt);
@@ -145,7 +152,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
         <div class="bm-stage">
           <svg viewBox="0 0 ${VIEW} ${VIEW}" class="bm-svg" role="img" aria-label="Карта бою: маршрути танків і події">
             <image class="bm-img" href="img/maps/${encodeURIComponent(mapName)}.webp" x="0" y="0" width="${VIEW}" height="${VIEW}" preserveAspectRatio="none"/>
-            <g class="bm-static"></g><g class="bm-trails"></g><g class="bm-fx"></g><g class="bm-dots"></g>
+            <g class="bm-static"></g><g class="bm-trails"></g><g class="bm-fx"></g><g class="bm-dots"></g><g class="bm-nums"></g>
           </svg>
           <div class="bm-zoom">
             <button class="bm-zb" data-z="in" aria-label="Наблизити" title="Наблизити">+</button>
@@ -153,6 +160,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
             <button class="bm-zb bm-zr" data-z="reset" aria-label="Уся карта" title="Уся карта" hidden>1:1</button>
           </div>
           <div class="bm-tip" hidden></div>
+          <div class="bm-whint" hidden>Щоб наблизити, тримай Ctrl і крути коліщатко</div>
         </div>
         <div class="bm-ctl">
           <button class="btn sm bm-play" aria-label="Відтворити">${icon('play')}<span>Відтворити</span></button>
@@ -168,9 +176,9 @@ export function battleMap(el, n, { acc, timeline = [] }) {
       <span><i class="lg-me"></i>Я</span><span><i class="lg-ally"></i>Союзники</span><span><i class="lg-enemy"></i>Противники</span>
       ${order.map((c) => `<span class="lg-cls">${classIcon(c)}${CLASS_UA[c]}</span>`).join('')}
       <span class="lg-cls lg-ghost">${classIcon('mediumTank')}Де противника бачили востаннє</span>
-      <span><b class="lg-x">✕</b>Знищено</span><span><i class="lg-hit"></i>Мої влучання</span><span><i class="lg-got"></i>Влучання в мене</span>
+      <span><b class="lg-x">✕</b>Знищено</span><span><i class="lg-dmg"></i>Влучання: постріл, спалах і урон (мій золотий)</span><span><i class="lg-hit"></i>Мої влучання</span><span><i class="lg-got"></i>Влучання в мене</span>
     </div>
-    <div class="bm-hint small muted">Масштаб: коліщатко миші, два пальці або кнопки «+ −». Наближену карту можна перетягувати.</div>
+    <div class="bm-hint small muted">Масштаб: Ctrl + коліщатко, два пальці, подвійний клік або кнопки «+ −». Наближену карту можна перетягувати й крутити коліщатком без Ctrl.</div>
   </div>`;
 
   const svg = el.querySelector('svg');
@@ -178,12 +186,15 @@ export function battleMap(el, n, { acc, timeline = [] }) {
   const gTrails = svg.querySelector('.bm-trails');
   const gFx = svg.querySelector('.bm-fx');
   const gDots = svg.querySelector('.bm-dots');
+  const gNums = svg.querySelector('.bm-nums');
   const range = el.querySelector('.bm-range');
   const timeEl = el.querySelector('.bm-time');
   const playBtn = el.querySelector('.bm-play');
   const tip = el.querySelector('.bm-tip');
   const stage = el.querySelector('.bm-stage');
   const resetBtn = el.querySelector('.bm-zr');
+  const whint = el.querySelector('.bm-whint');
+  let whintT = 0;
   const tlBox = el.querySelector('.bm-tl');
   const tlItems = [...el.querySelectorAll('.bm-tl .bd-ev')];
 
@@ -249,11 +260,20 @@ export function battleMap(el, n, { acc, timeline = [] }) {
   stage.addEventListener(
     'wheel',
     (e) => {
-      // At full view, scrolling down still scrolls the page.
-      if (z <= 1.001 && e.deltaY > 0) return;
+      // At full view the wheel scrolls the page (the map is at its end); Ctrl + wheel,
+      // or a trackpad pinch (which arrives as one), zooms. Once zoomed, the wheel zooms.
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (z <= 1.001 && !ctrl) {
+        whint.hidden = false;
+        clearTimeout(whintT);
+        whintT = setTimeout(() => (whint.hidden = true), 1400);
+        return;
+      }
       e.preventDefault();
+      whint.hidden = true;
       const r = stage.getBoundingClientRect();
-      zoomAt(Math.exp(-e.deltaY * 0.0018), e.clientX - r.left, e.clientY - r.top);
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      zoomAt(Math.exp(-dy * (ctrl && Math.abs(dy) < 20 ? 0.012 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
     },
     { passive: false },
   );
@@ -305,20 +325,48 @@ export function battleMap(el, n, { acc, timeline = [] }) {
     }
     gTrails.innerHTML = tr;
 
-    // Hits so far (faint) and the last few seconds (bright); shots as flashes.
+    // My hits and hits on me so far, faint; shots as flashes.
     let fx = '';
-    const line = (from, to, cls, recent) => {
+    const line = (from, to, cls) => {
       if (!from || !to) return;
-      fx += `<line class="bm-shot ${cls}${recent ? ' now' : ''}" x1="${X(from.x)}" y1="${Y(from.z)}" x2="${X(to.x)}" y2="${Y(to.z)}"/>`;
+      fx += `<line class="bm-shot ${cls}" x1="${X(from.x)}" y1="${Y(from.z)}" x2="${X(to.x)}" y2="${Y(to.z)}"/>`;
     };
-    for (const e of myHits) if (e.rt <= t) line(lastSeen(tracks.get(myVid), e.rt), lastSeen(tracks.get(e.target), e.rt), 'mine', t - e.rt < 3);
-    for (const e of gotHits) if (e.rt <= t) line(lastSeen(tracks.get(e.target), e.rt), lastSeen(tracks.get(myVid), e.rt), 'got', t - e.rt < 3);
+    for (const e of myHits) if (e.rt <= t) line(lastSeen(tracks.get(myVid), e.rt), lastSeen(tracks.get(e.target), e.rt), 'mine');
+    for (const e of gotHits) if (e.rt <= t) line(lastSeen(tracks.get(e.target), e.rt), lastSeen(tracks.get(myVid), e.rt), 'got');
     for (const e of shots) {
       if (e.rt > t || t - e.rt > 1.5) continue;
       const p = posAt(tracks.get(e.vehicle), e.rt);
       if (p) fx += `<circle class="bm-flash" cx="${X(p.x)}" cy="${Y(p.z)}" r="${(7 + (t - e.rt) * 10) * s}" style="--c:${colorOf(e.vehicle)};opacity:${1 - (t - e.rt) / 1.5}"/>`;
     }
+
+    // Damage as it happens, for everyone I could see: the shot's line from the
+    // attacker, a burst on the target and the damage number rising above it, like
+    // the game. It lasts about a second and a half of real time at any speed.
+    const life = Math.min(10, Math.max(1.6, 1.5 * (raf ? speed : 1)));
+    let nums = '';
+    for (const h of dmgHits) {
+      const age = t - h.rt;
+      if (age < 0) break;
+      if (age > life) continue;
+      const k = age / life;
+      const toList = tracks.get(h.to);
+      const to = posAt(toList, t) || posAt(toList, h.rt) || lastSeen(toList, h.rt);
+      if (!to) continue;
+      const from = h.from ? posAt(tracks.get(h.from), h.rt) : null;
+      const mine = h.from === myVid;
+      const onMe = h.to === myVid;
+      const cls = mine ? 'mine' : onMe ? 'onme' : relation(h.from) === 'ally' ? 'ally' : 'enemy';
+      const big = mine || onMe;
+      const tx = X(to.x);
+      const ty = Y(to.z);
+      const fade = (1 - k).toFixed(3);
+      if (from) fx += `<line class="bm-tracer ${cls}" x1="${X(from.x)}" y1="${Y(from.z)}" x2="${tx}" y2="${ty}" style="opacity:${fade}"/>`;
+      fx += `<circle class="bm-burst ${cls}" cx="${tx}" cy="${ty}" r="${(8 + k * (big ? 30 : 20)) * s}" style="opacity:${fade}"/>`;
+      if (k < 0.35) fx += `<circle class="bm-core ${cls}" cx="${tx}" cy="${ty}" r="${(big ? 9 : 6) * (1 - k * 2) * s}"/>`;
+      nums += `<text class="bm-dmg ${cls}${big ? ' big' : ''}" transform="translate(${tx} ${ty - (16 + k * 26) * s}) scale(${s})" text-anchor="middle" style="opacity:${k < 0.6 ? 1 : ((1 - k) / 0.4).toFixed(3)}">−${h.dmg}</text>`;
+    }
     gFx.innerHTML = fx;
+    gNums.innerHTML = nums;
 
     // Tanks: dead ones as a cross where they died, the ones out of sight where they
     // were last seen (faded, like the game), then the visible ones on top, me last.
@@ -344,7 +392,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
       if (ls) ghosts += tankMarker(vid, X(ls.x), Y(ls.z), s, { ghost: true, labels });
     }
     gDots.innerHTML = dead + ghosts + live;
-    tip.hidden = true; // the tank under the pointer may have moved away
+    followTip(); // the tank with the tooltip may have moved, or gone
     range.value = t;
     timeEl.textContent = mmss(t);
     syncTimeline();
@@ -390,9 +438,22 @@ export function battleMap(el, n, { acc, timeline = [] }) {
       <div class="muted">За бій: ${fate}</div>
       ${pinned && p.account_id ? `<a class="bm-tip-link" href="#/overall/${p.account_id}">${icon('chart')}Загальна статистика гравця</a>` : '<div class="faint small">Клікни, щоб відкрити його статистику</div>'}`;
   };
+  let tipVid = null;
+  let tipPinned = false;
+  let tipKey = '';
+  const hideTip = () => {
+    tip.hidden = true;
+    tipVid = null;
+    tipPinned = false;
+  };
   const showTip = (g, cx, cy, pinned = false) => {
     const vid = Number(g.dataset.vid);
-    tip.innerHTML = tipHtml(vid, g.classList.contains('ghost'), pinned);
+    const ghost = g.classList.contains('ghost');
+    const key = `${vid}|${ghost}|${pinned}|${ghost ? lastSeen(tracks.get(vid), t)?.t : ''}`;
+    if (key !== tipKey || tip.hidden) tip.innerHTML = tipHtml(vid, ghost, pinned);
+    tipKey = key;
+    tipVid = vid;
+    tipPinned = pinned;
     tip.classList.toggle('pinned', pinned);
     tip.hidden = false;
     const box = stage.getBoundingClientRect();
@@ -403,6 +464,15 @@ export function battleMap(el, n, { acc, timeline = [] }) {
     tip.style.left = `${x + 16 + w <= box.width ? x + 16 : Math.max(4, x - 16 - w)}px`;
     tip.style.top = `${Math.min(Math.max(y - h / 2, 4), box.height - h - 4)}px`;
   };
+  // After a redraw (playback, zoom), keep the tooltip on its tank.
+  function followTip() {
+    if (tipVid == null) return;
+    const g = gDots.querySelector(`[data-vid="${tipVid}"]`);
+    const body = g?.querySelector('.body, path');
+    if (!body) return hideTip();
+    const r = body.getBoundingClientRect();
+    showTip(g, r.left + r.width / 2, r.top + r.height / 2, tipPinned);
+  }
   const tankAt = (cx, cy) => document.elementFromPoint(cx, cy)?.closest?.('.bm-dots [data-vid]');
 
   // --- pointer: hover, tap, drag to pan, pinch to zoom -------------------------------
@@ -426,7 +496,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
       if (e.pointerType !== 'mouse' || (!tip.hidden && tip.classList.contains('pinned'))) return;
       const g = tankAt(e.clientX, e.clientY);
       if (g) showTip(g, e.clientX, e.clientY);
-      else tip.hidden = true;
+      else hideTip();
       return;
     }
     const dx = e.clientX - p.x;
@@ -461,12 +531,12 @@ export function battleMap(el, n, { acc, timeline = [] }) {
     // A tap or a click: show the tank under it (touch has no hover), or hide.
     const g = tankAt(e.clientX, e.clientY);
     if (g) showTip(g, e.clientX, e.clientY, true);
-    else tip.hidden = true;
+    else hideTip();
   };
   svg.addEventListener('pointerup', up);
   svg.addEventListener('pointercancel', up);
   svg.addEventListener('pointerleave', (e) => {
-    if (e.pointerType === 'mouse' && !pts.size && !tip.classList.contains('pinned')) tip.hidden = true;
+    if (e.pointerType === 'mouse' && !pts.size && !tipPinned) hideTip();
   });
 
   // --- playback --------------------------------------------------------------------

@@ -790,3 +790,20 @@ td.bd-crit { white-space: normal; min-width: 190px; max-width: 280px; }
 .mod-dls .mod-dl { margin-left: 0; }
 .tag.unv { margin-left: 6px; }
 .tag.unv .ico { width: 12px; height: 12px; }
+.bm-whint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 14px; border-radius: 10px; background: rgba(10, 12, 10, 0.82); color: var(--text); font-size: 13.5px; pointer-events: none; text-align: center; max-width: 80%; }
+.bm-whint[hidden] { display: none; }
+.bm-tracer { stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8)); }
+.bm-tracer.mine { stroke: #ffd36b; stroke-width: 3.5; }
+.bm-tracer.onme { stroke: #ff5a6e; stroke-width: 3.5; }
+.bm-tracer.ally { stroke: #8fe6b0; }
+.bm-tracer.enemy { stroke: #ff8b98; }
+.bm-burst { fill: none; stroke-width: 3; }
+.bm-burst.mine { stroke: #ffd36b; } .bm-burst.onme { stroke: #ff5a6e; } .bm-burst.ally { stroke: #8fe6b0; } .bm-burst.enemy { stroke: #ff8b98; }
+.bm-core { fill: #fff; opacity: 0.9; }
+.bm-core.mine { fill: #ffe7a8; } .bm-core.onme { fill: #ffd0d6; }
+.bm-dmg { font-size: 12px; font-weight: 800; paint-order: stroke; stroke: rgba(0, 0, 0, 0.85); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.bm-dmg.big { font-size: 16px; }
+.bm-dmg.mine { fill: #ffd36b; } .bm-dmg.onme { fill: #ff6b7d; } .bm-dmg.ally { fill: #a8f0c4; } .bm-dmg.enemy { fill: #ffb0b9; }
+.bm-nums { pointer-events: none; }
+.lg-dmg { width: 12px !important; height: 12px !important; border-radius: 50%; border: 2px solid #ffd36b; background: radial-gradient(#ffe7a8 30%, transparent 35%); }
+.bm-burst { vector-effect: non-scaling-stroke; }
