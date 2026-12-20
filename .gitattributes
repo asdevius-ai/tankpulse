@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Windows scripts are served from GitHub Pages as they are: keep CRLF.
+*.bat -text
