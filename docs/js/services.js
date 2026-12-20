@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxw30ygk';
+import { summarize } from './wn8.js?v=mxw362ix';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, vehKind, wn8Html,
-} from './ui.js?v=mxw30ygk';
+} from './ui.js?v=mxw362ix';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -388,6 +388,8 @@ export async function viewMods(view) {
         <p class="mod-desc">${esc(m.desc)}</p>
         ${m.features?.length ? `<ul class="mod-list">${m.features.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
         ${m.install?.length ? `<h3>Як встановити</h3><ol class="mod-steps">${m.install.map((f) => `<li>${esc(f)}</li>`).join('')}</ol>` : ''}
+        ${m.usage?.length ? `<h3>Як користуватися</h3><ol class="mod-steps mod-usage">${m.usage.map(([t, d]) => `<li><b>${esc(t)}.</b> ${esc(d)}</li>`).join('')}</ol>` : ''}
+        ${m.usageNote ? `<p class="mod-hint">${esc(m.usageNote)}</p>` : ''}
         ${m.note ? `<div class="mod-note">${icon('info')}<span>${esc(m.note)}</span></div>` : ''}
       </div>`,
     )
