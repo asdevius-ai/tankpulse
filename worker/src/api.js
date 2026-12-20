@@ -1,6 +1,7 @@
 // HTTP API for the site (GET, CORS) + admin endpoints.
 
 import { newStats, wgGet } from './wg.js';
+import { handleBattle } from './mod.js';
 
 const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
 
@@ -113,13 +114,26 @@ async function records(env, url) {
   const beforeId = int(url.searchParams.get('before_id'), 2 ** 53, 0, 2 ** 53);
   const since = int(url.searchParams.get('since'), 0, 0, 2 ** 31);
   const { results } = await env.DB.prepare(
-    `SELECT id, tank_id, ts, ${SUM_COLS.join(',')}, acct_seen_at, detected_at, source
+    `SELECT id, tank_id, ts, ${SUM_COLS.join(',')}, acct_seen_at, detected_at, source, arena_unique_id
      FROM records WHERE account_id=? AND status='final' AND ts >= ? AND (ts < ? OR (ts = ? AND id < ?))
      ORDER BY ts DESC, id DESC LIMIT ?`,
   )
     .bind(accountId, since, beforeTs, beforeTs, beforeId, limit)
     .all();
   return { account_id: accountId, records: results, more: results.length === limit };
+}
+
+// Full results of one battle the client mod sent: the stored zlib bytes as they are
+// (the browser inflates them), so this costs the Worker no CPU. A battle never changes.
+async function battleDetail(env, url, cors) {
+  const accountId = int(url.searchParams.get('account_id'), 0, 0, 2 ** 53);
+  const arena = url.searchParams.get('arena') || '';
+  if (!accountId || !/^\d{1,20}$/.test(arena)) return json({ error: 'account_id and arena required' }, 400, cors);
+  const row = await env.DB.prepare('SELECT detail FROM mod_battles WHERE arena_unique_id=? AND account_id=?').bind(arena, accountId).first();
+  if (!row || !row.detail) return json({ error: 'no details for this battle' }, 404, cors);
+  return new Response(new Uint8Array(row.detail), {
+    headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable', ...cors },
+  });
 }
 
 function median(a) {
@@ -188,12 +202,12 @@ export async function handleRequest(req, env, ctx, { poll }) {
   try {
     if (req.method === 'GET') {
       const cache = { 'Cache-Control': 'public, max-age=20', ...cors };
-      if (path === '/' || path === '/api') return json({ name: 'wn8-tracker', endpoints: ['/api/players', '/api/aggregate', '/api/records', '/api/status'] }, 200, cors);
+      if (path === '/' || path === '/api') return json({ name: 'wn8-tracker', endpoints: ['/api/players', '/api/aggregate', '/api/records', '/api/battle', '/api/status'] }, 200, cors);
       if (path === '/api/players') {
         const [players, meta, last] = await Promise.all([
           activePlayers(env),
           env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first(),
-          env.DB.prepare('SELECT detected_at FROM records ORDER BY id DESC LIMIT 1').first(),
+          env.DB.prepare("SELECT detected_at FROM records WHERE status = 'final' ORDER BY id DESC LIMIT 1").first(),
         ]);
         const lp = meta ? JSON.parse(meta.value) : null;
         return json(
@@ -207,6 +221,7 @@ export async function handleRequest(req, env, ctx, { poll }) {
         const r = await records(env, url);
         return r instanceof Response ? r : json(r, 200, cache);
       }
+      if (path === '/api/battle') return battleDetail(env, url, cors);
       if (path === '/api/status') return json(await status(env), 200, cache);
     }
 
@@ -226,8 +241,8 @@ export async function handleRequest(req, env, ctx, { poll }) {
       if (path === '/api/admin/poll' && req.method === 'POST') return json(await poll(env));
     }
 
-    // Reserved for the future client mod (see ARCHITECTURE.md).
-    if (path === '/battle' && req.method === 'POST') return json({ error: 'mod endpoint is not enabled yet' }, 501);
+    // Client mod (BattleSync): one battle per request, for a player the site tracks.
+    if (path === '/battle' && req.method === 'POST') return handleBattle(req, env, json);
 
     return json({ error: 'not found' }, 404, cors);
   } catch (e) {

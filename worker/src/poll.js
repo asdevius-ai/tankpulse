@@ -2,6 +2,7 @@
 
 import { STAT_KEYS, TANK_FIELDS, apiTankToRow, decide, diffTanks } from './diff.js';
 import { newStats, spend, wgGet } from './wg.js';
+import { matchPending } from './mod.js';
 
 // One statement for any number of rows: rows go in as a single JSON parameter and
 // SQLite unpacks them with json_each on the D1 side (keeps Worker CPU low, e.g. for
@@ -134,6 +135,13 @@ export async function poll(env, now = Math.floor(Date.now() / 1000)) {
     }
   } catch (e) {
     stats.errors.push(e.message);
+  }
+
+  // Battles from the client mod that are still waiting for their API record.
+  try {
+    summary.mod_matched_accounts = await matchPending(env, now, () => spend(stats));
+  } catch (e) {
+    stats.errors.push(`mod match: ${e.message}`);
   }
 
   summary.wall_ms = Date.now() - t0;

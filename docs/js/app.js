@@ -1,10 +1,11 @@
-import { CONFIG } from './config.js?v=mxw38qcv';
-import { rollingWn8, summarize } from './wn8.js?v=mxw38qcv';
+import { CONFIG } from './config.js?v=mxwaa2mq';
+import { rollingWn8, summarize } from './wn8.js?v=mxwaa2mq';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxw38qcv';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxw38qcv';
+} from './ui.js?v=mxwaa2mq';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwaa2mq';
+import { viewBattle } from './battle.js?v=mxwaa2mq';
 
 const app = document.getElementById('app');
 const state = {
@@ -522,7 +523,7 @@ async function viewPlayer(id, view) {
     requestAnimationFrame(() => placeIndicator(crange));
     drawChart();
     tankTable(out.querySelector('#tanks'), pl.tanks);
-    historyList(out.querySelector('#hist'), all, recs.more, (t) => ctl.pickDay(t));
+    historyList(out.querySelector('#hist'), all, recs.more, (t) => ctl.pickDay(t), id);
   }
   state.reload = () => load(true, true);
   await load();
@@ -576,7 +577,10 @@ function resultHtml(r) {
   return `<span class="tag warn" title="Ці бої оновились разом, тому показано їхній загальний підсумок">${r.battles} боїв разом</span> <span class="wl"><span class="win">${r.wins} пер.</span> <span class="faint">·</span> <span class="loss">${r.losses} пор.</span></span>`;
 }
 
-function historyList(el, records, more, onDay) {
+// Battles the client mod sent (source 'mod') open their full results on click.
+const battleHref = (acc, r) => (acc && r.source === 'mod' && r.arena_unique_id ? `#/battle/${acc}/${r.arena_unique_id}` : null);
+
+function historyList(el, records, more, onDay, acc) {
   let shown = 50;
   const render = () => {
     const rows = records.slice(0, shown);
@@ -605,8 +609,9 @@ function historyList(el, records, more, onDay) {
               const k = r.battles;
               const s = summarize([r], state.ev);
               const avg = (v) => (k === 1 ? fmt0(v) : `${fmt0(v)} <span class="faint small">(${fmt1(v / k)}/бій)</span>`);
-              return `<tr>
-                <td class="muted" title="${fmtTimeFull(r.ts)}">${fmtClock(r.ts)}</td>
+              const href = battleHref(acc, r);
+              return `<tr${href ? ` data-href="${href}" class="has-detail"` : ''}>
+                <td class="muted" title="${fmtTimeFull(r.ts)}">${href ? `<a class="det-link" href="${href}" title="Детальні результати бою">${fmtClock(r.ts)}${icon('next')}</a>` : fmtClock(r.ts)}</td>
                 <td class="sticky">${tankHtml(state.veh, r.tank_id)}</td>
                 <td>${resultHtml(r)}</td>
                 <td class="num">${avg(r.damage)}</td>
@@ -624,6 +629,12 @@ function historyList(el, records, more, onDay) {
         <th>Час</th><th class="sticky">Танк</th><th>Результат</th><th class="num">Урон</th><th class="num">Фраги</th><th class="num">Засвіти</th><th class="num hide-sm">Досвід</th><th>WN8</th>
       </tr></thead><tbody>${body || `<tr><td colspan="8" class="empty">Ще немає записаних боїв</td></tr>`}</tbody></table></div>`;
     if (onDay) el.querySelectorAll('.day-link').forEach((b) => b.addEventListener('click', () => onDay(Number(b.dataset.day))));
+    el.querySelectorAll('tr[data-href]').forEach((tr) =>
+      tr.addEventListener('click', (e) => {
+        if (e.target.closest('a, button')) return;
+        location.hash = tr.dataset.href;
+      }),
+    );
     if (records.length > shown) {
       const m = document.createElement('div');
       m.className = 'more';
@@ -761,6 +772,7 @@ async function route() {
   window.scrollTo({ top: 0, behavior: 'instant' });
   try {
     if (a === 'player' && b) await viewPlayer(b, view);
+    else if (a === 'battle' && b) await viewBattle({ app, state }, b, h.split('/')[3] || '', view);
     else if (a === 'overall') await viewOverall(b, view);
     else if (a === 'services') viewServices();
     else if (a === 'marks' || a === 'mastery') await viewThresholds(a, view);

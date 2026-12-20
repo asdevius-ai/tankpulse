@@ -32,20 +32,27 @@ The services tab runs entirely in the browser:
 - the Wargaming API with the public frontend application_id for player tanks, marks and mastery;
 - `docs/data/pm3.json` and `docs/data/roles.json`, produced by [`scripts/extract-pm3.py`](scripts/extract-pm3.py) from a local game client. The public API only exposes the first personal missions campaign, so Sector 3 and Fossa conditions and vehicle roles come from the client's packed XML and Ukrainian `.mo` localisation. The script matches each localised condition text to its condition node and substitutes the values (damage, distance, time limit, number of vehicles).
 
-## Future client mod (not implemented yet)
+## Client mod (BattleSync)
 
-The database schema is ready, so no migration will be needed:
+The mod ([`mod/`](mod/README.md)) sends every battle to `POST /battle`. There are no tokens: one mod file works for every player, with nothing to set up. The Worker accepts battles only for players the site tracks (`players.active = 1`). Faked counted stats can't get in, because a mod battle only replaces an API battle with the same stats (see below). What remains is junk, so the Worker limits it:
 
-- `records.source` ('api' | 'mod') and `records.arena_unique_id`, unique index `(arena_unique_id, account_id)`;
-- `players.mod_token_hash` (player token) and `players.mod_last_seen`;
-- `records.status` ('final' | 'pending');
-- route `POST /battle` is reserved (currently returns 501).
+- 60 new battles per player per hour and 300 per day (HTTP 429; the mod keeps the battle and retries later);
+- a 300 KB body and 200 KB of compressed detail;
+- the battle must have ended within the last 7 days.
 
-Plan:
+Someone who knows a player's account ID could still store a fake detail for a real battle, or send a battle first under a real arena ID. That battle then has wrong stats, so it stays `unmatched`, and the player's real copy is a duplicate. `players.mod_token_hash` is unused.
 
-1. **`POST /battle`** from the mod: `{arenaUniqueID, account_id, tank_id, win, damage, spotted, frags, def, survived, xp, battle_time}` with the player's token. Inserted with `INSERT … ON CONFLICT(arena_unique_id, account_id) DO NOTHING`, so resending is safe. Updates `mod_last_seen`.
-2. **Reconciliation in cron.** For each tank with an API increase `d`, subtract the mod's battles on that tank with `ts` after the previous snapshot that haven't been "absorbed" yet (`reconciled_at`). If the mod fully explains `d`, no API record is created. If `d` is larger, only the remainder is recorded (the sum minus the mod's battle stats).
-3. **Waiting for the mod** only for players whose `mod_last_seen` is less than a day old. The API record is created with `status='pending'` and becomes `final` after 15 minutes if the mod sent nothing. For other players records are `final` right away.
-4. **Late battle from the mod.** If a battle arrives after the API record is already `final`: with `battles = 1` on the same tank the API record is deleted (the exact battle from the mod replaces it). With `battles > 1` the record is reduced by the mod's battle stats and the mod's battle is inserted separately.
+Body: `{schema, mod, key: {arena_unique_id, account_id}, summary, detail}`. `summary` holds what a record needs: `tank_id`, `ts` (battle end = `arenaCreateTime + duration`), `bonus_type`, `wins`, `losses`, `damage`, `spotted`, `frags`, `def` (`droppedCapturePoints`), `survived` and `xp`. The WG API's per-battle xp is `subtotalXP`, which was checked against real battles. `detail` is zlib-compressed JSON with the normalized battle (timeline included) and the full results object, about 15–19 KB per battle. The Worker stores it as is, without parsing it, so it stays within 10 ms of CPU.
 
-The site reads only `status='final'`, so pending records don't affect the stats.
+- Every battle goes into `mod_battles`, keyed by `(arena_unique_id, account_id)`. A resend is answered `200 {duplicate: true}` and changes nothing.
+- A player the site doesn't track gets 403. The mod keeps the battle and tries again every 10 minutes.
+- Only random battles (`bonus_type = 1`) also go into `records`.
+
+**The API stays the counter of record.** A random battle from the mod goes into `records` as `source='mod', status='pending'`, and the site reads only `final`. It never adds a battle on its own; it replaces one battle of the API record it matches. The match uses the same account and tank, an API `ts` from 2 minutes before the battle end to 1 day after it, and stats that cover the mod battle:
+
+- API record with `battles = 1` and equal stats → the API record is deleted and the mod record becomes `final`;
+- API record with `battles > 1` → it loses one battle and the mod battle's stats, and the mod record becomes `final`. Three battles that the API lumped into one record become three exact battles. `rec_single` and `rec_records` are adjusted, while `rec_battles` doesn't change.
+
+Matching is SQL at the end of the `POST /battle` batch and after every poll, for accounts with pending mod records. Each D1 batch is one transaction, so whichever comes second (the battle from the mod or the API record) does the match, with no read-then-write race. A mod record that finds no API record within 6 hours becomes `unmatched` and stays out of the stats; an `events` row (`mod_unmatched`) notes it. A battle is never counted twice.
+
+**Battle details on the site.** `GET /api/battle` returns the stored detail bytes unchanged, with a one-year immutable cache header, and the browser inflates them. The Worker spends no CPU on a 150 KB JSON. In the battle history, rows with `source='mod'` open `#/battle/<account_id>/<arena_unique_id>`. That page shows the battle, my results, the on-screen economy, the enemies I interacted with, both teams and my timeline. The details, including the raw WG results, are public like the rest of the site. They hold no logins or tokens.

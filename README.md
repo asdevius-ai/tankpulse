@@ -90,7 +90,9 @@ Stop tracking a player: `DELETE /api/admin/players/<account_id>` with the same h
 | `GET /api/players` | players, recorded battle counters, time of the last check |
 | `GET /api/aggregate?n=100[&account_id=]` | per-tank sums over the last N battles (the boundary record is split proportionally; `boundary` is its size) |
 | `GET /api/aggregate?from=<unix>&to=<unix>[&account_id=]` | the same for a period |
-| `GET /api/records?account_id=&limit=&before_ts=&before_id=` | records (battle history) |
+| `GET /api/records?account_id=&limit=&before_ts=&before_id=` | records (battle history); `arena_unique_id` is set on battles from the client mod |
+| `GET /api/battle?account_id=&arena=` | full results of one battle the client mod sent: the mod's zlib bytes as they are (`DecompressionStream('deflate')` → `{normalized, raw}`); 404 for battles recorded without the mod |
+| `POST /battle` | one battle from the client mod ([mod/README.md](mod/README.md)) |
 | `GET /api/status` | last check (subrequests, errors) and measured Wargaming API delays |
 
 ## Setup from scratch

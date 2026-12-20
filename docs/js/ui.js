@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=mxw38qcv';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=mxwaa2mq';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -239,7 +239,7 @@ export function masteryHtml(m) {
  * columns: [{ key, label, sort?: row => value, html: row => string, cls?, title?, hideSm? }]
  * opts.href: row => url (whole row clickable)
  */
-export function sortableTable(container, columns, rows, { sortKey, asc = false, empty = 'Немає даних', href, onSort } = {}) {
+export function sortableTable(container, columns, rows, { sortKey, asc = false, empty = 'Немає даних', href, onSort, rowClass } = {}) {
   let key = sortKey;
   let dir = asc;
   let first = true;
@@ -265,7 +265,7 @@ export function sortableTable(container, columns, rows, { sortKey, asc = false, 
       .join('');
     const body = sorted.length
       ? sorted
-          .map((r) => `<tr ${href ? `data-href="${esc(href(r))}"` : ''}>${columns.map((c) => `<td class="${c.cls || ''} ${c.hideSm ? 'hide-sm' : ''}">${c.html(r)}</td>`).join('')}</tr>`)
+          .map((r) => `<tr ${href ? `data-href="${esc(href(r))}"` : ''}${rowClass?.(r) ? ` class="${rowClass(r)}"` : ''}>${columns.map((c) => `<td class="${c.cls || ''} ${c.hideSm ? 'hide-sm' : ''}">${c.html(r)}</td>`).join('')}</tr>`)
           .join('')
       : `<tr><td colspan="${columns.length}" class="empty">${empty}</td></tr>`;
     container.innerHTML = `<div class="tw"><table><thead><tr>${head}</tr></thead><tbody class="${first ? '' : 'anim'}">${body}</tbody></table></div>`;
