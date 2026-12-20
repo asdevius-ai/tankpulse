@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxw362ix';
-import { rollingWn8, summarize } from './wn8.js?v=mxw362ix';
+import { CONFIG } from './config.js?v=mxw38qcv';
+import { rollingWn8, summarize } from './wn8.js?v=mxw38qcv';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxw362ix';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxw362ix';
+} from './ui.js?v=mxw38qcv';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxw38qcv';
 
 const app = document.getElementById('app');
 const state = {
@@ -25,7 +25,9 @@ const NET_ERR = 'Не вдалося завантажити дані. Перев
 async function getJson(url) {
   let res;
   try {
-    res = await fetch(url);
+    // Our own data files (data/*.json) change with each deploy; Pages lets browsers keep them 10 min,
+    // so ask the server every time (a cheap 304 when nothing changed).
+    res = await fetch(url, /^https?:/.test(url) ? undefined : { cache: 'no-cache' });
   } catch {
     throw new Error(NET_ERR);
   }
