@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=mxue9hxn';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=mxw1w9bz';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -300,8 +300,9 @@ export function sortableTable(container, columns, rows, { sortKey, asc = false, 
  * WN8 over time into `el`: one bar per calendar day (height and colour = that day's WN8),
  * the rolling WN8 as a line on top, and a tooltip for the day under the pointer.
  * daily: [{ t (ms, any time that day), wn8, battles, wr?, dmg? }], rolling: [{ t (ms), wn8 }]
+ * onPick(dayMs) is called when a day is clicked (on touch: tapped a second time); `selected` marks a day.
  */
-export function renderWn8Chart(el, daily, rolling, rollingLabel) {
+export function renderWn8Chart(el, daily, rolling, rollingLabel, onPick = null, selected = null) {
   const W = 900;
   const H = 300;
   const PD = { l: 52, r: 16, t: 16, b: 30 };
@@ -354,6 +355,8 @@ export function renderWn8Chart(el, daily, rolling, rollingLabel) {
     s += `<text class="axis" x="${sx(i) + sw / 2}" y="${H - 9}" text-anchor="middle">${fmtDay(t)}</text>`;
   });
   s += `<rect class="hov" x="0" y="${PD.t}" width="${sw}" height="${base - PD.t}" rx="6"/>`;
+  const selI = selected != null ? slot.get(dayStart(selected)) : undefined;
+  if (selI !== undefined) s += `<rect class="sel" x="${sx(selI) + 1}" y="${PD.t}" width="${sw - 2}" height="${base - PD.t}" rx="6"/>`;
   // Bars.
   const gap = Math.min(sw * 0.22, 14);
   const bw = Math.min(64, Math.max(1.5, sw - gap));
@@ -375,7 +378,7 @@ export function renderWn8Chart(el, daily, rolling, rollingLabel) {
   }
   s += `<circle class="hl" r="5.5" fill="#f2c25e" stroke="#0e1015" stroke-width="2"/>`;
   s += '</svg>';
-  el.innerHTML = `<div class="chart-wrap">${s}<div class="tip"></div></div>
+  el.innerHTML = `<div class="chart-wrap${onPick ? ' pickable' : ''}">${s}<div class="tip"></div></div>
     <div class="legend"><span><i style="background:linear-gradient(90deg,#d7b600,#4a92b7,#83579d)"></i>Стовпчик — WN8 за день, колір за шкалою WN8${label ? ', число — кількість боїв' : ''}</span>${rl.length > 1 ? `<span><i style="background:var(--gold);height:3px;border-radius:2px"></i>Лінія — ${esc(rollingLabel)}</span>` : ''}</div>`;
 
   const svg = el.querySelector('svg');
@@ -387,6 +390,8 @@ export function renderWn8Chart(el, daily, rolling, rollingLabel) {
     const b = wn8Band(v);
     return b ? `<b class="tv" style="--c:${b.color}">${fmt0(v)}</b><span class="tb">${esc(b.label)}</span>` : '<b>—</b>';
   };
+  let shown = null; // day under the tooltip
+  let touch = false;
   const move = (clientX) => {
     const box = svg.getBoundingClientRect();
     const px = ((clientX - box.left) / box.width) * W;
@@ -413,7 +418,9 @@ export function renderWn8Chart(el, daily, rolling, rollingLabel) {
           (d.wr != null ? `<div class="r"><span>Вінрейт</span><b>${fmtPct(d.wr)}</b></div>` : '') +
           (d.dmg != null ? `<div class="r"><span>Сер. урон</span><b>${fmt0(d.dmg)}</b></div>` : '')
         : '<div class="r"><span>Боїв не було</span></div>') +
-      (rr ? `<div class="r sep"><span>Ковзний WN8</span><span>${val(rr.wn8)}</span></div>` : '');
+      (rr ? `<div class="r sep"><span>Ковзний WN8</span><span>${val(rr.wn8)}</span></div>` : '') +
+      (onPick && d ? `<div class="hint">${touch ? 'Торкніться ще раз' : 'Натисніть'}, щоб відкрити цей день</div>` : '');
+    shown = t;
     const cx = ((sx(i) + sw / 2) / W) * box.width;
     const tw = tip.offsetWidth || 200;
     tip.style.left = `${Math.min(box.width - tw, Math.max(0, cx + (cx > box.width / 2 ? -tw - 16 : 16)))}px`;
@@ -421,12 +428,23 @@ export function renderWn8Chart(el, daily, rolling, rollingLabel) {
     tip.classList.add('on');
   };
   const leave = () => {
+    shown = null;
     tip.classList.remove('on');
     hov.style.opacity = 0;
     hl.style.opacity = 0;
   };
-  wrap.addEventListener('pointermove', (e) => move(e.clientX));
-  wrap.addEventListener('pointerdown', (e) => move(e.clientX));
+  wrap.addEventListener('pointermove', (e) => {
+    touch = e.pointerType !== 'mouse';
+    move(e.clientX);
+  });
+  wrap.addEventListener('pointerdown', (e) => {
+    const before = shown;
+    touch = e.pointerType !== 'mouse';
+    move(e.clientX);
+    if (!onPick || !byDay.has(shown)) return;
+    // Mouse: a click opens the day. Touch: the first tap shows the tooltip, a second tap on the same day opens it.
+    if (!touch || before === shown) onPick(shown);
+  });
   wrap.addEventListener('pointerleave', leave);
 }
 

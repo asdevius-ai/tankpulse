@@ -1,10 +1,10 @@
-import { CONFIG } from './config.js?v=mxue9hxn';
-import { rollingWn8, summarize } from './wn8.js?v=mxue9hxn';
+import { CONFIG } from './config.js?v=mxw1w9bz';
+import { rollingWn8, summarize } from './wn8.js?v=mxw1w9bz';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxue9hxn';
-import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxue9hxn';
+} from './ui.js?v=mxw1w9bz';
+import { attachPlayerSearch, setupServices, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxw1w9bz';
 
 const app = document.getElementById('app');
 const state = {
@@ -103,7 +103,7 @@ function renderStatus() {
 function loadSel() {
   try {
     const s = JSON.parse(localStorage.getItem('sel'));
-    if (s && (s.mode === 'last' || s.mode === 'period')) return s;
+    if (s && (s.mode === 'last' || s.mode === 'period' || s.mode === 'day')) return s;
   } catch {}
   return { mode: 'last', n: 100 };
 }
@@ -119,10 +119,27 @@ function isoDate(d) {
   const x = new Date(d);
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 }
+/** "2026-12-18" → local midnight of that day. */
+function parseDay(iso) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function shiftDay(iso, n) {
+  const d = parseDay(iso);
+  d.setDate(d.getDate() + n);
+  return isoDate(d);
+}
 
 /** Selection → API params + human label. */
 function selParams(sel = state.sel) {
   if (sel.mode === 'last') return { params: { n: sel.n }, label: `останні ${fmt0(sel.n)} боїв` };
+  if (sel.mode === 'day') {
+    const from = parseDay(sel.day || isoDate(Date.now()));
+    const to = new Date(from);
+    to.setDate(to.getDate() + 1);
+    const l = dayLabel(from.getTime());
+    return { params: { from: Math.floor(from / 1000), to: Math.floor(to / 1000) }, label: /^[А-ЯІЇЄҐ]/.test(l) && l.length < 10 ? l.toLowerCase() : l };
+  }
   const now = new Date();
   let from;
   let to = new Date(now.getTime() + 60000);
@@ -153,6 +170,7 @@ function selectionControl(onChange) {
     <div class="seg" id="sel-mode" role="group" aria-label="Період">
       <button data-mode="last">${'Останні N боїв'}</button>
       <button data-mode="period">Період</button>
+      <button data-mode="day">День</button>
     </div>
     <div class="sub-row" id="sel-sub"></div>
     <div class="summary" id="sel-sum"></div>`;
@@ -180,12 +198,24 @@ function selectionControl(onChange) {
     if (ni && document.activeElement !== ni) ni.value = s.n;
     const dates = sub.querySelector('.dates');
     if (dates) dates.hidden = s.p !== 'range';
+    const di = sub.querySelector('#sel-day');
+    if (di) {
+      const today = isoDate(Date.now());
+      di.value = s.day || today;
+      sub.querySelector('#day-next').disabled = di.value >= today;
+      sub.querySelectorAll('[data-q]').forEach((b) => b.classList.toggle('on', di.value === shiftDay(today, -Number(b.dataset.q))));
+    }
   };
   const drawSub = () => {
     const s = state.sel;
     if (s.mode === 'last') {
       sub.innerHTML = `<label class="field"><span>N</span><input type="number" min="1" max="100000" step="1" id="sel-n" value="${s.n}" inputmode="numeric" aria-label="Кількість боїв"></label>
         <div class="seg sm">${[100, 500, 1000].map((n) => `<button data-n="${n}">${n}</button>`).join('')}</div>`;
+    } else if (s.mode === 'day') {
+      sub.innerHTML = `<div class="day-pick"><button class="btn sm icon-btn" id="day-prev" aria-label="Попередній день" title="Попередній день">‹</button>
+        <label class="field"><input type="date" id="sel-day" max="${isoDate(Date.now())}" value="${s.day || isoDate(Date.now())}" aria-label="День"></label>
+        <button class="btn sm icon-btn" id="day-next" aria-label="Наступний день" title="Наступний день">›</button></div>
+        <div class="seg sm">${[[0, 'Сьогодні'], [1, 'Вчора']].map(([q, l]) => `<button data-q="${q}">${l}</button>`).join('')}</div>`;
     } else {
       sub.innerHTML = `<div class="seg sm">${[
         ['today', 'Сьогодні'],
@@ -213,6 +243,14 @@ function selectionControl(onChange) {
         set({ ...state.sel, mode: 'period', p: b.dataset.p, from: state.sel.from || isoDate(Date.now() - 6 * 86400000), to: state.sel.to || isoDate(Date.now()) }),
       ),
     );
+    const di = sub.querySelector('#sel-day');
+    if (di) {
+      const go = (iso) => iso && iso <= isoDate(Date.now()) && set({ ...state.sel, mode: 'day', day: iso });
+      di.addEventListener('change', () => go(di.value));
+      sub.querySelector('#day-prev').addEventListener('click', () => go(shiftDay(state.sel.day || isoDate(Date.now()), -1)));
+      sub.querySelector('#day-next').addEventListener('click', () => go(shiftDay(state.sel.day || isoDate(Date.now()), 1)));
+      sub.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => go(shiftDay(isoDate(Date.now()), -Number(b.dataset.q)))));
+    }
     const fi = sub.querySelector('#sel-from');
     const ti = sub.querySelector('#sel-to');
     if (fi && ti) {
@@ -226,11 +264,17 @@ function selectionControl(onChange) {
     b.addEventListener('click', () => {
       if (b.dataset.mode === state.sel.mode) return;
       if (b.dataset.mode === 'last') set({ ...state.sel, mode: 'last', n: state.sel.n || 100 }, true);
+      else if (b.dataset.mode === 'day') set({ ...state.sel, mode: 'day', day: state.sel.day || isoDate(Date.now()) }, true);
       else set({ ...state.sel, mode: 'period', p: state.sel.p || '7d' }, true);
     }),
   );
   drawSub();
   requestAnimationFrame(syncMode);
+  /** Show one day (ms of any moment that day) and bring the toolbar into view. */
+  wrap.pickDay = (ms) => {
+    set({ ...state.sel, mode: 'day', day: isoDate(ms) }, state.sel.mode !== 'day');
+    wrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   wrap.setSummary = (html) => {
     wrap.querySelector('#sel-sum').innerHTML = html;
   };
@@ -407,7 +451,7 @@ async function viewPlayer(id, view) {
     const hero = app.querySelector('#hero');
     hero.style.setProperty('--c', accentFor(s.wn8));
     const ringBox = app.querySelector('#hero-ring');
-    ringBox.innerHTML = wn8Ring(s.wn8, label.startsWith('останні') ? `WN8 · ${fmt0(state.sel.n)}` : 'WN8');
+    ringBox.innerHTML = wn8Ring(s.wn8, state.sel.mode === 'last' ? `WN8 · ${fmt0(state.sel.n)}` : 'WN8');
     countUp(ringBox, 1200);
 
     out.innerHTML = `
@@ -460,7 +504,7 @@ async function viewPlayer(id, view) {
       for (const q of rollingWn8(asc, state.ev, rollN)) if (q.ts >= since) byTs.set(q.ts, { t: q.ts * 1000, wn8: q.wn8 });
       const rolling = [...byTs.values()];
       const box = out.querySelector('#chart');
-      renderWn8Chart(box, daily, rolling, `Ковзний WN8 за останні ${fmt0(rollN)} боїв`);
+      renderWn8Chart(box, daily, rolling, `Ковзний WN8 за останні ${fmt0(rollN)} боїв`, (t) => ctl.pickDay(t), state.sel.mode === 'day' ? parseDay(state.sel.day).getTime() : null);
       if (recs.more) box.insertAdjacentHTML('beforeend', '<p class="muted small">Графік побудовано за останніми 5000 записами.</p>');
     };
     const crange = out.querySelector('#crange');
@@ -476,7 +520,7 @@ async function viewPlayer(id, view) {
     requestAnimationFrame(() => placeIndicator(crange));
     drawChart();
     tankTable(out.querySelector('#tanks'), pl.tanks);
-    historyList(out.querySelector('#hist'), all, recs.more);
+    historyList(out.querySelector('#hist'), all, recs.more, (t) => ctl.pickDay(t));
   }
   state.reload = () => load(true, true);
   await load();
@@ -530,7 +574,7 @@ function resultHtml(r) {
   return `<span class="tag warn" title="Ці бої оновились разом, тому показано їхній загальний підсумок">${r.battles} боїв разом</span> <span class="wl"><span class="win">${r.wins} пер.</span> <span class="faint">·</span> <span class="loss">${r.losses} пор.</span></span>`;
 }
 
-function historyList(el, records, more) {
+function historyList(el, records, more, onDay) {
   let shown = 50;
   const render = () => {
     const rows = records.slice(0, shown);
@@ -551,7 +595,7 @@ function historyList(el, records, more) {
           return d.getTime() === g.k;
         });
         const ds = summarize(dayAll, state.ev);
-        const head = `<tr class="day"><td colspan="8"><div class="dwrap"><b>${esc(dayLabel(g.k))}</b><span>${fmtBattles(ds.battles)} боїв</span><span>вінрейт ${fmtPct(pct(ds.wins, ds.battles))}</span><span>урон ${fmt0(per(ds.damage, ds.battles))}</span>${ds.wn8 != null ? `<span>WN8 ${wn8Html(ds.wn8)}</span>` : ''}</div></td></tr>`;
+        const head = `<tr class="day"><td colspan="8"><div class="dwrap">${onDay ? `<button class="day-link" data-day="${g.k}" title="Статистика за цей день">${esc(dayLabel(g.k))}</button>` : `<b>${esc(dayLabel(g.k))}</b>`}<span>${fmtBattles(ds.battles)} боїв</span><span>вінрейт ${fmtPct(pct(ds.wins, ds.battles))}</span><span>урон ${fmt0(per(ds.damage, ds.battles))}</span>${ds.wn8 != null ? `<span>WN8 ${wn8Html(ds.wn8)}</span>` : ''}</div></td></tr>`;
         return (
           head +
           g.rows
@@ -577,6 +621,7 @@ function historyList(el, records, more) {
     el.innerHTML = `<div class="tw"><table><thead><tr>
         <th>Час</th><th class="sticky">Танк</th><th>Результат</th><th class="num">Урон</th><th class="num">Фраги</th><th class="num">Засвіти</th><th class="num hide-sm">Досвід</th><th>WN8</th>
       </tr></thead><tbody>${body || `<tr><td colspan="8" class="empty">Ще немає записаних боїв</td></tr>`}</tbody></table></div>`;
+    if (onDay) el.querySelectorAll('.day-link').forEach((b) => b.addEventListener('click', () => onDay(Number(b.dataset.day))));
     if (records.length > shown) {
       const m = document.createElement('div');
       m.className = 'more';

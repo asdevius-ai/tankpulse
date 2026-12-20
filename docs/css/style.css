@@ -339,6 +339,15 @@ pre { position: relative; background: rgba(0, 0, 0, 0.35); border: 1px solid var
 @keyframes draw { to { stroke-dashoffset: 0; } }
 .chart .bar { transform-box: fill-box; transform-origin: bottom; animation: barup 0.6s var(--ease) both; opacity: 0.9; stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; }
 .chart .bar-n { fill: rgba(255, 255, 255, 0.85); font-size: 11px; font-weight: 700; font-family: inherit; pointer-events: none; }
+.chart .sel { fill: rgba(242, 194, 94, 0.07); stroke: rgba(242, 194, 94, 0.55); stroke-width: 1.5; stroke-dasharray: 4 4; pointer-events: none; }
+.chart-wrap.pickable { cursor: pointer; }
+.tip .hint { margin-top: 8px; color: var(--gold); font-size: 11.5px; }
+.day-pick { display: inline-flex; align-items: center; gap: 6px; }
+.day-pick .field { padding: 0 6px; }
+.btn.icon-btn { min-width: 34px; justify-content: center; font-size: 17px; line-height: 1; padding-left: 0; padding-right: 0; }
+.btn.icon-btn:disabled { opacity: 0.35; cursor: default; }
+button.day-link { all: unset; cursor: pointer; font-weight: 700; color: var(--text); border-bottom: 1px dashed rgba(242, 194, 94, 0.55); }
+button.day-link:hover, button.day-link:focus-visible { color: var(--gold); }
 .chart .hov { fill: rgba(255, 255, 255, 0.05); opacity: 0; transition: opacity 0.15s; pointer-events: none; }
 @keyframes pop { from { transform: scale(0); } }
 @keyframes barup { from { transform: scaleY(0); } }
