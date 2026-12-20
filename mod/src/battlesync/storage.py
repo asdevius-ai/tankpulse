@@ -14,7 +14,7 @@ import traceback
 from Queue import Queue, Empty
 
 MOD_ID = 'asdev1us.battlesync'
-MOD_VERSION = '0.2.0'
+MOD_VERSION = '0.3.0'
 
 DEFAULT_CONFIG = {
     'enabled': True,

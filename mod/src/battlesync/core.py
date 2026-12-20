@@ -53,6 +53,12 @@ _RES_NOT_AVAILABLE = -10       # AccountCommands.RES_NOT_AVAILABLE
 _LEFT_EARLY_FALLBACK = 16 * 60  # the battle can still run ~15 min after the player leaves it: the
                                # results-ready message is the main signal, polling is only a fallback
 _DRAIN_EVERY = 2.0             # how often the main thread picks up the sender's results
+# Positions for the battle map on the site: what the player's own minimap shows
+# (own tank, allies, enemies while spotted), sampled on the main thread.
+_TRACK_EVERY = 1.0
+_TRACK_MIN_MOVE = 3.0          # metres: a still tank adds no points
+_TRACK_KEEPALIVE = 10.0        # but one point every 10 s anyway
+_TRACK_MAX_POINTS = 40000
 _GONE_AFTER = 25 * 60          # a battle can still run 15 min after the player leaves it; after that
                                # RES_NOT_AVAILABLE means the server no longer has the results
 
@@ -116,6 +122,28 @@ class Timeline(object):
         self.battle_start = None
         self.events = []
         self.dropped = 0
+        # vehicle id -> [[t, x, z], ...]; [t] alone = no longer on the minimap (hidden or dead)
+        self.tracks = {}
+        self.track_points = 0
+        self._last_pos = {}
+
+    def track(self, vid, t, pos):
+        last = self._last_pos.get(vid)
+        if pos is None:
+            if last is not None and last[1] is not None:
+                self.tracks[vid].append([t])
+                self._last_pos[vid] = (t, None)
+            return
+        if self.track_points >= _TRACK_MAX_POINTS:
+            return
+        x, z = round(pos[0], 1), round(pos[1], 1)
+        if last is not None and last[1] is not None:
+            lx, lz = last[1]
+            if (x - lx) ** 2 + (z - lz) ** 2 < _TRACK_MIN_MOVE ** 2 and t - last[0] < _TRACK_KEEPALIVE:
+                return
+        self.tracks.setdefault(vid, []).append([t, x, z])
+        self._last_pos[vid] = (t, (x, z))
+        self.track_points += 1
 
     def add(self, kind, **data):
         if len(self.events) >= _MAX_TIMELINE_EVENTS:
@@ -129,7 +157,9 @@ class Timeline(object):
         meta = dict(self.meta)
         meta['battle_start_server_time'] = self.battle_start
         meta['dropped_events'] = self.dropped
-        return to_jsonable({'meta': meta, 'events': list(self.events)})
+        meta['track_points'] = self.track_points
+        tracks = dict((unicode(vid), list(points)) for vid, points in self.tracks.items())
+        return to_jsonable({'meta': meta, 'events': list(self.events), 'tracks': tracks})
 
 
 def finish_timeline(tl):
@@ -141,6 +171,11 @@ def finish_timeline(tl):
         for e in tl.get('events') or []:
             if isinstance(e.get('t'), (int, float)):
                 e['rt'] = round(e['t'] - start, 2)
+        for points in (tl.get('tracks') or {}).values():
+            for p in points:
+                if p and isinstance(p[0], (int, float)):
+                    p[0] = round(p[0] - start, 1)
+        tl['meta']['tracks_time'] = 'rt'
     return tl
 
 
@@ -222,6 +257,8 @@ class BattleSync(object):
         self._service_channel = None
         self._battle_results_msg_type = None
         self._pending_notes = []
+        self._track_cb = None
+        self._track_failed = False
         self._names = {}
         self._marker_hits = set()
 
@@ -300,6 +337,7 @@ class BattleSync(object):
             log_exc('stop')
         self._unsubscribe_results_service()
         self._unsubscribe_battle()
+        self._cancel_track_cb()
         self._cancel_fetch_cb()
         if self._drain_cb is not None:
             try:
@@ -389,6 +427,9 @@ class BattleSync(object):
             self.timeline = Timeline(arena_id, getattr(player, 'playerVehicleID', None),
                                      getattr(player, 'arenaTypeID', None), getattr(player, 'arenaBonusType', None))
             self.timeline.meta.update(self._my_tank(player, arena))
+            self.timeline.meta['map'] = self._arena_geometry(arena)
+            self._track_failed = False
+            self._sample_positions()
             self._shells = {}
             self._sub(arena.onPeriodChange, self.on_period)
             self._sub(arena.onVehicleKilled, self.on_vehicle_killed)
@@ -428,13 +469,87 @@ class BattleSync(object):
 
     def on_avatar_gone(self):
         tl, self.timeline = self.timeline, None
+        self._cancel_track_cb()
         self._unsubscribe_battle()
         if tl is not None:
-            log('battle ended: arena=%s callbacks=%s', tl.arena_id, self._counts)
+            log('battle ended: arena=%s callbacks=%s track_points=%d', tl.arena_id, self._counts, tl.track_points)
             self.writer.submit('write timeline', _job_write_timeline, tl.arena_id, tl.snapshot())
             if tl.arena_id not in self.saved:
                 now = time.time()
                 self.pending.setdefault(tl.arena_id, {'tries': 0, 'next_at': now + _LEFT_EARLY_FALLBACK, 'since': now})
+
+    # --- positions for the battle map ------------------------------------------
+
+    def _arena_geometry(self, arena):
+        """Map bounds (the minimap image covers exactly this box) and bases."""
+        def xz(p):
+            if hasattr(p, 'x'):
+                return [round(p.x, 1), round(getattr(p, 'z', getattr(p, 'y', 0.0)), 1)]
+            p = list(p)
+            return [round(p[0], 1), round(p[2] if len(p) > 2 else p[1], 1)]
+
+        def points(v):
+            if v is None:
+                return []
+            if isinstance(v, dict):
+                v = v.values()
+            out = []
+            for p in v:
+                try:
+                    out.append(xz(p))
+                except Exception:
+                    pass
+            return out
+
+        geo = {}
+        try:
+            at = arena.arenaType
+            geo['name'] = getattr(at, 'geometryName', None)
+            (x0, z0), (x1, z1) = at.boundingBox
+            geo['bbox'] = [round(x0, 1), round(z0, 1), round(x1, 1), round(z1, 1)]
+            geo['bases'] = [points(t) for t in (getattr(at, 'teamBasePositions', None) or ())]
+            geo['spawns'] = [points(t) for t in (getattr(at, 'teamSpawnPoints', None) or ())]
+            geo['control_points'] = points(getattr(at, 'controlPoints', None))
+        except Exception:
+            log_exc('map geometry')
+        return geo
+
+    def _sample_positions(self):
+        """What the player's minimap shows right now: own tank and allies always,
+        enemies only while spotted. Read-only, about 30 lookups a second."""
+        self._track_cb = None
+        tl = self.timeline
+        if tl is None:
+            return
+        try:
+            arena = BigWorld.player().arena
+            t = round(_server_time(), 1)
+            entities = BigWorld.entities
+            positions = arena.positions
+            for vid, info in arena.vehicles.items():
+                pos = None
+                if info.get('isAlive', True):
+                    ent = entities.get(vid)
+                    if ent is not None and getattr(ent, 'isStarted', True) and getattr(ent, 'position', None) is not None:
+                        pos = (ent.position.x, ent.position.z)
+                    else:
+                        p = positions.get(vid)
+                        if p is not None:
+                            pos = (p[0], p[2])
+                tl.track(vid, t, pos)
+        except Exception:
+            if not self._track_failed:
+                self._track_failed = True
+                log_exc('positions')
+        self._track_cb = BigWorld.callback(_TRACK_EVERY, self._sample_positions)
+
+    def _cancel_track_cb(self):
+        if self._track_cb is not None:
+            try:
+                BigWorld.cancelCallback(self._track_cb)
+            except Exception:
+                pass
+            self._track_cb = None
 
     def _sub(self, event, handler):
         event += handler

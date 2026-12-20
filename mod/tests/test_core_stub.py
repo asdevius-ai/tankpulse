@@ -54,6 +54,16 @@ class ShellType(int):
 
 callbacks = {}
 state = {'player': None, 'time': 1000.0, 'cb_id': 0}
+entities = {}  # BigWorld.entities: vehicles in the player's area of interest
+
+
+class Vec(object):
+    def __init__(self, x, y, z):
+        self.x, self.y, self.z = x, y, z
+
+
+def ent(x, z):
+    return type('Vehicle', (), {'position': Vec(x, 3.0, z), 'isStarted': True})()
 
 
 def _callback(delay, fn):
@@ -78,7 +88,7 @@ def run_callbacks(rounds=10):
 
 
 def install_stubs():
-    module('BigWorld', callback=_callback, cancelCallback=_cancel,
+    module('BigWorld', callback=_callback, cancelCallback=_cancel, entities=entities,
            serverTime=lambda: state['time'], player=lambda: state['player'])
 
     pe = type('PE', (), {})()
@@ -223,8 +233,19 @@ def new_arena():
         setattr(arena, n, Event())
     arena.period, arena.periodEndTime, arena.periodLength, arena.periodAdditionalInfo = 2, 1030.0, 30, None
     vtype = type('VType', (), {'compactDescr': 58961, 'name': 'germany:G168_KJpz_T_III'})()
-    arena.vehicles = {10: {'vehicleType': type('Descr', (), {'type': vtype})()}}
+    arena.vehicles = {10: {'vehicleType': type('Descr', (), {'type': vtype})(), 'isAlive': True, 'team': 1},
+                      11: {'isAlive': True, 'team': 2}}
+    arena.positions = {}
+    arena.arenaType = type('ArenaType', (), {
+        'geometryName': '10_hills', 'boundingBox': ((-500.0, -500.0), (500.0, 500.0)),
+        'teamBasePositions': ({1: (-400.0, 300.0)}, {2: Vec(400.0, 0.0, -300.0)}),
+        'teamSpawnPoints': (((-450.0, 0.0, 250.0),), ((450.0, 0.0, -250.0),)),
+        'controlPoints': None})()
     return arena
+
+
+def sample():
+    sys.modules['battlesync.core']._instance._sample_positions()
 
 
 def play_battle(shared, arena_id):
@@ -234,10 +255,25 @@ def play_battle(shared, arena_id):
     state['player'] = type('PlayerAvatar', (), {'arena': arena, 'arenaUniqueID': arena_id, 'playerVehicleID': 10,
                                                 'arenaTypeID': 810, 'arenaBonusType': 1})()
     state['time'] = 1000.0
-    g_playerEvents.onAvatarReady()
+    entities.clear()
+    entities[10] = ent(0.0, 0.0)          # own tank
+    arena.positions[11] = (100.0, 0.0, 200.0)  # an enemy on the minimap only
+    g_playerEvents.onAvatarReady()        # samples once right away
     shared.ammo.onShellsAdded(111, None, 40, 1, None, False)  # ammo arrives after onAvatarReady
     state['time'] = 1031.0
     arena.onPeriodChange(3, 1930.0, 900, None)
+    state['time'] = 1100.0
+    entities[10] = ent(1.0, 1.0)  # moved less than 3 m: no point
+    sample()
+    state['time'] = 1100.2
+    entities[10] = ent(2.0, 2.0)  # 1.4 m in 0.2 s: no point
+    sample()
+    state['time'] = 1100.5
+    entities[10] = ent(50.0, 0.0)
+    sample()
+    state['time'] = 1101.0
+    del arena.positions[11]       # the enemy is no longer spotted
+    sample()
     state['time'] = 1100.5
     arena.onVehicleShot(10)
     shared.ammo.onShellsUpdated(111, 39, 0, 0)  # the first shot must be counted
@@ -305,6 +341,15 @@ def main():
         ammo = [e for e in n['timeline']['events'] if e['e'] == 'ammo'][0]
         assert ammo['count'] == 1 and ammo['left'] == 39, ammo
         assert n['timeline']['meta']['tank_id'] == 58961, n['timeline']['meta']
+        # positions for the battle map: battle-relative time, [t] = gone from the minimap
+        # (a point every 10 s even without moving: 1100 is 100 s after 1000)
+        assert n['timeline']['tracks'] == {'10': [[-30.0, 0.0, 0.0], [70.0, 1.0, 1.0], [70.5, 50.0, 0.0]],
+                                           '11': [[-30.0, 100.0, 200.0], [70.0, 100.0, 200.0], [71.0]]}, n['timeline']['tracks']
+        geo = n['timeline']['meta']['map']
+        assert geo['bbox'] == [-500.0, -500.0, 500.0, 500.0] and geo['name'] == '10_hills', geo
+        assert geo['bases'] == [[[-400.0, 300.0]], [[400.0, -300.0]]], geo
+        assert geo['spawns'] == [[[-450.0, 250.0]], [[450.0, -250.0]]], geo
+        assert n['timeline']['meta']['track_points'] == 5
         assert n['timeline']['meta']['tank_name'] == 'germany:G168_KJpz_T_III'
         assert n['me']['crits'] == 3 and n['me']['crit_targets'] == 1, n['me']
         assert n['targets'][0]['crits'] == {'count': 3, 'critical_devices': ['track'],

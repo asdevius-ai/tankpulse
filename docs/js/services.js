@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxwaa2mq';
+import { summarize } from './wn8.js?v=mxwbx9ll';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, vehKind, wn8Html,
-} from './ui.js?v=mxwaa2mq';
+} from './ui.js?v=mxwbx9ll';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -383,7 +383,7 @@ export async function viewMods(view) {
           <span class="svc-ico" style="--g:${m.color || 'linear-gradient(135deg,#d77900,#7a2e12)'}">${icon('puzzle')}</span>
           <div class="mod-title"><h2>${esc(m.name)} <span class="tag">${esc(m.version)}</span></h2>
             <div class="mod-meta"><span>${icon('tank')}Клієнт ${esc(m.game)}</span><span>${icon('calendar')}${fmtDateIso(m.updated)}</span><span>${icon('download')}${fmtSize(m.size)}</span></div></div>
-          <a class="btn gold mod-dl" href="${esc(m.url)}" rel="noopener"${/^https?:/.test(m.url) ? '' : ' download'}>${icon('download')}Скачати</a>
+          <div class="mod-dls">${m.installer ? `<a class="btn mod-dl" href="${esc(m.installer)}" download title="Сам знайде гру й покладе мод у потрібну папку">${icon('play')}Установник</a>` : ''}<a class="btn gold mod-dl" href="${esc(m.url)}" rel="noopener"${/^https?:/.test(m.url) ? '' : ' download'}>${icon('download')}Скачати</a></div>
         </div>
         <p class="mod-desc">${esc(m.desc)}</p>
         ${m.features?.length ? `<ul class="mod-list">${m.features.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}

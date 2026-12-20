@@ -676,7 +676,8 @@ tr.me td { background: rgba(242, 194, 94, 0.07); }
 tr.me td.sticky { background: #221d12; }
 .bd-name { font-weight: 600; }
 .bd-tl { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; }
-.bd-ev { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13.5px; border-bottom: 1px solid var(--line); }
+.bd-ev { display: flex; align-items: center; gap: 10px; padding: 5px 6px; font: inherit; font-size: 13.5px; color: inherit; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 6px; cursor: pointer; width: 100%; }
+.bd-ev:hover { background: rgba(255, 255, 255, 0.04); }
 .bd-ev:last-of-type { border-bottom: 0; }
 .bd-ev .bd-t { width: 42px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 .bd-ev .ico { width: 15px; height: 15px; flex: none; color: var(--muted); }
@@ -686,3 +687,54 @@ tr.me td.sticky { background: #221d12; }
 .bd-ev.dead { color: var(--bad); font-weight: 600; }
 .bd-more { align-self: flex-start; margin-top: 8px; }
 td.bd-crit { white-space: normal; min-width: 190px; max-width: 280px; }
+
+/* --------------------------------------------------- battle map (mod) -- */
+.bm { display: grid; gap: 10px; }
+.bm-stage { position: relative; width: 100%; max-width: 680px; aspect-ratio: 1; margin: 0 auto; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); background-color: #1b1d18; background-position: center; background-size: cover; background-repeat: no-repeat; }
+.bm-stage.no-img { background-image: none !important; }
+.bm-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.bm-grid { stroke: rgba(255, 255, 255, 0.12); stroke-width: 1; }
+.bm-gl { fill: rgba(255, 255, 255, 0.55); font-size: 15px; font-weight: 650; paint-order: stroke; stroke: rgba(0, 0, 0, 0.6); stroke-width: 3px; }
+.bm-base { fill: color-mix(in srgb, var(--c) 18%, transparent); stroke: var(--c); stroke-width: 2.5; }
+.bm-flag { fill: none; stroke: var(--c); stroke-width: 3; stroke-linejoin: round; }
+.bm-trail { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; opacity: 0.55; }
+.bm-trail.me { stroke: #fff; stroke-width: 3.2; opacity: 0.95; }
+.bm-trail.ally { stroke: #5bd08a; }
+.bm-trail.enemy { stroke: #e8475e; stroke-dasharray: 2 5; opacity: 0.8; }
+.bm-shot { stroke-width: 1.6; opacity: 0.22; }
+.bm-shot.now { stroke-width: 2.6; opacity: 0.95; }
+.bm-shot.mine { stroke: #f2c25e; }
+.bm-shot.got { stroke: #ff8b8b; stroke-dasharray: 6 4; }
+.bm-flash { fill: none; stroke: var(--c); stroke-width: 3; }
+.bm-tank, .bm-dead { cursor: default; }
+.bm-hit { fill: transparent; stroke: none; }
+.bm-tank > path, .bm-tank > circle:not(.bm-hit) { stroke: rgba(10, 12, 10, 0.85); stroke-width: 2.5; }
+.bm-tank.ally > circle:not(.bm-hit) { fill: #5bd08a; }
+.bm-tank.enemy > path { fill: #e8475e; }
+.bm-tank.me > circle:not(.bm-hit) { fill: #fff; stroke: #f2c25e; stroke-width: 3; }
+.bm-tank.me text { font-size: 13px; font-weight: 800; fill: #1b1406; }
+.bm-dead path { stroke-width: 4; stroke-linecap: round; paint-order: stroke; }
+.bm-dead.ally path { stroke: #5bd08a; } .bm-dead.enemy path { stroke: #e8475e; } .bm-dead.me path { stroke: #fff; }
+.bm-dead { filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.9)); }
+.bm-tip { position: absolute; pointer-events: none; display: grid; gap: 2px; background: var(--surface-solid); border: 1px solid var(--line2); border-radius: 10px; padding: 7px 10px; font-size: 12.5px; box-shadow: var(--shadow); white-space: nowrap; }
+.bm-tip span { color: var(--muted); }
+.bm-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: 680px; width: 100%; margin: 0 auto; }
+.bm-range { flex: 1 1 220px; accent-color: var(--gold); }
+.bm-time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 40px; }
+.bm-play.on { border-color: var(--gold); }
+.bm-speed { display: inline-flex; gap: 2px; background: var(--surface3); border-radius: 10px; padding: 2px; }
+.bm-speed button { font: inherit; font-size: 12.5px; color: var(--muted); background: none; border: 0; padding: 4px 9px; border-radius: 8px; cursor: pointer; }
+.bm-speed button.on { color: var(--text); background: var(--surface); }
+.bm-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; color: var(--muted); max-width: 680px; margin: 0 auto; }
+.bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bm-legend i { display: inline-block; width: 12px; height: 12px; }
+.lg-me { background: #fff; border-radius: 50%; box-shadow: 0 0 0 2px #f2c25e; }
+.lg-ally { background: #5bd08a; border-radius: 50%; }
+.lg-enemy { background: #e8475e; transform: rotate(45deg) scale(0.85); }
+.lg-x { color: var(--text); }
+.lg-hit { height: 2px !important; width: 16px !important; background: #f2c25e; }
+.lg-got { height: 0 !important; width: 16px !important; border-top: 2px dashed #ff8b8b; }
+.mod-dls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.mod-dls .mod-dl { margin-left: 0; }
+.bm-note { display: flex; align-items: center; gap: 8px; justify-content: center; color: var(--muted); max-width: 680px; margin: 0 auto; text-align: center; }
+.bm-note .ico { width: 15px; height: 15px; color: var(--gold); flex: none; }

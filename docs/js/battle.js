@@ -1,8 +1,9 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; the browser inflates them here.
-import { CONFIG } from './config.js?v=mxwaa2mq';
-import { summarize } from './wn8.js?v=mxwaa2mq';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwaa2mq';
+import { CONFIG } from './config.js?v=mxwbx9ll';
+import { summarize } from './wn8.js?v=mxwbx9ll';
+import { battleMap } from './battlemap.js?v=mxwbx9ll';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwbx9ll';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const cache = new Map();
@@ -123,12 +124,14 @@ export async function viewBattle({ app, state }, acc, arena, view) {
       ${card('star', 'Досвід', num(sc?.xp ?? one.xp), sc ? `базовий ${fmt0(one.xp)} · вільний ${fmt0(sc.free_xp)}` : '', 9)}
       ${card('clock', 'У бою', mmss(me.life_time), me.mileage_m != null ? `проїхав ${fmt1(me.mileage_m / 1000)} км` : '', 10)}
     </div>
+    <div class="section rise" style="--i:5"><div class="section-head"><h2>Карта бою</h2><span class="small muted">що було на моїй мінікарті</span></div><div id="bd-map"></div></div>
     ${sc ? economyHtml(sc) : ''}
     <div class="section rise" style="--i:6"><div class="section-head"><h2>Противники, з якими я взаємодіяв</h2></div><div id="bd-targets"></div></div>
     <div class="section rise" style="--i:7"><div class="section-head"><h2>Моя команда <span class="res ${resCls}">${resLabel}</span></h2></div><div id="bd-t1"></div></div>
     <div class="section rise" style="--i:8"><div class="section-head"><h2>Противники</h2></div><div id="bd-t2"></div></div>
     <div class="section rise" style="--i:9"><div class="section-head"><h2>Хронологія</h2><span class="small muted">мої дії і те, що сталося зі мною</span></div><div id="bd-tl"></div></div>`;
   countUp(app);
+  const map = battleMap(app.querySelector('#bd-map'), n, { acc });
 
   // Enemies I interacted with.
   const targets = (n.targets || []).filter((t) => t.team !== myTeam);
@@ -204,9 +207,10 @@ export async function viewBattle({ app, state }, acc, arena, view) {
     const draw = (all) => {
       const shown = all ? lines : lines.slice(0, 60);
       tl.innerHTML = `<div class="panel bd-tl">${shown
-        .map(([rt, k, html]) => `<div class="bd-ev ${k}"><span class="bd-t">${mmss(rt)}</span>${icon(ICON[k])}<span>${html}</span></div>`)
+        .map(([rt, k, html]) => `<button class="bd-ev ${k}" data-rt="${rt}" title="Показати на карті"><span class="bd-t">${mmss(rt)}</span>${icon(ICON[k])}<span>${html}</span></button>`)
         .join('')}${lines.length > shown.length ? `<button class="btn sm bd-more">Показати всі <span class="muted">${fmt0(lines.length)}</span></button>` : ''}</div>`;
       tl.querySelector('.bd-more')?.addEventListener('click', () => draw(true));
+      tl.querySelectorAll('.bd-ev').forEach((b) => b.addEventListener('click', () => map.seek(Number(b.dataset.rt))));
     };
     draw(false);
   }
