@@ -17,6 +17,7 @@ import selfsigned from 'selfsigned';
 import worker from '../../worker/src/index.js';
 import { makeD1 } from '../../tests/d1-sqlite.mjs';
 import { fixture, migrations, providers } from '../../tests/harness.mjs';
+import { poll } from '../../worker/src/poll.js';
 
 export const HOST = 'localhost';
 const DOCS = resolve(fileURLToPath(new URL('../../docs/', import.meta.url)));
@@ -27,6 +28,45 @@ const TYPES = {
 };
 // Hosts the Worker may call, all answered by tests/harness.mjs doubles.
 const MOCKED_HOSTS = new Set(['oauth2.googleapis.com', 'api.resend.com', 'api.worldoftanks.eu']);
+
+// Synthetic identities only. A real-looking recipient or account would be a test bug, so the
+// doubles refuse it instead of answering: test emails end in @example.test, WG account ids
+// stay below the range real accounts use.
+export const SYNTHETIC_MAIL = /@example\.test$/;
+export const MAX_SYNTHETIC_ACCOUNT = 1_000_000;
+
+// A small WG game world for the poller (account/info with statistics, tanks/stats).
+function makeWorld(now) {
+  const accounts = {};
+  const zero = (battles) => ({ battles, wins: 0, losses: 0, damage_dealt: 0, spotted: 0, frags: 0,
+    dropped_capture_points: 0, survived_battles: 0, xp: 0 });
+  return {
+    accounts,
+    add(id, battles = 100) {
+      accounts[id] = { nickname: 'P' + id, battles, last: now() - 7200, tanks: { 1: zero(battles) } };
+    },
+    play(id, damage = 1000) {
+      const a = accounts[id];
+      a.battles++;
+      a.last = now() - 60;
+      a.tanks[1].battles++;
+      a.tanks[1].wins++;
+      a.tanks[1].damage_dealt += damage;
+      a.tanks[1].xp += 500;
+    },
+    answer(url) {
+      const data = {};
+      for (const id of url.searchParams.get('account_id').split(',')) {
+        const a = accounts[id];
+        if (!a) continue;
+        data[id] = url.pathname.endsWith('/account/info/')
+          ? { nickname: a.nickname, last_battle_time: a.last, updated_at: a.last, statistics: { random: { battles: a.battles } } }
+          : Object.entries(a.tanks).map(([tank_id, random]) => ({ tank_id: Number(tank_id), random: { ...random } }));
+      }
+      return Response.json({ status: 'ok', data });
+    },
+  };
+}
 
 export const TEST_CONFIG = (origin) => `export const CONFIG = {
   API_BASE: location.origin,
@@ -41,6 +81,7 @@ export async function startServer() {
   });
   const state = { blocked: [], origin: '' };
   const doubles = { current: null };
+  const world = { current: null };
   const env = {
     DB: null, USER_CORE: 'enabled', AUTH_SESSIONS: 'enabled', APP_ORIGIN: '',
     AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
@@ -55,6 +96,21 @@ export async function startServer() {
       state.blocked.push(url.origin);
       throw new Error('Blocked outbound request in E2E: ' + url.origin);
     }
+    if (url.hostname === 'api.resend.com' && init && typeof init.body === 'string') {
+      const to = [].concat(JSON.parse(init.body).to || []);
+      if (!to.length || !to.every((a) => SYNTHETIC_MAIL.test(a))) {
+        state.blocked.push('non-synthetic recipient');
+        throw new Error('Refused non-synthetic mail recipient in E2E');
+      }
+    }
+    if (url.hostname === 'api.worldoftanks.eu' && url.searchParams.has('account_id')) {
+      const ids = url.searchParams.get('account_id').split(',').map(Number);
+      if (!ids.every((n) => Number.isSafeInteger(n) && n > 0 && n < MAX_SYNTHETIC_ACCOUNT)) {
+        state.blocked.push('non-synthetic account');
+        throw new Error('Refused non-synthetic WG account id in E2E');
+      }
+      if (url.searchParams.has('extra')) return world.current.answer(url);
+    }
     return doubles.current.fetch(input, init);
   };
   globalThis.fetch = guardedFetch;
@@ -66,8 +122,25 @@ export async function startServer() {
     env.DB = DB;
     Object.assign(env, { EMAIL_ALLOWLIST: '' }, extraEnv);
     doubles.current = providers();
+    world.current = makeWorld(() => Math.floor(Date.now() / 1000));
+    world.current.add(1, 4); // the fixture player, so a poll finds every active player
     state.blocked.length = 0;
-    return { db: DB.raw, ...doubles.current };
+    const game = world.current;
+    return {
+      db: DB.raw, ...doubles.current,
+      world: Object.assign(game, {
+        // One poll over the active, unpaused players, as the cron does.
+        poll: async (at = Math.floor(Date.now() / 1000) - 30) => {
+          const log = console.log; // the poller prints its summary; keep test output quiet
+          console.log = () => {};
+          try {
+            return await poll({ DB, USER_CORE: 'enabled', WG_APP_ID: 'wgid' }, at);
+          } finally {
+            console.log = log;
+          }
+        },
+      }),
+    };
   }
 
   function serveStatic(pathname, res) {
@@ -123,6 +196,7 @@ export async function startServer() {
     reset,
     // Used by the negative test: what the Worker's own fetch does with a real origin.
     workerFetch: (url) => globalThis.fetch(url),
+    workerFetchInit: (url, init) => globalThis.fetch(url, init),
     close: () => new Promise((done) => server.close(done)),
   };
 }

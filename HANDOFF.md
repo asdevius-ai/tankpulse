@@ -1,8 +1,7 @@
 # Передача роботи
 
-Claude Code · Phase 05 · IN_PROGRESS · codex/tankpulse-foundation · база 2597c38
-05.0 аудит і планування COMPLETED 2026-12-21 (власник погодив рекомендації 1–5 з уточненнями, ADR-014–016, [план](project-docs/PHASE05_PLAN.md)). Checkpoint commit і push виконано за дозволом власника. 05.1 інфраструктура Playwright E2E реалізована, IN_REVIEW: @playwright/test 1.65.2 і selfsigned 5.5.0 exact, package-lock.json, Chromium, e2e/, HTTPS localhost-сервер у процесі воркера, mock Google/WG/Resend, чотири рівні захисту від production, [e2e.yml](.github/workflows/e2e.yml). Локально 88/88 unit і 9/9 E2E, CI на 2457c5a зелений (Tests і E2E), деталі в [TESTING](project-docs/TESTING.md#phase-051--playwright-e2e). Далі зупинка, 05.2 (регресійне E2E) лише за окремою командою. Не змінювати production, не робити merge. Відкрите перед 05.3 — політика legacy-історії (ADR-015, PROPOSED).
-
+Claude Code · Phase 05 · IN_PROGRESS · codex/tankpulse-foundation · база 57876d8
+05.0 і 05.1 COMPLETED 2026-12-21 (власник погодив). 05.2 регресійне E2E фаз 02–04 — IN_REVIEW: 60 E2E (51 нових), 88 `node --test`, три повні прогони E2E без повторів, матриця — [E2E_COVERAGE](project-docs/E2E_COVERAGE.md), опис і обмеження — [TESTING](project-docs/TESTING.md#phase-052--регресійне-e2e). Додано скан артефактів, мережеві bypass-тести, мертвий проксі в браузері. Production, worker/, docs/ і staging не змінювались, merge не робився. Відкрите перед 05.3 — рішення власника щодо legacy-історії за [пропозицією](project-docs/LEGACY_HISTORY_PROPOSAL.md) (варіант для класу B і приховування класу C). Не починати 05.3 без окремої команди.
 
 Claude Code · Phase 04 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · база a032a2f
 Мета — керування ігровими акаунтами, захист POST /battle для прив’язаних акаунтів, приватність після від’єднання, перевірка на ізольованому staging. Власник погодив завершення Phase 04 (88/88 автотестів, ручні перевірки на staging). Завершення не є дозволом на production deployment. Phase 05 не починати до окремої команди.

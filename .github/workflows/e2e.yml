@@ -23,9 +23,14 @@ jobs:
       - run: npm run test:e2e
         env:
           CI: 'true'
-      # Failure artifacts only: screenshots, traces and the HTML report of synthetic runs.
+      # Nothing is published unless the scan finds no secret-looking value, no production host
+      # and none of this job's own secret-named environment values in the output.
+      - id: scan
+        if: always()
+        run: node e2e/scripts/scan-artifacts.mjs e2e-results
+      # Failure artifacts only: screenshots and the HTML report of synthetic runs (traces are off in CI).
       - uses: actions/upload-artifact@v5
-        if: failure()
+        if: ${{ failure() && steps.scan.outcome == 'success' }}
         with:
           name: e2e-failure-artifacts
           path: e2e-results/

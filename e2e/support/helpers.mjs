@@ -1,0 +1,194 @@
+import { expect } from '@playwright/test';
+import { issueSession } from '../../worker/src/sessions.js';
+import { userStore } from '../../worker/src/users.js';
+
+export const PASSWORD = 'correct horse battery';
+export const SESSION_COOKIE = '__Host-tankpulse';
+const GOOGLE_ISSUER = 'https://accounts.google.com';
+
+// --- browser contexts ---------------------------------------------------------------------
+
+// Every context gets the same guard: other origins are aborted and recorded, and the two
+// browser-visible provider pages (Google consent, WG OpenID) are answered locally with a
+// redirect to the Worker's own callback, exactly where the real providers would send the user.
+export async function installGuards(context, app) {
+  context.external = [];
+  context.allowExternal = false;
+  // confirm() prompts of the account page are accepted and logged, so tests can assert the wording.
+  context.dialogs = [];
+  context.on('page', (page) => page.on('dialog', async (d) => { context.dialogs.push(d.message()); await d.accept(); }));
+  await context.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === app.origin || url.protocol === 'data:' || url.protocol === 'blob:') return route.continue();
+    context.external.push(url.origin);
+    return route.abort('blockedbyclient');
+  });
+  const redirect = (route, location) => route.fulfill({ status: 302, headers: { location, 'cache-control': 'no-store' } });
+  await context.route('https://accounts.google.com/o/oauth2/v2/auth**', (route) => {
+    const u = new URL(route.request().url());
+    const { google } = app.provider;
+    const callback = new URL(u.searchParams.get('redirect_uri'));
+    app.state.nonce = u.searchParams.get('nonce');
+    callback.searchParams.set('state', google.state ?? u.searchParams.get('state'));
+    if (google.mode === 'cancel') callback.searchParams.set('error', 'access_denied');
+    else callback.searchParams.set('code', 'synthetic-code');
+    app.provider.lastCallback = callback.href;
+    return redirect(route, callback.href);
+  });
+  await context.route('https://eu.wargaming.net/id/openid/**', (route) => {
+    const callback = new URL(app.state.redirect);
+    if (app.provider.wg.mode === 'cancel') callback.searchParams.set('status', 'error');
+    else {
+      callback.searchParams.set('status', 'ok');
+      callback.searchParams.set('access_token', 'a'.repeat(40));
+      callback.searchParams.set('nickname', 'Forged');
+      callback.searchParams.set('account_id', String(app.state.wgAccount));
+      callback.searchParams.set('expires_at', '1');
+    }
+    app.provider.lastCallback = callback.href;
+    return redirect(route, callback.href);
+  });
+}
+
+export const freshProvider = () => ({ google: { mode: 'approve', state: null }, wg: { mode: 'approve' }, lastCallback: null });
+
+// --- seeded users (in-process, never a production hook) ------------------------------------
+
+// Creates a user the way the Worker would after a verified sign-in, then issues a session.
+// Games are linked without a WG login unless wgLogin is set.
+export async function seedUser(app, { google, wgLogin, games = [] } = {}) {
+  const store = userStore(app.env);
+  const wgProof = wgLogin && { provider: 'wg', region: 'eu', accountId: wgLogin, nickname: 'P' + wgLogin };
+  // With both given, the user registers with Google and later adds the WG login (and game).
+  const proof = wgProof && !google
+    ? wgProof
+    : { provider: 'google', issuer: GOOGLE_ISSUER, sub: google ?? 'g-' + crypto.randomUUID() };
+  if (wgLogin) app.world.add(wgLogin);
+  const reg = store.registration(proof);
+  await app.env.DB.batch(reg.statements);
+  if (wgProof && proof !== wgProof) await app.env.DB.batch(store.addIdentity(reg.userId, wgProof));
+  for (const id of games) {
+    app.world.add(id);
+    await app.env.DB.batch(store.linkGame(reg.userId, { provider: 'wg', region: 'eu', accountId: id, nickname: 'P' + id }));
+  }
+  const cookie = (await issueSession(app.env, reg.userId)).split(';')[0].slice(SESSION_COOKIE.length + 1);
+  return { userId: reg.userId, publicId: reg.publicId, cookie };
+}
+
+// A second, independent session of the same user (another browser or device).
+export async function extraSession(app, user) {
+  const value = (await issueSession(app.env, user.userId)).split(';')[0].slice(SESSION_COOKIE.length + 1);
+  return { ...user, cookie: value };
+}
+
+export const cookieFor = (app, user) => ({
+  name: SESSION_COOKIE, value: user.cookie, url: app.origin, secure: true, httpOnly: true, sameSite: 'Lax',
+});
+
+// --- time ----------------------------------------------------------------------------------
+// The server reads stored timestamps, so "later" is made by moving them back: no real waiting
+// and no clock patching of the process that runs Playwright.
+export const age = {
+  // The sign-in is older, the session itself is still in use.
+  signIn: (app, seconds) => app.db.prepare('UPDATE sessions SET issued_at = issued_at - ?').run(seconds),
+  // Nothing happened on the session for this long.
+  idle: (app, seconds) => app.db.prepare('UPDATE sessions SET issued_at = issued_at - ?1, last_seen_at = last_seen_at - ?1').run(seconds),
+  // The whole session lived this much longer ago, so its absolute lifetime may have ended.
+  lifetime: (app, seconds) => app.db.prepare('UPDATE sessions SET issued_at = issued_at - ?1, last_seen_at = last_seen_at - ?1, expires_at = expires_at - ?1').run(seconds),
+  mailLinks: (app, seconds) => app.db.prepare('UPDATE auth_attempts SET created_at = created_at - ?1, expires_at = expires_at - ?1').run(seconds),
+};
+export const RECENT_PLUS = 16 * 60; // past the 15 minute fresh-sign-in window
+
+// --- UI flows ------------------------------------------------------------------------------
+
+export const count = (app, sql, ...args) => app.db.prepare(sql).get(...args).n;
+
+export async function registerByEmail(page, app, email, password = PASSWORD) {
+  app.env.EMAIL_ALLOWLIST = [app.env.EMAIL_ALLOWLIST, email].filter(Boolean).join(',');
+  await page.goto('/#/auth/register');
+  await page.getByLabel('Пошта').fill(email);
+  await page.getByRole('button', { name: 'Надіслати посилання' }).click();
+  await expect(page.locator('.note')).toContainText('надіслали лист');
+  await page.goto(mailLink(app, 'verify'));
+  await page.getByLabel(/Пароль/).fill(password);
+  await page.getByRole('button', { name: 'Зберегти' }).click();
+  await expect(page.locator('.note')).toContainText('Профіль створено, ви увійшли.');
+}
+
+export function mailLink(app, kind) {
+  const mail = app.mail.at(-1);
+  expect(mail, 'no mail was sent').toBeTruthy();
+  const m = mail.text.match(new RegExp(`#/auth/${kind}/([A-Za-z0-9_-]{43})`));
+  expect(m, `no ${kind} link in the mail`).toBeTruthy();
+  return '/' + m[0];
+}
+
+export async function loginByEmail(page, email, password = PASSWORD) {
+  await page.goto('/#/auth/login');
+  await page.getByLabel('Пошта').fill(email);
+  await page.getByLabel('Пароль', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Увійти', exact: true }).click();
+}
+
+// Starts a provider from the login page or the account page; the context route answers.
+export async function viaProvider(page, app, provider, { account, nickname, sub, email, purpose = 'login' } = {}) {
+  if (provider === 'wg') {
+    app.state.wgAccount = account;
+    app.state.nickname = nickname ?? 'P' + account;
+    app.world.add(account);
+  } else {
+    app.state.googleClaims = { sub, ...(email ? { email, email_verified: true } : {}) };
+  }
+  const label = provider === 'google' ? 'Google' : 'Wargaming (EU)';
+  if (purpose === 'login') await page.goto('/#/auth/login');
+  await page.getByRole('button', { name: label, exact: true }).click();
+  await page.waitForURL(/#\/auth\/result\//);
+}
+
+// A same-origin API call from inside the page, with the session cookie and the CSRF token.
+export async function apiPost(page, path, body) {
+  await ready(page);
+  return page.evaluate(async ([p, b]) => {
+    const csrf = (await (await fetch('/api/auth/session')).json()).csrf;
+    const res = await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(b) });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  }, [path, body]);
+}
+
+// Pages opened without a URL cannot make same-origin requests yet.
+async function ready(page) {
+  if (page.url() === 'about:blank') await page.goto('/');
+}
+
+export const apiGet = async (page, path) => ready(page).then(() => page.evaluate(async (p) => {
+  const res = await fetch(p);
+  return { status: res.status, body: await res.json().catch(() => null) };
+}, path));
+
+export const key = (account_id) => ({ region: 'eu', account_id });
+
+// --- BattleSync ----------------------------------------------------------------------------
+
+export function battleBody(account, arena, ts = Math.floor(Date.now() / 1000) - 50, extra = {}) {
+  return { schema: 1, mod: '0.4.0', key: { arena_unique_id: String(arena), account_id: account },
+    summary: { tank_id: 1, ts, bonus_type: 1, wins: 1, losses: 0, damage: 1000, spotted: 0, frags: 0, def: 0,
+      survived: 0, xp: 500, ...extra } };
+}
+
+export async function sendBattle(request, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token !== undefined) headers.Authorization = 'Bearer ' + token;
+  const res = await request.post('/battle', { data: body, headers });
+  return { status: res.status(), body: await res.json().catch(() => null) };
+}
+
+// A tracker record for a game, as the poller or the mod would have written it.
+export function addRecord(app, accountId, ts = Math.floor(Date.now() / 1000) - 3600) {
+  app.db.prepare(`INSERT INTO records(account_id,tank_id,ts,battles,wins,losses,damage,spotted,frags,def,survived,xp,detected_at,source)
+    VALUES (?,1,?,1,1,0,500,0,0,0,1,100,?, 'api')`).run(accountId, ts, ts + 30);
+  app.db.prepare('UPDATE players SET rec_battles = rec_battles + 1, rec_records = rec_records + 1, rec_single = rec_single + 1 WHERE account_id=?').run(accountId);
+}
+
+export const gameCard = (page, nickname) => page.locator('li.game', { hasText: nickname });
+export const startLink = async (page, provider) => (await apiPost(page, `/api/auth/${provider}/start`, { purpose: 'link' })).body.url;

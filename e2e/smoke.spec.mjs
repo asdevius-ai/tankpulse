@@ -1,23 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-
-const PASSWORD = 'correct horse battery';
-
-async function register(page, app, email) {
-  app.env.EMAIL_ALLOWLIST = [app.env.EMAIL_ALLOWLIST, email].filter(Boolean).join(',');
-  await page.goto('/#/auth/register');
-  await page.getByLabel('Пошта').fill(email);
-  await page.getByRole('button', { name: 'Надіслати посилання' }).click();
-  await expect(page.locator('.note')).toContainText('надіслали лист');
-  const mail = app.mail.at(-1);
-  expect(mail.to).toContain(email);
-  const token = mail.text.match(/#\/auth\/verify\/([A-Za-z0-9_-]{43})/)[1];
-  await page.goto('/#/auth/verify/' + token);
-  await page.getByLabel(/Пароль/).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Зберегти' }).click();
-  await expect(page.locator('.note')).toContainText('Профіль створено, ви увійшли.');
-  await page.getByRole('link', { name: 'До акаунта' }).click();
-  await expect(page.getByRole('heading', { name: 'Акаунт', exact: true })).toBeVisible();
-}
+import { registerByEmail } from './support/helpers.mjs';
 
 test('site loads from the isolated origin without console errors', async ({ page, context }) => {
   const errors = [];
@@ -33,7 +15,9 @@ test('site loads from the isolated origin without console errors', async ({ page
 });
 
 test('registration, session cookie and sign-out work over real HTTPS', async ({ page, app }) => {
-  await register(page, app, 'user-a@example.test');
+  await registerByEmail(page, app, 'user-a@example.test');
+  await page.getByRole('link', { name: 'До акаунта' }).click();
+  await expect(page.getByRole('heading', { name: 'Акаунт', exact: true })).toBeVisible();
   const cookies = await page.context().cookies();
   const session = cookies.find((c) => c.name === '__Host-tankpulse');
   expect(session).toMatchObject({ secure: true, httpOnly: true, sameSite: 'Lax', path: '/' });
@@ -49,8 +33,8 @@ test('two browser contexts keep independent sessions', async ({ browser, app, ba
   try {
     const pageA = await a.newPage();
     const pageB = await b.newPage();
-    await register(pageA, app, 'user-a@example.test');
-    await register(pageB, app, 'user-b@example.test');
+    await registerByEmail(pageA, app, 'user-a@example.test');
+    await registerByEmail(pageB, app, 'user-b@example.test');
     const meA = await (await a.request.get('/api/auth/me')).json();
     const meB = await (await b.request.get('/api/auth/me')).json();
     expect(meA.user.public_id).not.toBe(meB.user.public_id);

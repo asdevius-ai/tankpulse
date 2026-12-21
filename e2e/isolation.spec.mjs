@@ -20,6 +20,7 @@ test('the served frontend config points at the test origin only', async ({ page,
 });
 
 test('browser: requests to production and other origins cannot succeed', async ({ page, context }) => {
+  context.allowExternal = true; // the attempts below are the point of the test
   await page.goto('/');
   for (const url of PRODUCTION) {
     const result = await page.evaluate((u) => fetch(u, { mode: 'no-cors' }).then(() => 'reached', () => 'failed'), url);
@@ -41,6 +42,7 @@ test('browser: the host resolver alone refuses other hosts, without Playwright r
 });
 
 test('worker harness: the Worker process cannot call real origins', async ({ app }) => {
+  app.allowBlocked = true;
   // The WG API host is a double; it still refuses anything the double does not know.
   for (const url of PRODUCTION) {
     await expect(app.server.workerFetch(url), url).rejects.toThrow(/Blocked outbound request|unexpected fetch/);
@@ -50,6 +52,7 @@ test('worker harness: the Worker process cannot call real origins', async ({ app
 });
 
 test('mock services answer only the three provider hosts and refuse unknown paths', async ({ app }) => {
+  app.allowBlocked = true;
   await expect(app.server.workerFetch('https://api.resend.com/unknown')).rejects.toThrow(/unexpected fetch/);
   await expect(app.server.workerFetch('https://oauth2.googleapis.com.evil.example/token')).rejects.toThrow(/Blocked/);
   await expect(app.server.workerFetch('http://api.resend.com/emails')).rejects.toThrow(/Blocked/);
