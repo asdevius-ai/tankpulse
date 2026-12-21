@@ -33,6 +33,19 @@ function event(db, ts, accountId, kind, detail) {
     .bind(ts, accountId, kind, typeof detail === 'string' ? detail : JSON.stringify(detail));
 }
 
+// With the user core on, every write batch of a player starts with this guard: if the player
+// was paused, stopped or re-baselined, or another poll already moved its counter since this
+// poll read it, the CHECK in write_guards fails and the batch is rolled back.
+function stateGuard(env, p) {
+  if (env.USER_CORE !== 'enabled') return [];
+  return [env.DB.prepare(`INSERT INTO write_guards(ok) SELECT 0 WHERE NOT EXISTS (
+    SELECT 1 FROM players WHERE account_id=?1 AND active=1 AND random_battles IS ?2
+      AND account_id NOT IN (SELECT account_id FROM player_state WHERE paused_at IS NOT NULL))`)
+    .bind(p.account_id, p.random_battles)];
+}
+
+export const isGuardAbort = (e) => /CHECK constraint failed/.test(String(e && e.message)) && /write_guards|ok = 1/.test(String(e && e.message));
+
 async function processPlayer(env, p, acc, current, now, stats) {
   const db = env.DB;
   const data = await wgGet(env, '/tanks/stats/', { account_id: p.account_id, extra: 'random', fields: TANK_FIELDS }, stats);
@@ -42,6 +55,7 @@ async function processPlayer(env, p, acc, current, now, stats) {
   if (p.random_battles == null) {
     const rows = apiTanks.map(apiTankToRow).filter(Boolean);
     const stmts = [
+      ...stateGuard(env, p),
       db.prepare('DELETE FROM tank_snapshots WHERE account_id=?').bind(p.account_id),
       ...snapshotUpserts(db, p.account_id, rows),
       db
@@ -91,9 +105,23 @@ async function processPlayer(env, p, acc, current, now, stats) {
   if (diffs.length) stmts.push(...matchStatements(db, p.account_id, now));
   if (stmts.length) {
     spend(stats);
-    await db.batch(stmts);
+    await db.batch([...stateGuard(env, p), ...stmts]);
   }
   return { found, accountDelta: current - p.random_battles, records: diffs.length, waiting: d.pendingSince != null, timedOut: d.timedOut };
+}
+
+// With the user core on, a paused linked game is never polled, whatever players.active says
+// (ADR-005, ADR-012). POLL_ACCOUNTS, when set, is an allowlist that fails closed: the isolated
+// staging polls only the accounts the owner allowed, never synthetic IDs that may belong to
+// real players. Production sets neither, so its query is unchanged.
+function pollSql(env) {
+  let sql = 'SELECT * FROM players WHERE active=1';
+  if (env.USER_CORE === 'enabled') sql += ' AND account_id NOT IN (SELECT account_id FROM player_state WHERE paused_at IS NOT NULL)';
+  if (env.POLL_ACCOUNTS !== undefined) {
+    const allowed = String(env.POLL_ACCOUNTS).split(',').map((s) => s.trim()).filter((s) => /^[1-9]\d{0,15}$/.test(s));
+    sql += ` AND account_id IN (${allowed.join(',') || 'NULL'})`;
+  }
+  return sql;
 }
 
 export async function poll(env, now = Math.floor(Date.now() / 1000)) {
@@ -104,7 +132,7 @@ export async function poll(env, now = Math.floor(Date.now() / 1000)) {
 
   try {
     spend(stats);
-    const { results: players } = await db.prepare('SELECT * FROM players WHERE active=1').all();
+    const { results: players } = await db.prepare(pollSql(env)).all();
     summary.players = players.length;
     if (players.length) {
       const info = await wgGet(
@@ -128,7 +156,8 @@ export async function poll(env, now = Math.floor(Date.now() / 1000)) {
           const r = await processPlayer(env, p, acc, current, now, stats);
           summary.active.push({ account_id: p.account_id, lag_s: acc.last_battle_time ? now - acc.last_battle_time : null, ...r });
         } catch (e) {
-          stats.errors.push(`${p.account_id}: ${e.message}`);
+          if (isGuardAbort(e)) summary.skipped = (summary.skipped || 0) + 1;
+          else stats.errors.push(`${p.account_id}: ${e.message}`);
         }
       }
       if (renames.length) {

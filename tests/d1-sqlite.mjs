@@ -1,7 +1,7 @@
 // A D1-shaped wrapper around node:sqlite, so the Worker's real SQL runs in tests.
 // batch() runs its statements in one transaction, as D1 does.
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 class Stmt {
   constructor(db, sql, params = []) {
@@ -52,4 +52,11 @@ export function makeD1(schemaPath = new URL('../worker/schema.sql', import.meta.
       }
     },
   };
+}
+
+// Every versioned migration in order, as D1 applies them after schema.sql.
+export function migrations() {
+  const dir = new URL('../worker/migrations/', import.meta.url);
+  return readdirSync(dir).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort()
+    .map((f) => ({ name: f, sql: readFileSync(new URL(f, dir), 'utf8') }));
 }

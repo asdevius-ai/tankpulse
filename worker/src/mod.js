@@ -11,11 +11,13 @@
 // batch and after every poll, so whichever of the two comes second does it; each
 // D1 batch is one transaction.
 
+import { sha256hex } from './auth/common.js';
+
 export const MAX_BODY = 300_000; // a real battle is ~25 KB
 export const MAX_DETAIL = 200_000; // compressed detail, decoded
-// No tokens: anyone may post for a tracked player, so keep junk small and rare.
-// The counted stats cannot be faked: a mod battle only replaces an API battle
-// with the same stats.
+// Legacy accounts take battles without tokens, so keep junk small and rare. Accounts linked
+// to a TankPulse user need a BattleSync token (see authorize below). Either way the counted
+// stats cannot be faked: a mod battle only replaces an API battle with the same stats.
 export const LIMIT_HOUR = 60;
 export const LIMIT_DAY = 300;
 export const MAX_AGE = 7 * 86400; // battles older than this are not accepted
@@ -152,6 +154,43 @@ export async function matchPending(env, now, spend) {
 // --- POST /battle ----------------------------------------------------------------
 
 const REC_COLS = ['account_id', 'tank_id', 'ts', 'battles', ...MATCH_KEYS, 'detected_at', 'source', 'arena_unique_id', 'status'];
+const NOT_TRACKED = { error: 'player is not tracked by the site' };
+const TOKEN = /^Bearer (bs1_[A-Za-z0-9_-]{43})$/;
+
+// ADR-011, with the user core on: an account ever linked to a TankPulse user (player_state)
+// takes battles only with a live BattleSync token of its current owner, for that account.
+// Without a token the answer is the same 403 as for an untracked account, so the endpoint does
+// not tell linked accounts apart. A bad, revoked or foreign token gets 401 whatever account
+// the body names. Unlinked accounts keep the legacy token-less behaviour.
+// Returns null to continue on the legacy path, a Response to stop, or the token to require.
+async function authorize(req, env, b, json) {
+  const db = env.DB;
+  const header = req.headers.get('Authorization');
+  let token = null;
+  if (header !== null) {
+    const m = TOKEN.exec(header);
+    const row = m && await db.prepare(`SELECT t.id, g.account_id FROM battlesync_tokens t
+      JOIN game_accounts g ON g.id = t.game_id JOIN users u ON u.id = g.user_id
+      WHERE t.token_hash=? AND t.revoked_at IS NULL AND u.status='active' AND g.region='eu'`)
+      .bind(await sha256hex('battlesync:' + m[1])).first();
+    if (!row || row.account_id !== b.accountId) return json({ error: 'invalid token' }, 401);
+    token = row.id;
+  }
+  const state = await db.prepare(`SELECT s.paused_at, p.active, p.random_battles, p.baseline_at
+    FROM player_state s LEFT JOIN players p ON p.account_id = s.account_id WHERE s.account_id=?`)
+    .bind(b.accountId).first();
+  if (!state) return token ? json({ error: 'invalid token' }, 401) : null;
+  if (!token) return json(NOT_TRACKED, 403);
+  // Paused or stopped: the battle is acknowledged and dropped, so the mod does not resend it.
+  const ignored = (reason) => json({ ok: true, ignored: reason, duplicate: false, arena_unique_id: b.arena, recorded: false });
+  if (state.paused_at !== null || !state.active) return ignored('paused');
+  // The baseline after linking or resuming has not been taken yet: try again later.
+  if (state.random_battles === null) return json({ error: 'tracking is starting, try later' }, 503);
+  // A battle that ended before collection (re)started is inside the baseline snapshot and could
+  // only match an unrelated API record.
+  if (b.summary.ts <= state.baseline_at) return ignored('before_tracking');
+  return { token };
+}
 
 export async function handleBattle(req, env, json) {
   const len = Number(req.headers.get('Content-Length') || 0);
@@ -170,6 +209,12 @@ export async function handleBattle(req, env, json) {
   if (b.summary.ts < now - MAX_AGE || b.summary.ts > now + 600) return json({ error: 'battle time is out of range' }, 400);
 
   const db = env.DB;
+  let token = null;
+  if (env.USER_CORE === 'enabled') {
+    const auth = await authorize(req, env, b, json);
+    if (auth instanceof Response) return auth;
+    token = auth && auth.token;
+  }
   const [who, recent] = await db.batch([
     db.prepare('SELECT account_id FROM players WHERE account_id = ? AND active = 1').bind(b.accountId),
     db
@@ -181,29 +226,47 @@ export async function handleBattle(req, env, json) {
   if (r.hour >= LIMIT_HOUR || r.day >= LIMIT_DAY) return json({ error: 'too many battles, try later' }, 429);
 
   const s = b.summary;
+  // With a token, every write re-checks in the same transaction that the token is live and the
+  // game is not paused, so a revoke or a pause that lands first wins.
+  const marks = (n) => Array(n).fill('?').join(',');
+  const values = (n) => (token
+    ? `SELECT ${marks(n)} WHERE EXISTS (SELECT 1 FROM battlesync_tokens WHERE id = ? AND revoked_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM player_state WHERE account_id = ? AND paused_at IS NOT NULL)`
+    : `VALUES (${marks(n)})`);
+  const guarded = token ? [token, b.accountId] : [];
   const stmts = [
     db
       .prepare(
         `INSERT INTO mod_battles (arena_unique_id, account_id, ts, bonus_type, tank_id, received_at, mod_version, schema_version, summary, detail)
-         VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(arena_unique_id, account_id) DO NOTHING`,
+         ${values(10)} ON CONFLICT(arena_unique_id, account_id) DO NOTHING`,
       )
-      .bind(b.arena, b.accountId, s.ts, s.bonus_type, s.tank_id, now, b.mod, b.schema, JSON.stringify(s), b.detail),
+      .bind(b.arena, b.accountId, s.ts, s.bonus_type, s.tank_id, now, b.mod, b.schema, JSON.stringify(s), b.detail, ...guarded),
   ];
   if (s.bonus_type === RANDOM) {
     const row = { ...s, account_id: b.accountId, battles: 1, detected_at: now, source: 'mod', arena_unique_id: b.arena, status: 'pending' };
     stmts.push(
       db
         .prepare(
-          `INSERT INTO records (${REC_COLS.join(',')}) VALUES (${REC_COLS.map(() => '?').join(',')})
+          `INSERT INTO records (${REC_COLS.join(',')}) ${values(REC_COLS.length)}
            ON CONFLICT(arena_unique_id, account_id) WHERE arena_unique_id IS NOT NULL DO NOTHING`,
         )
-        .bind(...REC_COLS.map((c) => row[c])),
+        .bind(...REC_COLS.map((c) => row[c]), ...guarded),
     );
   }
   stmts.push(db.prepare('UPDATE players SET mod_last_seen = ? WHERE account_id = ?').bind(now, b.accountId));
+  if (token) stmts.push(db.prepare('UPDATE battlesync_tokens SET last_used_at = ? WHERE id = ? AND revoked_at IS NULL').bind(now, token));
   stmts.push(...matchStatements(db, b.accountId, now));
   const res = await db.batch(stmts);
-  const duplicate = res[0].meta.changes === 0;
+  let duplicate = res[0].meta.changes === 0;
+  if (duplicate && token) {
+    // Nothing was written: a duplicate, or the token was revoked or the game paused meanwhile.
+    const live = await db.prepare(`SELECT s.paused_at FROM battlesync_tokens t
+      JOIN game_accounts g ON g.id = t.game_id LEFT JOIN player_state s ON s.account_id = g.account_id
+      WHERE t.id = ? AND t.revoked_at IS NULL`).bind(token).first();
+    if (!live) return json({ error: 'invalid token' }, 401);
+    if (live.paused_at !== null) return json({ ok: true, ignored: 'paused', duplicate: false, arena_unique_id: b.arena, recorded: false });
+    duplicate = (await db.prepare('SELECT 1 FROM mod_battles WHERE arena_unique_id=? AND account_id=?').bind(b.arena, b.accountId).first()) !== null;
+  }
   return json({ ok: true, duplicate, arena_unique_id: b.arena, recorded: s.bonus_type === RANDOM });
 }
 

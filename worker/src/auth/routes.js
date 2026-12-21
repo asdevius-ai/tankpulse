@@ -4,9 +4,11 @@
 import { userStore } from '../users.js';
 import { cookie as sessionCookie, enabled, idle, issueSession, readSession, rotateSession, sessionRoute } from '../sessions.js';
 import {
-  AuthError, constraintReason, cookieValue, normalizeEmail, now, randomToken, readJson, redirect, reply,
+  AuthError, constraintReason, cookieValue, normalizeEmail, now, randomToken, redirect, reply,
   setCookie, sha256hex,
 } from './common.js';
+import { RECENT, body, session } from './request.js';
+import { GAME_ROUTES, gameRows, shapeGames } from './games.js';
 import { audit, auditStatement, cleanup, limit } from './guard.js';
 import { CLIENT_KDF, hashPassword, validKey, verifyPassword } from './password.js';
 import { sendMail } from './mail.js';
@@ -15,7 +17,6 @@ import { googleEnabled, googleStart, googleVerify, wgEnabled, wgStart, wgVerify 
 const ATTEMPT = '__Host-tankpulse-attempt';
 const ATTEMPT_TTL = 600;
 const EMAIL_TTL = 1800;
-const RECENT = 900;
 const clearAttempt = setCookie(ATTEMPT, '', 0);
 const clearSession = sessionCookie('', 0);
 const GOOGLE_NS = 'https://accounts.google.com';
@@ -23,20 +24,6 @@ const GOOGLE_NS = 'https://accounts.google.com';
 const providerKey = (proof) => proof.provider === 'wg'
   ? ['wg', 'eu', String(proof.accountId)]
   : ['google', GOOGLE_NS, proof.sub];
-
-async function session(req, env, { csrf = true, recent = false } = {}) {
-  const s = await readSession(req, env);
-  if (!s) throw new AuthError('login_required', 401);
-  if (csrf && req.headers.get('X-CSRF-Token') !== s.csrf) throw new AuthError('forbidden', 403);
-  if (recent && s.issuedAt < now() - RECENT) throw new AuthError('reauth_required', 401);
-  return s;
-}
-
-async function body(req) {
-  const value = await readJson(req);
-  if (!value) throw new AuthError('bad_request');
-  return value;
-}
 
 function emailField(value) {
   const email = normalizeEmail(value);
@@ -313,6 +300,12 @@ async function linkProvider(req, env, attempt, proof) {
   if (!s || s.userId !== attempt.user_id) throw new AuthError('session_mismatch');
   const owner = await identityOwner(env, proof);
   if (owner) throw new AuthError(owner.user_id === s.userId ? 'already_linked' : 'identity_in_use');
+  // A game held by another profile without a WG login: refuse plainly, reveal nothing about it.
+  if (proof.provider === 'wg') {
+    const game = await env.DB.prepare("SELECT user_id FROM game_accounts WHERE region='eu' AND account_id=?")
+      .bind(proof.accountId).first();
+    if (game && game.user_id !== s.userId) throw new AuthError('game_owned');
+  }
   await env.DB.batch([...userStore(env).addIdentity(s.userId, proof),
     await auditStatement(env, req, { actor: s.userId, action: 'link', provider: proof.provider })]);
   const cookie = await rotateSession(env, s);
@@ -324,16 +317,15 @@ async function linkProvider(req, env, attempt, proof) {
 async function me(req, env) {
   const s = await session(req, env, { csrf: false });
   const time = now();
-  const [user, identities, games, sessions] = await env.DB.batch([
+  const [user, identities, sessions, games, tokens] = await env.DB.batch([
     env.DB.prepare('SELECT public_id, created_at FROM users WHERE id=?').bind(s.userId),
     env.DB.prepare(`SELECT ai.id, ai.provider, ai.subject, ai.created_at, p.nickname FROM auth_identities ai
       LEFT JOIN players p ON ai.provider='wg' AND p.account_id = ai.wg_account_id
       WHERE ai.user_id=? AND ai.disabled_at IS NULL ORDER BY ai.created_at, ai.id`).bind(s.userId),
-    env.DB.prepare(`SELECT g.region, g.account_id, g.slot, g.is_primary, p.nickname FROM game_accounts g
-      LEFT JOIN players p ON p.account_id = g.tracked_account_id WHERE g.user_id=? ORDER BY g.slot`).bind(s.userId),
     env.DB.prepare(`SELECT family, issued_at, last_seen_at, expires_at FROM sessions
       WHERE user_id=? AND revoked_at IS NULL AND expires_at>? AND last_seen_at>? ORDER BY issued_at DESC`)
       .bind(s.userId, time, time - idle),
+    ...gameRows(env, s.userId),
   ]);
   return reply(200, {
     user: user.results[0],
@@ -344,7 +336,7 @@ async function me(req, env) {
       label: i.provider === 'email' ? i.subject : i.provider === 'wg' ? `${i.nickname || i.subject} · EU` : 'Google',
       created_at: i.created_at,
     })),
-    games: games.results,
+    games: shapeGames(games.results, tokens.results),
     sessions: sessions.results.map((r) => ({ ...r, current: r.family === s.family })),
   });
 }
@@ -413,6 +405,7 @@ const POST = {
   '/api/auth/identities/remove': removeIdentity,
   '/api/auth/sessions/revoke': revokeSession,
   '/api/auth/logout-all': logoutAll,
+  ...GAME_ROUTES,
 };
 
 export const isAuthPath = (path) => path.startsWith('/api/auth/');

@@ -2,7 +2,7 @@
 // database with the Worker's own schema and SQL.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeD1 } from './d1-sqlite.mjs';
+import { makeD1, migrations } from './d1-sqlite.mjs';
 import { readFileSync } from 'node:fs';
 import { handleRequest } from '../worker/src/api.js';
 import { poll } from '../worker/src/poll.js';
@@ -64,7 +64,7 @@ function installFetch(state) {
 async function setup() {
   const DB = makeD1();
   if (process.env.TEST_USER_CORE === '1') {
-    DB.raw.exec(readFileSync(new URL('../worker/migrations/0001_user_core.sql', import.meta.url), 'utf8'));
+    for (const m of migrations()) DB.raw.exec(m.sql);
   }
   const env = { DB, ADMIN_TOKEN: ADMIN, WG_APP_ID: 'x', WG_BASE: 'http://wg.test/wot' };
   const state = wgState();

@@ -32,19 +32,21 @@ const int = (v, def, min, max) => {
   return Math.min(max, Math.max(min, n));
 };
 
-// ADR-006/008: once the user core is on, every game linked to a TankPulse user is Private on
-// the legacy read routes, whoever asks. Owner views come with the profile routes.
+// ADR-006/008: once the user core is on, every game ever linked to a TankPulse user is Private
+// on the legacy read routes, whoever asks. player_state keeps that mark after unlink (ADR-012),
+// and its primary key makes the filter one index lookup. Owner views come with the profile routes.
 const privateOwned = (env) => env.USER_CORE === 'enabled';
+const PROTECTED = 'SELECT account_id FROM player_state';
 async function ownedAccount(env, accountId) {
   if (!privateOwned(env)) return false;
-  return Boolean(await env.DB.prepare('SELECT 1 FROM game_accounts WHERE tracked_account_id=?').bind(accountId).first());
+  return Boolean(await env.DB.prepare('SELECT 1 FROM player_state WHERE account_id=?').bind(accountId).first());
 }
 
 // Poll summaries name every polled account (active[], "id: message" errors) and are served by
-// /api/players and /api/status. With the user core on, linked accounts are dropped from them.
+// /api/players and /api/status. With the user core on, protected accounts are dropped from them.
 async function ownedIds(env) {
   if (!privateOwned(env)) return new Set();
-  const { results } = await env.DB.prepare('SELECT tracked_account_id AS id FROM game_accounts').all();
+  const { results } = await env.DB.prepare(`SELECT account_id AS id FROM player_state`).all();
   return new Set(results.map((r) => String(r.id)));
 }
 
@@ -81,7 +83,7 @@ async function activePlayers(env, accountId) {
     'SELECT account_id, nickname, last_battle_time, last_record_at, baseline_at, rec_battles, rec_single, rec_records, pending_since,' +
     ` (SELECT COUNT(*) FROM records r WHERE r.account_id = pl.account_id AND ${VISIBLE_PENDING}) AS unverified` +
     ' FROM players pl WHERE active=1' +
-    (privateOwned(env) ? ' AND account_id NOT IN (SELECT tracked_account_id FROM game_accounts)' : '') +
+    (privateOwned(env) ? ` AND account_id NOT IN (${PROTECTED})` : '') +
     (accountId ? ' AND account_id=?' : '') +
     ' ORDER BY nickname COLLATE NOCASE';
   const st = env.DB.prepare(sql);
@@ -208,7 +210,7 @@ async function status(env) {
       'SELECT detected_at - ts AS total, acct_seen_at - ts AS acct, detected_at - acct_seen_at AS tanks FROM records WHERE battles=1 AND source=\'api\' AND ts > ? ORDER BY id DESC LIMIT 500',
     ).bind(Math.floor(Date.now() / 1000) - 7 * 86400),
     env.DB.prepare("SELECT ts, account_id, kind, detail FROM events WHERE kind != 'poll'" +
-      (privateOwned(env) ? ' AND (account_id IS NULL OR account_id NOT IN (SELECT tracked_account_id FROM game_accounts))' : '') +
+      (privateOwned(env) ? ` AND (account_id IS NULL OR account_id NOT IN (${PROTECTED}))` : '') +
       ' ORDER BY id DESC LIMIT 20'),
   ]);
   const rows = lat.results;
@@ -265,7 +267,7 @@ export async function handleRequest(req, env, ctx, { poll }) {
           activePlayers(env),
           env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first(),
           env.DB.prepare("SELECT detected_at FROM records WHERE status = 'final'" +
-            (privateOwned(env) ? ' AND account_id NOT IN (SELECT tracked_account_id FROM game_accounts)' : '') +
+            (privateOwned(env) ? ` AND account_id NOT IN (${PROTECTED})` : '') +
             ' ORDER BY id DESC LIMIT 1').first(),
           ownedIds(env),
         ]);
@@ -307,6 +309,7 @@ export async function handleRequest(req, env, ctx, { poll }) {
     return json({ error: 'not found' }, 404, cors);
   } catch (e) {
     console.error(e);
-    return json({ error: e.message }, 500, cors);
+    // With the user core on, internal messages (SQL, WG errors) may name accounts: keep them out.
+    return json({ error: privateOwned(env) ? 'internal error' : e.message }, 500, cors);
   }
 }

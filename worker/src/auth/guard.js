@@ -12,6 +12,8 @@ export const LIMITS = {
   'oauth:ip': [30, 900],
   'password:user': [10, 900],
   'stage:ip': [10, 900],
+  'games:user': [30, 900],
+  'bstoken:user': [10, 3600],
 };
 
 export function secret(env) {
@@ -71,6 +73,10 @@ export async function cleanup(env) {
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM auth_attempts WHERE id_hash IN
       (SELECT id_hash FROM auth_attempts WHERE expires_at < ? LIMIT 50)`).bind(time - 3600),
+    // Email attempts hold the address: drop them as soon as they are spent or expired. A spent
+    // link fails the same way whether its row is marked used or gone.
+    env.DB.prepare(`DELETE FROM auth_attempts WHERE id_hash IN (SELECT id_hash FROM auth_attempts
+      WHERE provider = 'email' AND (used_at IS NOT NULL OR expires_at < ?) LIMIT 50)`).bind(time),
     env.DB.prepare(`DELETE FROM auth_limits WHERE bucket IN
       (SELECT bucket FROM auth_limits WHERE window_start < ? LIMIT 50)`).bind(time - 2 * 86400),
     env.DB.prepare(`DELETE FROM sessions WHERE id_hash IN
