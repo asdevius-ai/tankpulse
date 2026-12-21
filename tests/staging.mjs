@@ -129,7 +129,85 @@ async function browserTest(channel) {
   }
 }
 
+// Phase 03: auth routes, privacy of linked games and the browser gate. Real provider logins
+// need a person and are not part of this check.
+async function auth() {
+  const anonymous = (path) => fetch(origin + path, { redirect: 'manual' });
+  for (const path of ['/', '/api/auth/config', '/api/auth/google/callback?state=a&code=b', '/api/players']) {
+    assert.equal((await anonymous(path)).status, 404, path);
+  }
+  assert.equal((await anonymous('/_stage')).status, 200);
+  const call = (path, body) => fetch(origin + path, {
+    method: body ? 'POST' : 'GET', redirect: 'manual',
+    headers: { ...headers, Origin: origin, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body && JSON.stringify(body),
+  });
+  const config = await (await call('/api/auth/config')).json();
+  assert.deepEqual([config.email, config.google, config.wg], [true, true, true]);
+  assert.deepEqual((await (await call('/api/players')).json()).players, [], 'linked games are private');
+  assert.equal((await call('/api/records?account_id=1&limit=1')).status, 404);
+  const google = await call('/api/auth/google/start', { purpose: 'login' });
+  assert.equal(google.status, 200);
+  assert.match(google.headers.get('set-cookie'), /^__Host-tankpulse-attempt=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=600$/);
+  const g = new URL((await google.json()).url);
+  assert.equal(g.origin + g.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+  assert.equal(g.searchParams.get('redirect_uri'), origin + '/api/auth/google/callback');
+  assert.ok(g.searchParams.get('client_id').endsWith('.apps.googleusercontent.com'));
+  const wg = await call('/api/auth/wg/start', { purpose: 'login' });
+  const wgBody = await wg.json();
+  assert.equal(wg.status, 200, 'WG accepted the application for server-side login: ' + JSON.stringify(wgBody.error || ''));
+  assert.match(new URL(wgBody.url).hostname, /(^|\.)(wargaming\.net|worldoftanks\.eu)$/);
+  const expired = await call('/api/auth/wg/callback?status=ok');
+  assert.equal(expired.status, 303);
+  assert.equal(expired.headers.get('location'), '/#/auth/result/expired');
+  assert.equal(expired.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal((await call('/api/auth/email/register', { email: `synthetic-${Date.now()}@example.invalid` })).status, 202);
+  const login = await call('/api/auth/login', { email: 'synthetic@example.invalid', key: 'A'.repeat(43) });
+  assert.equal(login.status, 401);
+  console.log('Auth routes, provider start URLs, WG app type and legacy privacy OK');
+  for (const channel of ['chrome', 'msedge']) await gateBrowser(channel);
+}
+
+async function gateBrowser(channel) {
+  const { chromium } = createRequire(import.meta.url)('playwright-core');
+  const browser = await chromium.launch({ channel });
+  try {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    const failures = [];
+    page.on('pageerror', (e) => failures.push(e.message));
+    await ctx.route('**/*', (route) => new URL(route.request().url()).origin === origin
+      ? route.continue() : (failures.push('external request'), route.abort()));
+    assert.equal((await page.goto(origin + '/')).status(), 404);
+    await page.goto(origin + '/_stage');
+    await page.fill('input[name=key]', STAGE_KEY);
+    await Promise.all([page.waitForURL(origin + '/'), page.click('button')]);
+    assert.ok(!page.url().includes(STAGE_KEY));
+    const gate = (await ctx.cookies(origin)).find((c) => c.name === '__Host-tankpulse-stage');
+    assert.ok(gate && gate.secure && gate.httpOnly && gate.sameSite === 'Lax' && gate.path === '/');
+    await page.waitForSelector('#auth-link:has-text("Увійти")', { timeout: 10000 });
+    await page.click('#auth-link');
+    await page.waitForSelector('form input[name=password]');
+    assert.equal(await page.locator('[data-provider]').count(), 2);
+    // Same-origin POSTs from the page must carry the real Origin.
+    await page.fill('input[name=email]', 'synthetic@example.invalid');
+    await page.fill('input[name=password]', 'synthetic password');
+    await page.click('button[type=submit]');
+    await page.waitForSelector('.note:has-text("Невірна пошта")', { timeout: 20000 });
+    await page.goto(origin + '/#/auth/register');
+    await page.fill('input[name=email]', `synthetic-${channel}-${Date.now()}@example.invalid`);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('.note:has-text("Якщо адресу")', { timeout: 10000 });
+    assert.equal(await page.evaluate(() => document.cookie.includes('tankpulse')), false);
+    assert.deepEqual(failures, []);
+    console.log(channel, browser.version(), 'gate form, cookie and sign-in page OK');
+  } finally {
+    await browser.close();
+  }
+}
+
 if (mode === 'api') await legacy();
+else if (mode === 'auth') await auth();
 else if (mode === 'races') await races();
 else if (mode === 'full') await fullSlots();
 else if (['cookies','final'].includes(mode)) {
@@ -144,4 +222,4 @@ else if (['cookies','final'].includes(mode)) {
   assert.equal((await get('/battle', 'POST')).status, 404);
   if (mode === 'final') assert.equal((await get('/_probe/set', 'POST')).status, 404);
   for (const channel of ['chrome','msedge']) await browserTest(channel);
-} else throw new Error('Expected api, races, cookies or final');
+} else throw new Error('Expected api, races, cookies, final or auth');

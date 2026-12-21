@@ -447,10 +447,11 @@ test('staging gate: header or posted key, never a URL, and callbacks pass with t
   const gate = cookie.split(';')[0];
   const page = await go('/', { headers: { Cookie: gate } });
   assert.equal(page.status, 200);
-  assert.equal(page.headers.get('Referrer-Policy'), 'no-referrer');
+  assert.equal(page.headers.get('Referrer-Policy'), 'same-origin');
   const cb = await go('/api/auth/google/callback?state=a&code=b', { headers: { Cookie: gate } });
   assert.equal(cb.status, 303);
   assert.equal(cb.headers.get('Location'), '/#/auth/result/expired');
+  assert.equal(cb.headers.get('Referrer-Policy'), 'no-referrer');
   const tampered = gate.replace(/\d+\./, (m) => String(Number(m.slice(0, -1)) + 1) + '.');
   assert.equal((await go('/', { headers: { Cookie: tampered } })).status, 404);
   assert.equal((await go('/api/admin/poll', { method: 'POST', headers: { Cookie: gate } })).status, 404);

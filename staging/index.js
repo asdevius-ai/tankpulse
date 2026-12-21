@@ -86,7 +86,9 @@ export function staging(probe) {
       const response = new Response(result.body, result);
       response.headers.set('Cache-Control', 'private, no-store');
       response.headers.set('X-Robots-Tag', 'noindex, nofollow');
-      response.headers.set('Referrer-Policy', 'no-referrer');
+      // Pages use same-origin: with no-referrer, browsers send Origin: null on same-origin
+      // POSTs and the Origin checks would refuse them. Auth responses keep no-referrer.
+      if (!response.headers.has('Referrer-Policy')) response.headers.set('Referrer-Policy', 'same-origin');
       response.headers.set('Content-Security-Policy', "connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
       return response;
     },
