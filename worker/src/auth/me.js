@@ -13,6 +13,8 @@ import { body, session } from './request.js';
 import { gameRows, shapeGames } from './games.js';
 import { VISIBLE_PENDING } from '../mod.js';
 import { SUM_COLS, lastNSql, periodSql, totals, visibleBattles, visibleRecords } from '../stats.js';
+import { initialsOf, searchKey } from '../social-policy.js';
+import { socialHandler } from './social.js';
 
 export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me/');
 
@@ -76,13 +78,6 @@ async function ownGame(env, userId, accountId) {
 }
 
 // --- text fields ---------------------------------------------------------------------------
-const initialsOf = (name) => {
-  const words = String(name || '').trim().split(/[\s_.-]+/u).filter(Boolean);
-  if (!words.length) return '?';
-  const first = (w) => Array.from(w)[0].toUpperCase();
-  return (words.length > 1 ? first(words[0]) + first(words[1]) : Array.from(words[0]).slice(0, 2).join('').toUpperCase());
-};
-
 // No markup characters, no control or format characters (zero-width, bidi), NFC. Rendering is
 // still text-only in the client; this keeps hostile content out of storage as well.
 function displayName(value) {
@@ -161,6 +156,8 @@ async function patchProfile(req, env, s) {
       'bio' in change ? 1 : 0, change.bio ?? null,
       change.avatar ? 1 : 0, change.avatar ? change.avatar.kind : null, change.avatar ? change.avatar.id : null,
       time),
+    ...('display_name' in change ? [env.DB.prepare(`UPDATE user_social_settings SET search_key = ? WHERE user_id = ?`)
+      .bind(searchKey(change.display_name), s.userId)] : []),
     await auditStatement(env, req, { actor: s.userId, action: 'profile_update', provider: 'session' }),
   ]);
   return reply(200, { profile: await readProfile(env, s.userId) });
@@ -440,13 +437,18 @@ export async function meRoute(req, env, url) {
   try {
     const detail = /^\/api\/me\/battles\/(\d{1,20})$/.exec(path);
     const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
-    const handler = detail && req.method === 'GET' ? null : routes && routes[path];
-    if (!handler && !detail) return reply(routes ? 404 : 405, { error: routes ? 'not_found' : 'method_not_allowed' });
+    const social = socialHandler(req.method, path);
+    const handler = social?.handler || (routes && routes[path]);
+    if (!handler && !detail) {
+      const status = social?.status ?? (routes ? 404 : 405);
+      return reply(status, { error: status === 404 ? 'not_found' : 'method_not_allowed' });
+    }
     if (detail && req.method !== 'GET') return reply(405, { error: 'method_not_allowed' });
     const write = req.method !== 'GET';
     if (write && req.headers.get('Origin') !== env.APP_ORIGIN) return reply(403, { error: 'forbidden' });
     const s = await session(req, env, { csrf: write });
-    if (!write) softLimit(s.userId);
+    if (!write && !social) softLimit(s.userId);
+    if (social) return await handler(req, env, s, url, social.id, softLimit);
     return detail ? await getBattle(req, env, s, url, detail[1]) : await handler(req, env, s, url);
   } catch (e) {
     if (e instanceof AuthError) return reply(e.status, { error: e.reason });

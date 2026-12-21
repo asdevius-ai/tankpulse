@@ -17,6 +17,12 @@ export const LIMITS = {
   'games:user': [30, 900],
   'bstoken:user': [10, 3600],
   'profile:user': [30, 900],
+  'friend_request:user': [20, 3600],
+  'friend_request:ip': [60, 3600],
+  'social_lookup:user': [30, 900],
+  'social_lookup:ip': [100, 900],
+  'social:user': [60, 900],
+  'friend_code_rotate:user': [5, 3600],
 };
 
 export function secret(env) {
@@ -86,5 +92,7 @@ export async function cleanup(env) {
       (SELECT bucket FROM auth_limits WHERE window_start < ? LIMIT 50)`).bind(time - 2 * 86400),
     env.DB.prepare(`DELETE FROM sessions WHERE id_hash IN
       (SELECT id_hash FROM sessions WHERE expires_at < ? LIMIT 50)`).bind(time - 86400),
+    env.DB.prepare(`DELETE FROM friendships WHERE (user_lo, user_hi) IN
+      (SELECT user_lo, user_hi FROM friendships WHERE status = 'declined' AND retry_after <= ? LIMIT 50)`).bind(time),
   ]);
 }
