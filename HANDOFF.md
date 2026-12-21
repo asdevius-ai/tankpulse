@@ -1,7 +1,7 @@
 # Передача роботи
 
 Claude Code · Phase 05 · IN_PROGRESS · codex/tankpulse-foundation · база 2597c38
-05.0 аудит і планування COMPLETED 2026-12-21 (власник погодив рекомендації 1–5 з уточненнями, ADR-014–016, [план](project-docs/PHASE05_PLAN.md)). Checkpoint commit і push виконано за дозволом власника. 05.1 інфраструктура Playwright E2E реалізована, IN_REVIEW: @playwright/test 1.65.2 і selfsigned 5.5.0 exact, package-lock.json, Chromium, e2e/, HTTPS localhost-сервер у процесі воркера, mock Google/WG/Resend, чотири рівні захисту від production, [e2e.yml](.github/workflows/e2e.yml). Локально 88/88 unit і 9/9 E2E, деталі в [TESTING](project-docs/TESTING.md#phase-051--playwright-e2e). Далі зупинка, 05.2 (регресійне E2E) лише за окремою командою. Не змінювати production, не робити merge. Відкрите перед 05.3 — політика legacy-історії (ADR-015, PROPOSED).
+05.0 аудит і планування COMPLETED 2026-12-21 (власник погодив рекомендації 1–5 з уточненнями, ADR-014–016, [план](project-docs/PHASE05_PLAN.md)). Checkpoint commit і push виконано за дозволом власника. 05.1 інфраструктура Playwright E2E реалізована, IN_REVIEW: @playwright/test 1.65.2 і selfsigned 5.5.0 exact, package-lock.json, Chromium, e2e/, HTTPS localhost-сервер у процесі воркера, mock Google/WG/Resend, чотири рівні захисту від production, [e2e.yml](.github/workflows/e2e.yml). Локально 88/88 unit і 9/9 E2E, CI на 2457c5a зелений (Tests і E2E), деталі в [TESTING](project-docs/TESTING.md#phase-051--playwright-e2e). Далі зупинка, 05.2 (регресійне E2E) лише за окремою командою. Не змінювати production, не робити merge. Відкрите перед 05.3 — політика legacy-історії (ADR-015, PROPOSED).
 
 
 Claude Code · Phase 04 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · база a032a2f

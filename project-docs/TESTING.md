@@ -24,7 +24,7 @@
 
 ## Phase 05.1 — Playwright E2E
 
-Статус — IN_REVIEW 2026-12-21. CONFIRMED локально на Windows, Node 26.15.0: `npm test` 88/88, `npm run test:e2e` 9/9 тричі поспіль без повторів, `npm audit` 0 вразливостей. CI для e2e.yml — див. HANDOFF.
+Статус — IN_REVIEW 2026-12-21. CONFIRMED локально на Windows, Node 26.15.0: `npm test` 88/88, `npm run test:e2e` 9/9 тричі поспіль без повторів, `npm audit` 0 вразливостей. CI на 2457c5a зелений: Tests 32 с, E2E 5 хв 54 с (основна частина — apt і Chromium у `playwright install --with-deps`), 9/9 E2E без повторів.
 
 Команди:
 
