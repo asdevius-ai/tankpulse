@@ -19,6 +19,7 @@ export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me
 const MAX_PAGE = 100;
 const DEFAULT_PAGE = 50;
 const MAX_LAST_N = 5000;
+const MAX_DAILY_CELLS = 2500;
 const NAME_MAX = 32;
 const BIO_MAX = 280;
 const AVATARS = 16;
@@ -212,25 +213,52 @@ async function getCollection(req, env, s, url) {
 async function getStats(req, env, s, url) {
   const accountId = gameParam(url);
   const period = url.searchParams.has('from') || url.searchParams.has('to');
+  const tank = intParam(url, 'tank', { min: 1, max: 2 ** 31, fallback: null });
+  const daily = url.searchParams.get('daily');
+  if (daily !== null && (daily !== '1' || !period)) throw new AuthError('bad_request');
   let mode;
   let stmt;
+  let trend;
   if (period) {
     const from = intParam(url, 'from', { min: 0, max: 2 ** 31, fallback: 0 });
     const to = intParam(url, 'to', { min: 0, max: 2 ** 31, fallback: 2 ** 31 });
+    if (from >= to || (daily && to - from > 91 * 86400)) throw new AuthError('bad_request');
     mode = { type: 'period', from, to };
-    stmt = env.DB.prepare(periodSql(` AND ${visibleRecords('records', 4)}`)).bind(accountId, from, to, s.userId);
+    const filter = `AND ${visibleRecords('records', 4)} AND (?5 IS NULL OR tank_id = ?5)`;
+    const args = [accountId, from, to, s.userId, tank];
+    stmt = env.DB.prepare(periodSql(` ${filter}`)).bind(...args);
+    if (daily) {
+      trend = env.DB.prepare(`SELECT ts / 86400 * 86400 AS day, tank_id,
+        ${SUM_COLS.map((col) => `SUM(${col}) AS ${col}`).join(', ')}
+        FROM records WHERE account_id = ?1 AND status = 'final' AND ts >= ?2 AND ts < ?3 ${filter}
+        GROUP BY day, tank_id ORDER BY day, tank_id LIMIT ?6`).bind(...args, MAX_DAILY_CELLS + 1);
+    }
   } else {
     const n = intParam(url, 'n', { min: 1, max: MAX_LAST_N, fallback: 100 });
     mode = { type: 'last', n };
-    stmt = env.DB.prepare(lastNSql(` AND ${visibleRecords('records', 3)}`)).bind(accountId, n, s.userId);
+    stmt = env.DB.prepare(lastNSql(` AND ${visibleRecords('records', 3)} AND (?4 IS NULL OR tank_id = ?4)`)).bind(accountId, n, s.userId, tank);
   }
   const game = await ownGame(env, s.userId, accountId);
-  const { results } = await stmt.all();
+  const [aggregate, timeline] = await env.DB.batch(trend ? [stmt, trend] : [stmt]);
   return reply(200, {
     game: { account_id: game.account_id, nickname: game.nickname },
     scope: 'tankpulse_history', // own recorded battles, not the public WG lifetime numbers
     mode,
-    ...totals(results),
+    ...totals(aggregate.results),
+    ...(timeline ? { daily: timeline.results.length <= MAX_DAILY_CELLS ? timeline.results : null } : {}),
+  });
+}
+
+async function getLifetime(req, env, s, url) {
+  const accountId = gameParam(url);
+  const { results } = await env.DB.prepare(`SELECT g.account_id, t.tank_id,
+      ${SUM_COLS.map((col) => `t.${col}`).join(', ')}
+    FROM game_accounts g LEFT JOIN tank_snapshots t ON t.account_id = g.account_id
+    WHERE g.user_id = ?1 AND g.region = 'eu' AND g.account_id = ?2`).bind(s.userId, accountId).all();
+  if (!results.length) throw new AuthError('not_found', 404);
+  return reply(200, {
+    scope: 'wg_lifetime_snapshot',
+    tanks: results.filter((row) => row.tank_id !== null).map(({ account_id, ...row }) => row),
   });
 }
 
@@ -247,7 +275,7 @@ async function seal(env, payload) {
 }
 async function unseal(env, text) {
   try {
-    if (typeof text !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(text)) throw new Error('shape');
+    if (typeof text !== 'string' || !/^[A-Za-z0-9_-]{20,512}$/.test(text)) throw new Error('shape');
     const raw = fromB64url(text);
     const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, await sealKey(env), raw.slice(12));
     return JSON.parse(new TextDecoder().decode(data));
@@ -256,27 +284,53 @@ async function unseal(env, text) {
   }
 }
 
+const BATTLE_ORDER = new Map([
+  ['recent', ['r.ts', 'DESC', '<']],
+  ['oldest', ['r.ts', 'ASC', '>']],
+  ['damage', ['r.damage', 'DESC', '<']],
+]);
+const BATTLE_RESULTS = new Map([
+  ['all', '1'],
+  ['win', 'r.battles = 1 AND r.wins = 1'],
+  ['loss', 'r.battles = 1 AND r.losses = 1'],
+  ['draw', 'r.battles = 1 AND r.wins = 0 AND r.losses = 0'],
+]);
+
 async function getBattles(req, env, s, url) {
   const accountId = gameParam(url);
   const limitN = intParam(url, 'limit', { min: 1, max: MAX_PAGE, fallback: DEFAULT_PAGE });
   const tank = url.searchParams.has('tank') ? intParam(url, 'tank', { min: 1, max: 2 ** 31 }) : null;
-  let before = { ts: 2 ** 31, id: 2 ** 53 };
+  const from = intParam(url, 'from', { min: 0, max: 2 ** 31, fallback: 0 });
+  const to = intParam(url, 'to', { min: 0, max: 2 ** 31, fallback: 2 ** 31 });
+  const result = url.searchParams.get('result') ?? 'all';
+  const sort = url.searchParams.get('sort') ?? 'recent';
+  const source = url.searchParams.get('source') ?? 'all';
+  if (from >= to || !BATTLE_ORDER.has(sort) || !BATTLE_RESULTS.has(result) || !['all', 'api', 'mod'].includes(source)) {
+    throw new AuthError('bad_request');
+  }
+  const [sortColumn, direction, comparison] = BATTLE_ORDER.get(sort);
+  const scope = JSON.stringify([tank, from, to, result, sort, source]);
+  let before = { value: null, id: null };
   if (url.searchParams.has('cursor')) {
     const c = await unseal(env, url.searchParams.get('cursor'));
-    if (c.u !== s.userId || c.g !== accountId || c.t !== tank || !Number.isSafeInteger(c.ts) || !Number.isSafeInteger(c.id)) {
+    if (c.u !== s.userId || c.g !== accountId || c.q !== scope || !Number.isSafeInteger(c.v) || !Number.isSafeInteger(c.id)) {
       throw new AuthError('bad_request');
     }
-    before = { ts: c.ts, id: c.id };
+    before = { value: c.v, id: c.id };
   }
   await ownGame(env, s.userId, accountId);
   const { results } = await env.DB.prepare(`SELECT r.id, r.tank_id, r.ts, ${SUM_COLS.map((c) => 'r.' + c).join(', ')},
-      r.source, r.status, r.arena_unique_id,
+      r.source, r.status, r.arena_unique_id, ${sortColumn} AS sort_value,
       EXISTS (SELECT 1 FROM mod_battles m WHERE r.arena_unique_id IS NOT NULL AND m.arena_unique_id = r.arena_unique_id
         AND m.account_id = r.account_id AND m.detail IS NOT NULL AND ${visibleBattles('m', 1)}) AS has_detail
     FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
     WHERE r.account_id = ?2 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND ${visibleRecords('r', 1)}
-      AND (?3 IS NULL OR r.tank_id = ?3) AND (r.ts < ?4 OR (r.ts = ?4 AND r.id < ?5))
-    ORDER BY r.ts DESC, r.id DESC LIMIT ?6`).bind(s.userId, accountId, tank, before.ts, before.id, limitN + 1).all();
+      AND (?3 IS NULL OR r.tank_id = ?3) AND r.ts >= ?4 AND r.ts < ?5
+      AND (${BATTLE_RESULTS.get(result)}) AND (?6 = 'all' OR r.source = ?6)
+      ${before.value === null ? '' : `AND (${sortColumn}, r.id) ${comparison} (?8, ?9)`}
+    ORDER BY ${sortColumn} ${direction}, r.id ${direction} LIMIT ?7`)
+    .bind(s.userId, accountId, tank, from, to, source, limitN + 1, ...(before.value === null ? [] : [before.value, before.id]))
+    .all();
   const page = results.slice(0, limitN);
   const last = page[page.length - 1];
   const idKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -297,7 +351,7 @@ async function getBattles(req, env, s, url) {
     game: accountId,
     items,
     next: results.length > limitN
-      ? await seal(env, { u: s.userId, g: accountId, t: tank, ts: last.ts, id: last.id })
+      ? await seal(env, { u: s.userId, g: accountId, q: scope, v: last.sort_value, id: last.id })
       : null,
   });
 }
@@ -359,6 +413,7 @@ const GET = {
   '/api/me/games': getGames,
   '/api/me/collection': getCollection,
   '/api/me/stats': getStats,
+  '/api/me/lifetime': getLifetime,
   '/api/me/battles': getBattles,
   '/api/me/privacy': getPrivacy,
 };

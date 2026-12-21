@@ -320,6 +320,49 @@ test('keyset pagination: no gaps, no repeats, sealed cursor bound to user, game 
   assert.equal((await get(t, u, `/api/me/stats?game=${ACC}&n=5001`)).status, 400);
 });
 
+test('battle filters and keysets work across the full visible range, including ties', async () => {
+  const t = await setup();
+  const u = await seed(t, 'u', [ACC]);
+  const other = await seed(t, 'other');
+  apiRecord(t, ACC, NOW, { damage: 900 }); // outside range
+  for (const [offset, damage] of [[1, 200], [2, 200], [3, 500], [4, 800]]) {
+    apiRecord(t, ACC, NOW + offset, { damage });
+  }
+  t.db.prepare('UPDATE records SET wins=0,losses=1 WHERE ts=?').run(NOW + 4);
+  apiRecord(t, ACC, NOW + 2, { damage: 1000, battles: 2 }); // grouped records have no individual result
+  const url = `/api/me/battles?game=${ACC}&from=${NOW + 1}&to=${NOW + 5}&result=win&sort=damage&source=api&limit=2`;
+  const { json: first } = await get(t, u, url);
+  const { json: next } = await get(t, u, url + '&cursor=' + first.next);
+  assert.deepEqual([...first.items, ...next.items].map((r) => [r.ts - NOW, r.damage]), [[3, 500], [2, 200], [1, 200]]);
+  assert.equal(next.next, null);
+  for (const changed of [url.replace('sort=damage', 'sort=oldest'), url.replace('result=win', 'result=loss'),
+    url.replace('source=api', 'source=mod'), url.replace('to=' + (NOW + 5), 'to=' + (NOW + 4))]) {
+    assert.equal((await get(t, u, changed + '&cursor=' + first.next)).status, 400);
+  }
+  assert.equal((await get(t, other, url)).status, 404);
+  assert.equal((await get(t, u, url.replace('sort=damage', 'sort=' + encodeURIComponent('damage DESC, source')))).status, 400);
+  const { json: stats } = await get(t, u, `/api/me/stats?game=${ACC}&tank=1&from=${NOW + 1}&to=${NOW + 5}&daily=1`);
+  assert.equal(stats.battles, 6);
+  assert.equal(stats.daily.reduce((sum, day) => sum + day.battles, 0), 6);
+  assert.equal((await get(t, u, `/api/me/stats?game=${ACC}&from=0&to=${NOW}&daily=1`)).status, 400);
+});
+
+test('WG lifetime snapshots stay separate from the owner-recorded history', async () => {
+  const t = await setup();
+  const u = await seed(t, 'u', [ACC]);
+  const other = await seed(t, 'other');
+  apiRecord(t, ACC, NOW, { damage: 900 });
+  t.db.prepare('INSERT INTO tank_snapshots VALUES (?,1,100,60,30,120000,100,100,100,50,50000)').run(ACC);
+  const endpoint = `/api/me/lifetime?game=${ACC}`;
+  assert.equal((await get(t, other, endpoint)).status, 404);
+  const { json } = await get(t, u, endpoint);
+  assert.equal(json.scope, 'wg_lifetime_snapshot');
+  assert.equal(json.tanks[0].battles, 100);
+  assert.equal((await get(t, u, `/api/me/stats?game=${ACC}`)).json.battles, 1);
+  assert.equal((await unlinkRoute(t, u, ACC)).status, 200);
+  assert.equal((await get(t, u, endpoint)).status, 404);
+});
+
 test('bad identifiers and injection: 400 for malformed, one 404 for unknown and foreign', async () => {
   const t = await setup();
   const u = await seed(t, 'u', [ACC]);
@@ -443,13 +486,16 @@ test('query plans: history, stats and detail search records by index, never scan
     return st;
   };
   const arena = t.db.prepare('SELECT arena_unique_id a FROM mod_battles LIMIT 1').get().a;
-  for (const p of [`/api/me/battles?game=${ACC}`, `/api/me/stats?game=${ACC}`, `/api/me/stats?game=${ACC}&from=0&to=2000000000`,
+  for (const p of [`/api/me/battles?game=${ACC}`, `/api/me/battles?game=${ACC}&sort=damage&result=win`,
+    `/api/me/stats?game=${ACC}`, `/api/me/stats?game=${ACC}&from=0&to=2000000000`,
+    `/api/me/stats?game=${ACC}&from=${NOW}&to=${NOW + 2000}&daily=1`,
     '/api/me/collection?counts=1', `/api/me/battles/${arena}?game=${ACC}`]) assert.equal((await get(t, a, p)).status, 200, p);
   const heavy = logged.filter((l) => /epoch_id/.test(l.sql));
   assert.ok(heavy.length >= 5, 'the read statements were captured');
   for (const { sql, p } of heavy) {
     const plan = t.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...p).map((r) => r.detail).join('\n');
-    assert.ok(!/SCAN records(?! USING)/.test(plan), 'records is searched by index:\n' + plan);
+    assert.ok(!/SCAN records(?!\w| USING)/.test(plan), 'records is searched by index:\n' + plan);
+    if (/FROM records r LEFT JOIN/.test(sql)) assert.match(plan, /SEARCH r USING INDEX records_acc_ts/);
     assert.ok(!/SCAN mod_battles(?! USING)/.test(plan), 'mod_battles is searched by index:\n' + plan);
   }
 });

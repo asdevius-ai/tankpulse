@@ -10,6 +10,8 @@ export const LIMITS = {
   'mail:email': [3, 3600],
   'mail:global': [60, 86400],
   'oauth:ip': [30, 900],
+  'reauth:ip': [30, 900],
+  'reauth:user': [10, 900],
   'password:user': [10, 900],
   'stage:ip': [10, 900],
   'games:user': [30, 900],

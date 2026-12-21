@@ -31,14 +31,20 @@ export async function issueSession(env, userId) {
 export const live = `id_hash=? AND revoked_at IS NULL AND expires_at>?
   AND last_seen_at>? AND user_id IN (SELECT id FROM users WHERE status='active')`;
 
-// Rotate after reauthentication without extending the absolute deadline.
-export async function rotateSession(env, session) {
+// Rotate without extending the absolute deadline. An identity is supplied only
+// after its credentials have been verified.
+export async function rotateSession(env, session, identity = null) {
   if (!enabled(env)) throw new Error('Sessions disabled');
   const token = randomId();
   const time = now();
-  const row = await env.DB.prepare(`UPDATE sessions SET id_hash=?,last_seen_at=?
-    WHERE ${live} AND user_id=? RETURNING expires_at`)
-    .bind(await digest(token), time, session.hash, time, time - idle, session.userId).first();
+  const proofField = identity ? ',reauth_at=?' : '';
+  const proofCheck = identity ? `AND EXISTS (
+    SELECT 1 FROM auth_identities a WHERE a.id=? AND a.user_id=sessions.user_id AND a.disabled_at IS NULL
+  )` : '';
+  const row = await env.DB.prepare(`UPDATE sessions SET id_hash=?,last_seen_at=?${proofField}
+    WHERE ${live} AND user_id=? ${proofCheck} RETURNING expires_at`)
+    .bind(await digest(token), time, ...(identity ? [time] : []),
+      session.hash, time, time - idle, session.userId, ...(identity ? [identity] : [])).first();
   return row ? cookie(token, row.expires_at - time) : null;
 }
 
@@ -56,10 +62,11 @@ export async function readSession(req, env) {
   if (!/^[a-f0-9]{64}$/.test(token)) return null;
   const hash = await digest(token);
   const time = now();
-  const row = await env.DB.prepare(`SELECT user_id,family,issued_at FROM sessions WHERE ${live}`)
+  const row = await env.DB.prepare(`SELECT * FROM sessions WHERE ${live}`)
     .bind(hash, time, time - idle).first();
   if (!row) return null;
-  return { hash, family: row.family, userId: row.user_id, issuedAt: row.issued_at, csrf: await digest('csrf:' + token) };
+  return { hash, family: row.family, userId: row.user_id, issuedAt: row.issued_at,
+    reauthAt: row.reauth_at ?? row.issued_at, csrf: await digest('csrf:' + token) };
 }
 
 function reply(status, body, clear = false) {

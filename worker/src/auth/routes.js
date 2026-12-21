@@ -207,8 +207,11 @@ async function changePassword(req, env) {
 
 async function startProvider(req, env, provider) {
   if (provider === 'google' ? !googleEnabled(env) : !wgEnabled(env)) throw new AuthError('not_found', 404);
-  const purpose = (await body(req)).purpose === 'link' ? 'link' : 'login';
-  const s = purpose === 'link' ? await session(req, env, { recent: true }) : null;
+  const input = await body(req);
+  const reauth = input.purpose === 'reauth';
+  const purpose = input.purpose === 'link' || reauth ? 'link' : 'login';
+  const s = purpose === 'link' ? await session(req, env, { recent: !reauth }) : null;
+  const identity = reauth ? await reauthIdentity(env, s, input.identity_id, provider) : null;
   await limit(env, req, [['oauth:ip']]);
   await cleanup(env);
   const browser = randomToken();
@@ -216,9 +219,9 @@ async function startProvider(req, env, provider) {
   const url = provider === 'google' ? await googleStart(env, state, browser) : await wgStart(env, state);
   const time = now();
   await env.DB.prepare(`INSERT INTO auth_attempts
-    (id_hash,purpose,provider,user_id,browser_hash,created_at,expires_at) VALUES (?,?,?,?,?,?,?)`)
+    (id_hash,purpose,provider,user_id,browser_hash,created_at,expires_at,reauth_family,reauth_identity_id) VALUES (?,?,?,?,?,?,?,?,?)`)
     .bind(await sha256hex('state:' + state), purpose, provider, s ? s.userId : null,
-      await sha256hex('browser:' + browser), time, time + ATTEMPT_TTL).run();
+      await sha256hex('browser:' + browser), time, time + ATTEMPT_TTL, reauth ? s.family : null, identity?.id ?? null).run();
   return reply(200, { url }, [setCookie(ATTEMPT, browser, ATTEMPT_TTL)]);
 }
 
@@ -229,7 +232,7 @@ async function callback(req, env, url, provider, pathState = null) {
   if (!browser || !/^[A-Za-z0-9_-]{43}$/.test(browser)) return result('expired');
   const attempt = await env.DB.prepare(`UPDATE auth_attempts SET used_at=?
     WHERE browser_hash=? AND provider=? AND used_at IS NULL AND expires_at>?
-    RETURNING id_hash, purpose, user_id`).bind(now(), await sha256hex('browser:' + browser), provider, now()).first();
+    RETURNING id_hash, purpose, user_id, reauth_family, reauth_identity_id`).bind(now(), await sha256hex('browser:' + browser), provider, now()).first();
   if (!attempt) return result('expired');
   // Both the HttpOnly browser binding and the state are required: the cookie stops login CSRF,
   // the state stops a foreign callback from completing a live attempt (e.g. a link).
@@ -253,6 +256,7 @@ async function callback(req, env, url, provider, pathState = null) {
     return result('provider_error');
   }
   try {
+    if (attempt.reauth_family) return await reauthProvider(req, env, attempt, proof);
     return attempt.purpose === 'link'
       ? await linkProvider(req, env, attempt, proof)
       : await loginProvider(req, env, proof);
@@ -262,6 +266,41 @@ async function callback(req, env, url, provider, pathState = null) {
     await audit(env, req, { actor: attempt.user_id, action: attempt.purpose, provider, outcome: 'denied', reason });
     return result(reason);
   }
+}
+
+async function reauthIdentity(env, s, id, provider) {
+  if (typeof id !== 'string' || id.length > 100) throw new AuthError('bad_request');
+  const row = await env.DB.prepare(`SELECT id, subject, namespace, password_hash FROM auth_identities
+    WHERE id=? AND user_id=? AND provider=? AND disabled_at IS NULL`).bind(id, s.userId, provider).first();
+  if (!row) throw new AuthError('reauth_identity_mismatch', 403);
+  return row;
+}
+
+async function reauthProvider(req, env, attempt, proof) {
+  const s = await readSession(req, env);
+  if (!s || s.userId !== attempt.user_id || s.family !== attempt.reauth_family) throw new AuthError('session_mismatch');
+  const [provider, namespace, subject] = providerKey(proof);
+  const identity = await reauthIdentity(env, s, attempt.reauth_identity_id, provider);
+  if (identity.namespace !== namespace || identity.subject !== subject) throw new AuthError('reauth_identity_mismatch', 403);
+  const cookie = await rotateSession(env, s, identity.id);
+  if (!cookie) throw new AuthError('session_mismatch');
+  await audit(env, req, { actor: s.userId, action: 'reauth', provider });
+  return result('reauthenticated', [cookie]);
+}
+
+async function reauthPassword(req, env) {
+  const s = await session(req, env);
+  const input = await body(req);
+  await limit(env, req, [['reauth:ip'], ['reauth:user', s.userId]]);
+  const identity = await reauthIdentity(env, s, input.identity_id, 'email');
+  if (!validKey(input.key) || !(await verifyPassword(env, identity.password_hash, input.key))) {
+    await audit(env, req, { actor: s.userId, action: 'reauth', provider: 'email', outcome: 'denied', reason: 'credentials' });
+    throw new AuthError('invalid_credentials', 401);
+  }
+  const cookie = await rotateSession(env, s, identity.id);
+  if (!cookie) throw new AuthError('session_mismatch');
+  await audit(env, req, { actor: s.userId, action: 'reauth', provider: 'email' });
+  return reply(200, { ok: true }, [cookie]);
 }
 
 async function identityOwner(env, proof) {
@@ -329,7 +368,7 @@ async function me(req, env) {
   ]);
   return reply(200, {
     user: user.results[0],
-    recent: s.issuedAt >= time - RECENT,
+    recent: s.reauthAt >= time - RECENT,
     identities: identities.results.map((i) => ({
       id: i.id,
       provider: i.provider,
@@ -400,6 +439,7 @@ const POST = {
   '/api/auth/password/forgot': forgot,
   '/api/auth/password/change': changePassword,
   '/api/auth/login': login,
+  '/api/auth/reauth/password': reauthPassword,
   '/api/auth/google/start': (req, env) => startProvider(req, env, 'google'),
   '/api/auth/wg/start': (req, env) => startProvider(req, env, 'wg'),
   '/api/auth/identities/remove': removeIdentity,

@@ -255,6 +255,72 @@ test('linking requires a recent sign-in and the same session', async () => {
   assert.equal(t.db.prepare("SELECT count(*) n FROM auth_identities WHERE provider='google'").get().n, 0);
 });
 
+test('password reauthentication rotates only the current live session after valid proof', async () => {
+  const t = await setup();
+  await registerByEmail(t);
+  t.db.prepare('UPDATE sessions SET issued_at=issued_at-901').run();
+  const old = t.db.prepare('SELECT * FROM sessions').get();
+  const oldCsrf = await t.csrf();
+  const oldCookie = t.jar.get('__Host-tankpulse');
+  const identity = t.db.prepare("SELECT id FROM auth_identities WHERE provider='email'").get();
+  const path = '/api/auth/reauth/password';
+  const good = { identity_id: identity.id, key: await deriveKey(owner, 'correct horse battery') };
+  assert.equal((await t.post(path, good)).status, 403);
+  assert.equal((await t.post(path, { ...good, key: await deriveKey(owner, 'incorrect password') }, true)).status, 401);
+  assert.equal((await t.post(path, { ...good, identity_id: 'foreign' }, true)).status, 403);
+  assert.equal(t.db.prepare('SELECT reauth_at FROM sessions').get().reauth_at, null);
+  assert.equal((await t.post(path, good, true)).status, 200);
+  const current = t.db.prepare('SELECT * FROM sessions').get();
+  assert.equal(current.user_id, old.user_id);
+  assert.equal(current.family, old.family);
+  assert.equal(current.expires_at, old.expires_at);
+  assert.equal(current.issued_at, old.issued_at);
+  assert.ok(current.reauth_at >= old.issued_at + 901);
+  assert.notEqual(current.id_hash, old.id_hash);
+  assert.equal((await (await t.send('/api/auth/me')).json()).recent, true);
+  assert.equal((await t.send(path, { method: 'POST', body: good, cookies: false, headers: {
+    Cookie: '__Host-tankpulse=' + oldCookie, 'X-CSRF-Token': oldCsrf,
+  } })).status, 401);
+});
+
+test('provider reauthentication is bound to the identity and session family, and is one-time', async () => {
+  const t = await setup();
+  await googleFlow(t);
+  t.state.wgAccount = 500;
+  assert.equal(await wgFlow(t, 'link'), 'linked');
+  const google = t.db.prepare("SELECT id FROM auth_identities WHERE provider='google'").get().id;
+  const wg = t.db.prepare("SELECT id FROM auth_identities WHERE provider='wg'").get().id;
+  const googleStart = async () => {
+    const r = await t.post('/api/auth/google/start', { purpose: 'reauth', identity_id: google }, true);
+    assert.equal(r.status, 200);
+    const auth = new URL((await r.json()).url);
+    t.state.nonce = auth.searchParams.get('nonce');
+    return '/api/auth/google/callback?' + new URLSearchParams({ state: auth.searchParams.get('state'), code: 'synthetic-code' });
+  };
+  t.db.prepare('UPDATE sessions SET issued_at=issued_at-901').run();
+  const original = t.db.prepare('SELECT * FROM sessions').get();
+  let callback = await googleStart();
+  t.state.googleClaims = { sub: 'other-identity' };
+  assert.match((await t.send(callback)).headers.get('Location'), /reauth_identity_mismatch$/);
+  t.state.googleClaims = {};
+  assert.match((await t.send(callback)).headers.get('Location'), /expired$/);
+  callback = await googleStart();
+  t.db.prepare("UPDATE sessions SET family='different-session'").run();
+  assert.match((await t.send(callback)).headers.get('Location'), /session_mismatch$/);
+  assert.equal(t.db.prepare('SELECT reauth_at FROM sessions').get().reauth_at, null);
+  const start = await t.post('/api/auth/wg/start', { purpose: 'reauth', identity_id: wg }, true);
+  assert.equal(start.status, 200);
+  const verified = new URL(t.state.redirect);
+  verified.search = new URLSearchParams({ status: 'ok', account_id: '500', access_token: 'a'.repeat(40) });
+  assert.match((await t.send(verified.pathname + verified.search)).headers.get('Location'), /reauthenticated$/);
+  const updated = t.db.prepare('SELECT * FROM sessions').get();
+  assert.equal(updated.user_id, original.user_id);
+  assert.equal(updated.expires_at, original.expires_at);
+  assert.ok(updated.reauth_at > updated.issued_at);
+  assert.equal(userCount(t.db), 1);
+  assert.equal(t.db.prepare('SELECT COUNT(*) n FROM auth_identities').get().n, 2);
+});
+
 test('sessions: list, revoke one, log out everywhere', async () => {
   const t = await setup();
   await registerByEmail(t);
