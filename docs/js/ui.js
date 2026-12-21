@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=mxxvgbjd';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=mxxvn82m';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -115,7 +115,7 @@ const CLS_GLYPH = {
 // --------------------------------------------------------- count-up --------
 
 const FMT = { 0: fmt0, 1: fmt1, 2: fmt2, p: fmtPct, b: fmtBattles };
-const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Number that animates from 0 when countUp() runs over its container. */
 export const num = (v, f = '0') => (v == null || !Number.isFinite(v) ? '—' : `<span data-cv="${v}" data-cf="${f}">${FMT[f](v)}</span>`);

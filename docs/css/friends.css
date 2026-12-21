@@ -8,7 +8,7 @@
 .me-view .friends-panel :is(.friends-actions, .me-error) a { text-decoration: underline; }
 
 /* People */
-.me-view .rows .friends-identity { gap: 2px; overflow-wrap: anywhere; }
+.me-view .friends-identity { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .me-view .rows .friends-actions, .me-view .friends-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
 .me-view .friends-actions a { display: inline-flex; align-items: center; min-height: 44px; }
 .me-view .friends-more { position: relative; }
@@ -17,7 +17,7 @@
 .me-view .friends-more summary .ico { width: 18px; height: 18px; stroke-width: 3; }
 .me-view .friends-more[open] summary { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .2); }
 .me-view .friends-more > div { position: absolute; z-index: 1; inset-inline-end: 0; margin-top: 6px; min-width: 160px; display: grid; padding: 6px; border: 1px solid var(--line2); border-radius: 14px; background: var(--surface-solid); box-shadow: 0 24px 50px -16px rgba(0, 0, 0, .9); }
-.me-view .friends-more > div .btn { justify-content: flex-start; background: transparent; border-color: transparent; }
+.me-view .friends-more > div .btn { min-height: 46px; justify-content: flex-start; background: transparent; border-color: transparent; }
 .me-view .friends-more > div .btn:hover { background: var(--surface3); }
 .me-view .friends-person:has(.friends-more[open]) { position: relative; z-index: 1; }
 
@@ -29,15 +29,28 @@
 .me-view [data-friends-own-code] { justify-self: start; max-width: 100%; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, .22); color: var(--gold); font-size: 20px; overflow-wrap: anywhere; }
 .me-view [data-friends-results]:empty, .me-view [data-friends-alert]:empty { display: none; }
 
-/* Loading */
+/* Loading: a fast answer comes before the skeleton is seen. */
 .me-view .friends-loading { display: grid; gap: 10px; }
-.me-view .friends-loading .sk { height: 52px; }
+.me-view .friends-loading .sk { height: 52px; animation: fade .25s ease .12s backwards; }
+
+/* Motion: friends.js plays what belongs to one change, this is hover, press and the menu. Animations
+   here fill backwards only: a filled transform would put the next row above an open menu. */
+.me-view #friends-tab-panel { position: relative; }
+.me-view .friends-ghost { position: absolute; inset-inline: 17px; z-index: 1; display: flex; align-items: center; gap: 12px; padding-block: 11px; pointer-events: none; }
+.me-view .friends-more[open] > div { animation: drop .2s var(--ease) backwards; }
+.me-view .friends-panel .btn { transition: background .2s, border-color .2s, transform .15s var(--ease), filter .2s, opacity .2s .15s; }
+.me-view .friends-copied .ico { color: var(--good); }
+@media (prefers-reduced-motion: no-preference) {
+  .me-view .friends-person :is(.ava, .r-ico) { transition: transform .3s var(--ease); }
+  .me-view .friends-person:hover :is(.ava, .r-ico) { transform: rotate(-4deg) scale(1.05); }
+}
 
 /* The outcome of an action stays on screen even when the section is taller than the viewport. It stays
    rendered while empty, so screen readers hear the next message. */
 .me-view .friends-feedback:empty { position: absolute; }
 .me-view .friends-feedback:not(:empty), .me-view [data-friends-alert]:not(:empty) { justify-self: center; max-width: 100%; position: sticky; bottom: 12px; z-index: 2; border-radius: 14px; background: var(--surface-solid); }
-.me-view .friends-feedback:not(:empty) { padding: 10px 16px; border: 1px solid var(--line2); box-shadow: 0 20px 50px -16px rgba(0, 0, 0, .9); font-size: 13.5px; pointer-events: none; }
+.me-view .friends-feedback:not(:empty) { padding: 10px 16px; border: 1px solid var(--line2); box-shadow: 0 20px 50px -16px rgba(0, 0, 0, .9); font-size: 13.5px; pointer-events: none; animation: toast-in .35s var(--ease) backwards; }
+.me-view [data-friends-alert]:not(:empty) { animation: toast-in .35s var(--ease) backwards; }
 
 @media (max-width: 760px) {
   .me-view .friends-tabs button { gap: 5px; padding-inline: 7px; }

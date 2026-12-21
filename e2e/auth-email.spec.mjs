@@ -36,6 +36,25 @@ test('sign-in works with the right password and fails neutrally with a wrong one
   expect(await page.evaluate(async () => (await fetch('/api/auth/me')).status)).toBe(200);
 });
 
+test('the message under a sign-in form is unseen while empty and appears with an error', async ({ page }) => {
+  for (const [path, submit] of [['login', 'Увійти'], ['register', 'Надіслати посилання'], ['forgot', 'Надіслати посилання']]) {
+    await page.goto('/#/auth/' + path);
+    const button = page.locator('.auth form').getByRole('button', { name: submit, exact: true });
+    await expect(button).toBeVisible();
+    // Still rendered as a live region, but without a frame, a height or a gap of its own.
+    const note = page.locator('.auth form').getByRole('status');
+    await expect(note).toHaveCount(1);
+    expect((await note.boundingBox()).height).toBe(0);
+    // Only the padding (18px) and the border of the form are below the button.
+    expect(await button.evaluate((last) =>
+      last.form.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom)).toBeLessThan(20);
+  }
+  await loginByEmail(page, EMAIL, 'wrong horse battery');
+  const note = page.locator('.auth form').getByRole('status');
+  await expect(note).toHaveText('Невірна пошта або пароль.');
+  expect((await note.boundingBox()).height).toBeGreaterThan(30);
+});
+
 test('registering a known address again mails a notice and creates no second user', async ({ page, app }) => {
   await registerByEmail(page, app, EMAIL);
   const before = app.mail.length;

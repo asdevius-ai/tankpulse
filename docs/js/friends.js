@@ -1,5 +1,5 @@
-import { call } from './auth.js?v=mxxvgbjd';
-import { esc, fmtDate, icon } from './ui.js?v=mxxvgbjd';
+import { call } from './auth.js?v=mxxvn82m';
+import { esc, fmtDate, icon, reduced } from './ui.js?v=mxxvn82m';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -23,6 +23,15 @@ const statuses = {
   accept: 'Додано в друзі', decline: 'Запит прибрано', cancel: 'Запит скасовано', remove: 'Видалено з друзів',
   block: 'Профіль заблоковано', unblock: 'Профіль розблоковано',
 };
+
+// Motion is started by the change that causes it and plays once. Markup carries no animation of its own,
+// so a node that is only redrawn (a background refresh, a cancelled confirmation) stays still.
+const ease = 'cubic-bezier(.22, 1, .36, 1)';
+const appear = [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }];
+const pop = [{ transform: 'scale(.4)' }, { transform: 'none' }];
+function play(element, frames, duration = 280, delay = 0) {
+  if (element && !reduced()) element.animate(frames, { duration, delay, easing: ease, fill: 'backwards' });
+}
 
 function empty(title, detail = '', action = '') {
   return `<div class="me-empty">${icon('users')}<b>${title}</b>${detail ? `<p>${detail}</p>` : ''}${action}</div>`;
@@ -142,7 +151,7 @@ function renderSettings(settings) {
     </form>`;
 }
 
-export function viewFriends(root, { profile, signal, onSocialChange, renderAvatar }) {
+export function viewFriends(root, { profile, signal, onSocialChange, renderAvatar, reveal }) {
   root.innerHTML = `<section class="me-stack friends-panel" aria-labelledby="friends-heading">
     <div class="me-panel"><div class="me-sec"><h2 id="friends-heading" tabindex="-1">Друзі</h2><button class="btn gold" data-friends-go="find">${icon('search')}Знайти друга</button></div>
       <div class="me-seg friends-tabs" role="tablist" aria-label="Розділи друзів">
@@ -167,6 +176,10 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   let active = 'friends';
   let direction = 'incoming';
   let rows = [];
+  // The list on screen in the order of its rows, null while there is a skeleton or an error instead.
+  let drawn = null;
+  let opened = false;
+  let copied;
   let summary = null;
   let settings = null;
   let search = null;
@@ -182,7 +195,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     element?.focus();
     return document.activeElement === element;
   };
-  const status = (text = '') => { feedback.textContent = text; };
+  const status = (text = '') => {
+    feedback.textContent = '';
+    // Lets the entrance of a repeated message start again.
+    if (text) void feedback.offsetWidth;
+    feedback.textContent = text;
+  };
   const problem = (error) => { alert.innerHTML = error ? failure(errorMessage(error)) : ''; };
 
   function updateTabs() {
@@ -196,8 +214,11 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       if (!counter) return;
       const incoming = key === 'requests';
       const count = incoming ? summary?.incoming : summary?.friends;
+      const text = String(count ?? '');
+      const changed = counter.textContent && text && counter.textContent !== text;
       counter.hidden = count == null || (incoming && !count);
-      counter.textContent = count ?? '';
+      counter.textContent = text;
+      if (changed) play(counter, pop, 350);
       if (count != null) counter.setAttribute('aria-label', `${incoming ? 'Вхідних запитів' : 'Друзів'}: ${count}`);
     });
     panel.setAttribute('aria-labelledby', 'friends-tab-' + active);
@@ -222,7 +243,59 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     }
   }
 
+  // Panels of the section rise once, like in the other tabs; later contents come in with one short move.
+  function mount(html) {
+    drawn = null;
+    panel.innerHTML = html;
+    if (opened) play(panel.firstElementChild, appear);
+    else reveal(root);
+    opened = true;
+  }
+
+  const place = (row) => row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+
+  // The list is already redrawn without the person: this is only a picture of the row, out of reach
+  // of the pointer, the keyboard and screen readers.
+  function leave(row, top) {
+    const ghost = document.createElement('div');
+    ghost.className = 'friends-ghost';
+    ghost.inert = true;
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.style.top = `${top}px`;
+    ghost.append(row.querySelector('.ava, .r-ico'), row.querySelector('.friends-identity'));
+    panel.append(ghost);
+    const drop = () => ghost.remove();
+    ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(24px)' }], { duration: 240, easing: ease, fill: 'forwards' })
+      .finished.then(drop, drop);
+  }
+
+  // Draws the list and animates only the difference: new people come in, missing ones leave, the rest
+  // slide to their new places.
   function showRows(target, list, view) {
+    const before = new Map();
+    if (drawn && !reduced()) {
+      target.querySelectorAll('[data-friends-row]').forEach((row, index) => {
+        before.set(drawn[index].person.public_id, { row, top: place(row) });
+      });
+    }
+    const first = !drawn;
+    const hadRows = Boolean(drawn?.length);
+    drawn = list;
+    drawRows(target, list, view);
+    if (!list.length && (first || hadRows)) play(target.firstElementChild, appear, 280, hadRows ? 120 : 0);
+    let entered = 0;
+    target.querySelectorAll('[data-friends-row]').forEach((row, index) => {
+      const id = list[index].person.public_id;
+      const known = before.get(id);
+      before.delete(id);
+      if (!known) return play(row, appear, 280, Math.min(entered++, 8) * 35);
+      const shift = known.top - place(row);
+      if (Math.abs(shift) > 1) play(row, [{ transform: `translateY(${shift}px)` }, { transform: 'none' }]);
+    });
+    [...before.values()].slice(0, 3).forEach(({ row, top }) => leave(row, top));
+  }
+
+  function drawRows(target, list, view) {
     if (list.length) {
       target.innerHTML = renderRows(list, view, profile, renderAvatar);
     } else if (view === 'search') {
@@ -232,17 +305,21 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     }
     const total = panel.querySelector('[data-friends-total]');
     if (!total) return;
+    const changed = !total.hidden && total.textContent !== String(list.length);
     total.hidden = !list.length;
     total.textContent = list.length;
+    if (changed) play(total, pop, 350);
   }
 
   async function loadList({ quiet = false, focusIndex } = {}) {
     const view = section();
     const version = ++viewVersion;
-    if (!quiet) panel.innerHTML = renderList(active, direction, summary);
     const target = panel.querySelector('[data-friends-list]');
     if (!target) return;
-    if (!quiet) target.innerHTML = loading('Завантажуємо список…');
+    if (!quiet) {
+      drawn = null;
+      target.innerHTML = loading('Завантажуємо список…');
+    }
     const requests = view === 'incoming' || view === 'outgoing';
     // A background refresh never redraws a row the user is acting on.
     const yields = () => quiet && focusIndex == null && (busy || interacting());
@@ -250,7 +327,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       const result = await api(requests ? `friend-requests?direction=${view}` : view);
       if (!live() || version !== viewVersion || view !== section() || yields()) return;
       const fresh = result[requests ? 'requests' : view];
-      if (quiet && focusIndex == null && target.querySelector('li') && JSON.stringify(fresh) === JSON.stringify(rows)) return;
+      if (quiet && focusIndex == null && drawn && JSON.stringify(fresh) === JSON.stringify(drawn)) return;
       const selectedRow = document.activeElement?.closest('[data-friends-row]');
       const focusedIndex = selectedRow?.dataset.friendsRow;
       const focusedId = focusedIndex != null ? rows[Number(focusedIndex)]?.person.public_id : null;
@@ -260,8 +337,11 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       if (nextIndex != null) focus(`[data-friends-row="${nextIndex}"]`) || focus('#friends-heading');
     } catch {
       if (!live() || version !== viewVersion || view !== section() || yields()) return;
+      const changed = !quiet || drawn;
       rows = [];
+      drawn = null;
       target.innerHTML = failure('Не вдалося завантажити список', 'list');
+      if (changed) play(target.firstElementChild, appear);
       if (focusIndex != null) focus('[data-friends-retry="list"]');
     }
   }
@@ -275,6 +355,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       if (!live() || !target.isConnected) return;
       settings = value;
       target.innerHTML = renderSettings(settings);
+      [...target.children].forEach((card, index) => play(card, appear, 280, index * 55));
     } catch {
       if (live() && target.isConnected) target.innerHTML = `<div class="me-panel">${failure('Не вдалося завантажити налаштування', 'settings')}</div>`;
     }
@@ -292,9 +373,10 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (focusTab) focus('#friends-tab-' + active);
     if (key === 'find') {
       search = null;
-      panel.innerHTML = renderSearch();
+      mount(renderSearch());
       void loadSettings();
     } else {
+      mount(renderList(active, direction, summary));
       void loadList();
     }
   }
@@ -312,6 +394,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const csrf = kind === 'code';
     search = { kind, value };
     rows = [];
+    drawn = null;
     problem();
     status();
     target.innerHTML = loading('Шукаємо профіль…');
@@ -346,6 +429,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (!person) return;
     rows[index] = { person: { ...person, relation } };
     showRows(panel.querySelector('[data-friends-results]'), rows, 'search');
+    play(panel.querySelector(`[data-friends-row="${index}"] .friends-actions`), appear);
     focus(`[data-friends-row="${index}"]`);
   }
 
@@ -404,6 +488,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const replacement = markup.content.querySelector(`[data-friends-row="${index}"]`);
     if (!row || !replacement) return;
     row.replaceWith(replacement);
+    play(replacement.querySelector('.friends-actions'), appear, 200);
     (replacement.querySelector('summary') || replacement.querySelector('button') || replacement).focus();
   }
 
@@ -429,6 +514,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
 
   function showRotation(rotating) {
     panel.querySelector('[data-friends-code]').innerHTML = renderCode(settings.friend_code, rotating);
+    play(panel.querySelector('[data-friends-code] .friends-actions'), appear, 200);
     focus(`[data-friends-rotate="${rotating ? 'confirm' : 'ask'}"]`);
   }
 
@@ -436,10 +522,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     problem();
     status();
     setBusy(true);
+    let renewed = false;
     try {
       const result = await api('social/friend-code/rotate', 'POST', {});
       if (!live()) return;
       settings.friend_code = result.friend_code;
+      renewed = true;
       status('Код оновлено');
     } catch (error) {
       if (live()) problem(error);
@@ -447,8 +535,22 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       if (live()) {
         setBusy(false);
         showRotation(false);
+        if (renewed) play(panel.querySelector('[data-friends-own-code]'), appear, 400);
       }
     }
+  }
+
+  // The words are in the status message; the button answers with a tick for a moment.
+  function confirmCopy(button) {
+    const show = (name) => { button.querySelector('.ico').outerHTML = icon(name); };
+    clearTimeout(copied);
+    show('check');
+    button.classList.add('friends-copied');
+    play(button.querySelector('.ico'), pop, 350);
+    copied = setTimeout(() => {
+      show('copy');
+      button.classList.remove('friends-copied');
+    }, 1600);
   }
 
   function onClick(event) {
@@ -466,6 +568,11 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       rows = [];
       status();
       problem();
+      panel.querySelectorAll('[data-friends-direction]').forEach((button) => {
+        const selected = button.dataset.friendsDirection === direction;
+        button.classList.toggle('on', selected);
+        button.setAttribute('aria-pressed', selected);
+      });
       void loadList();
       focus(`[data-friends-direction="${direction}"]`);
       return;
@@ -477,7 +584,9 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       problem();
       status();
       void Promise.resolve().then(() => navigator.clipboard.writeText(settings.friend_code)).then(() => {
-        if (live()) status('Код скопійовано');
+        if (!live()) return;
+        status('Код скопійовано');
+        confirmCopy(trigger);
       }).catch(() => { if (live()) alert.innerHTML = failure('Не вдалося скопіювати код'); });
       return;
     }
@@ -488,12 +597,14 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (!row) return;
     const index = Number(row.dataset.friendsRow);
     if ('friendsBack' in data) return restoreRow(index);
-    if (!action) return;
+    // The second click of a double click may land on what has just taken the place of the first target.
+    if (!action || event.detail > 1) return;
     if (destructive[action] && !data.friendsConfirm) {
       const group = row.querySelector('.friends-actions');
       group.setAttribute('role', 'group');
       group.setAttribute('aria-label', `${destructive[action]} ${cardName(rows[index].person, active === 'blocks')}`);
       group.innerHTML = `<p>${destructive[action]}</p><button class="btn sm danger" data-friends-confirm="${action}">Підтвердити</button><button class="btn sm" data-friends-back>Назад</button>`;
+      play(group, appear, 200);
       row.querySelector('[data-friends-confirm]').focus();
       return;
     }

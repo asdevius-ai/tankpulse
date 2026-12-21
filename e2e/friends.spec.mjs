@@ -691,3 +691,266 @@ test('requests can be closed after the profile name was cleared', async ({ seed,
   await expect(page.locator('.friends-feedback')).toHaveText('Налаштування збережено');
   expect((await apiGet(page, '/api/me/social/settings')).body.request_policy).toBe('nobody');
 });
+
+// --- look and motion (Phase 06.8) -------------------------------------------------------------
+
+// Everything that starts to move inside the profile, both script and stylesheet animations.
+async function recordMotion(page) {
+  await page.addInitScript(() => {
+    const motion = [];
+    const note = (element, frames) => {
+      if (element.closest?.('.me-view')) motion.push({ text: element.textContent.trim(), frames });
+    };
+    const { animate } = Element.prototype;
+    Element.prototype.animate = function (frames, options) {
+      note(this, frames);
+      return animate.call(this, frames, options);
+    };
+    // The skeleton shimmer is the one endless animation of the site.
+    addEventListener('animationstart', (event) => {
+      if (event.animationName !== 'shimmer') note(event.target, event.animationName);
+    }, true);
+    window.takeMotion = () => motion.splice(0);
+  });
+}
+const still = (page) => expect.poll(() => page.locator('.me-view').evaluate((view) =>
+  view.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length)).toBe(0);
+const frames = (page) => page.evaluate(() => new Promise((resolve) => {
+  requestAnimationFrame(() => requestAnimationFrame(resolve));
+}));
+async function backgroundRefresh(page, path = '/api/me/friends') {
+  const answers = [path, '/api/me/social/summary'].map((expected) =>
+    page.waitForResponse((response) => new URL(response.url()).pathname === expected).then((response) => response.finished()));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await Promise.all(answers);
+  await frames(page);
+}
+// Stretches animations, so that a test acts in the middle of one without guessing the time.
+async function slowMotion(page, rate = 0.03) {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Animation.enable');
+  await session.send('Animation.setPlaybackRate', { playbackRate: rate });
+}
+const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+// Keeps the code away from the clipboard of the computer that runs the tests.
+const fakeClipboard = (page) => page.evaluate(() => {
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.copied = text; } } });
+});
+
+// The first player with the others as friends or as senders of incoming requests.
+async function company(seed, open, { friends = [], incoming = [] }) {
+  const { page, user } = await player(seed, open, 'Aster');
+  const others = {};
+  for (const name of [...friends, ...incoming]) {
+    const other = await player(seed, open, name);
+    others[name] = other;
+    expect((await apiSend(other.page, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+    if (friends.includes(name)) {
+      expect((await apiSend(page, 'POST', `/api/me/friend-requests/${other.user.publicId}/accept`, {})).status).toBe(200);
+    }
+  }
+  await recordMotion(page);
+  await page.reload();
+  return { page, user, others };
+}
+
+test('a background refresh moves only what has changed', async ({ seed, open }) => {
+  const { page, user, others } = await company(seed, open, { friends: ['Birch'] });
+  await expect(more(page, 'Birch')).toBeVisible();
+  await still(page);
+  // The section did come in with motion, so the recorder sees it.
+  expect(await page.evaluate(() => window.takeMotion().length)).toBeGreaterThan(0);
+
+  await backgroundRefresh(page);
+  await setHidden(page, true);
+  await setHidden(page, false);
+  await expect(page.locator('.me-view')).toBeVisible();
+  await backgroundRefresh(page);
+  expect(await page.evaluate(() => window.takeMotion())).toEqual([]);
+
+  const { page: c, user: cedar } = await player(seed, open, 'Cedar');
+  expect((await apiSend(c, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+  expect((await apiSend(page, 'POST', `/api/me/friend-requests/${cedar.publicId}/accept`, {})).status).toBe(200);
+  await backgroundRefresh(page);
+  await expect(more(page, 'Cedar')).toBeVisible();
+  await still(page);
+  const entered = (await page.evaluate(() => window.takeMotion())).filter(({ frames: [first] }) => first.opacity === 0);
+  expect(entered).toHaveLength(1);
+  expect(entered[0].text).toContain('Cedar');
+
+  // An empty list stays still too.
+  for (const { page: peer } of [others.Birch, { page: c }]) {
+    expect((await apiSend(peer, 'DELETE', `/api/me/friends/${user.publicId}`)).status).toBe(204);
+  }
+  await backgroundRefresh(page);
+  await expect(page.locator('.friends-panel')).toContainText('Поки немає друзів');
+  await still(page);
+  await page.evaluate(() => window.takeMotion());
+  await backgroundRefresh(page);
+  expect(await page.evaluate(() => window.takeMotion())).toEqual([]);
+});
+
+test('an answered request leaves without holding the next action', async ({ seed, open }) => {
+  const { page } = await company(seed, open, { incoming: ['Birch', 'Cedar'] });
+  await expect(tab(page, 'Запити')).toContainText('2');
+  await still(page);
+  await slowMotion(page);
+  await tab(page, 'Запити').click();
+  await expect(page.locator('.friends-person')).toHaveCount(2);
+  const [gone, stays] = await page.locator('.friends-person b').allTextContents();
+  const accept = action(page, 'Прийняти', gone);
+  // The rows are still coming in: a forced click does not wait for them to settle.
+  expect(await page.locator('.friends-person').first().evaluate((row) => row.getAnimations().length)).toBe(1);
+  await accept.click({ force: true });
+  await expect(page.locator('.friends-feedback')).toHaveText('Додано в друзі');
+  const ghost = page.locator('.friends-ghost');
+  await expect(ghost).toHaveCount(1);
+  await expect(ghost).toContainText(gone);
+  await expect(ghost).toHaveAttribute('aria-hidden', 'true');
+  await expect(ghost.locator('button, summary, a, [tabindex], [id]')).toHaveCount(0);
+  await expect(page.locator('.friends-person')).toHaveCount(1);
+  await expect(page.locator('.friends-person')).toBeFocused();
+  await expect(tab(page, 'Запити')).toContainText('1');
+  await expect(tab(page, 'Запити')).toBeEnabled();
+  expect(await fits(page)).toBe(true);
+  // An immediate refresh neither brings the person back nor takes the focus.
+  await backgroundRefresh(page, '/api/me/friend-requests');
+  await expect(accept).toHaveCount(0);
+  await expect(page.locator('.friends-person')).toBeFocused();
+  await expect(ghost).toHaveCount(1);
+  // The next answer and the next tab do not wait for the picture of the first person.
+  await action(page, 'Відхилити', stays).click({ force: true });
+  await expect(page.locator('.friends-feedback')).toHaveText('Запит прибрано');
+  await tab(page, 'Заблоковані').click({ force: true });
+  await tab(page, 'Знайти').click({ force: true });
+  await tab(page, /^Друзі/).click({ force: true });
+  await expect(more(page, gone)).toBeVisible();
+  await expect(tab(page, /^Друзі/)).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, /^Друзі/)).toBeFocused();
+  await expect(page.locator('.friends-find, .friends-ghost')).toHaveCount(0);
+});
+
+test('a double click answers one person only', async ({ seed, open }) => {
+  const { page } = await company(seed, open, { incoming: ['Birch', 'Cedar'] });
+  await requests(page, 'Вхідні');
+  await expect(page.locator('.friends-person')).toHaveCount(2);
+  await still(page);
+  const first = page.locator('.friends-person').first();
+  const box = await first.getByRole('button', { name: /^Прийняти/ }).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(page.locator('.friends-person')).toHaveCount(1);
+  await still(page);
+  // The other person is now under the pointer and gets the second half of the double click.
+  const next = await first.getByRole('button', { name: /^Прийняти/ }).boundingBox();
+  expect(next).toEqual(box);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(tab(page, 'Запити')).toBeEnabled();
+  expect((await apiGet(page, '/api/me/friend-requests?direction=incoming')).body.requests).toHaveLength(1);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(page.locator('.friends-panel')).toContainText('Немає вхідних запитів');
+  expect((await apiGet(page, '/api/me/friends')).body.friends).toHaveLength(2);
+});
+
+test('focus goes to the next person after one leaves, then to the heading', async ({ seed, open }) => {
+  const { page } = await company(seed, open, { friends: ['Birch', 'Cedar'] });
+  const people = page.locator('.friends-person');
+  await expect(people).toHaveCount(2);
+  const [gone, stays] = await people.locator('b').allTextContents();
+  await more(page, gone).press('Enter');
+  await action(page, 'Видалити', gone).press('Enter');
+  await page.getByRole('button', { name: 'Підтвердити', exact: true }).press('Enter');
+  await expect(people).toHaveCount(1);
+  await expect(people).toBeFocused();
+  await expect(people).toContainText(stays);
+  await still(page);
+  await expect(people).toBeFocused();
+  await more(page, stays).press('Enter');
+  await action(page, 'Видалити', stays).press('Enter');
+  await page.getByRole('button', { name: 'Підтвердити', exact: true }).press('Enter');
+  await expect(page.locator('#friends-heading')).toBeFocused();
+  await expect(page.locator('.friends-ghost')).toHaveCount(0);
+});
+
+test('with reduced motion nothing moves and everything still works', async ({ seed, open }) => {
+  const { page } = await company(seed, open, { friends: ['Birch'], incoming: ['Cedar'] });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await fakeClipboard(page);
+  await expect(more(page, 'Birch')).toBeVisible();
+  await requests(page, 'Вхідні');
+  await action(page, 'Прийняти', 'Cedar').click();
+  await expect(page.locator('.friends-panel')).toContainText('Немає вхідних запитів');
+  await tab(page, /^Друзі/).click();
+  await expect(page.locator('.friends-person')).toHaveCount(2);
+  // Friends made in the same second come in any order, and focus goes to the row that follows.
+  const first = await page.locator('.friends-person b').first().textContent();
+  await more(page, first).click();
+  await action(page, 'Видалити', first).click();
+  await confirm(page);
+  await expect(page.locator('.friends-person')).toHaveCount(1);
+  await expect(page.locator('.friends-person')).toBeFocused();
+  await tab(page, 'Знайти').click();
+  await page.getByRole('button', { name: 'Копіювати', exact: true }).click();
+  await expect(page.locator('.friends-feedback')).toHaveText('Код скопійовано');
+  await page.getByRole('button', { name: 'Новий код', exact: true }).click();
+  await confirm(page);
+  await expect(page.locator('.friends-feedback')).toHaveText('Код оновлено');
+  expect(await page.evaluate(() => window.takeMotion())).toEqual([]);
+  await still(page);
+});
+
+test('copying the code answers on the button and keeps its name and focus', async ({ seed, open }) => {
+  const { page, code } = await player(seed, open, 'Aster');
+  await fakeClipboard(page);
+  await tab(page, 'Знайти').click();
+  const copy = page.getByRole('button', { name: 'Копіювати', exact: true });
+  await copy.click();
+  await expect(copy).toHaveClass(/friends-copied/);
+  await expect(copy).toBeFocused();
+  await expect(page.locator('.friends-feedback')).toHaveText('Код скопійовано');
+  expect(await page.evaluate(() => window.copied) === code).toBe(true);
+  await expect(copy).not.toHaveClass(/friends-copied/);
+  await expect(copy).toBeFocused();
+});
+
+test('every state fits 1440, 390 and 320 px and an open menu is above the next rows', async ({ seed, open }) => {
+  const { page } = await company(seed, open, { friends: ['Birch', 'Cedar', 'Dahlia'], incoming: ['W'.repeat(32)] });
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await tab(page, /^Друзі/).click();
+    await expect(page.locator('.friends-person')).toHaveCount(3);
+    expect(await fits(page), `list at ${width}`).toBe(true);
+    const name = await page.locator('.friends-person b').first().textContent();
+    await more(page, name).click();
+    const item = action(page, 'Заблокувати', name);
+    await expect(item).toBeVisible();
+    await still(page);
+    expect(await item.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), `menu at ${width}`).toBe(true);
+    expect(await fits(page), `menu at ${width}`).toBe(true);
+    await item.click();
+    await expect(page.getByRole('button', { name: 'Підтвердити', exact: true })).toBeFocused();
+    expect(await fits(page), `confirmation at ${width}`).toBe(true);
+    await page.getByRole('button', { name: 'Назад', exact: true }).click();
+    await requests(page, 'Вхідні');
+    await expect(page.locator('.friends-person')).toHaveCount(1);
+    expect(await fits(page), `requests at ${width}`).toBe(true);
+    await requests(page, 'Вихідні');
+    await expect(page.locator('.friends-panel')).toContainText('Немає вихідних запитів');
+    expect(await fits(page), `empty at ${width}`).toBe(true);
+    await search(page, 'Birch');
+    await expect(page.locator('.friends-person')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Новий код', exact: true }).click();
+    expect(await fits(page), `search at ${width}`).toBe(true);
+    await tab(page, 'Заблоковані').click();
+    await expect(page.locator('.friends-panel')).toContainText('Немає заблокованих профілів');
+    expect(await fits(page), `blocks at ${width}`).toBe(true);
+  }
+});
