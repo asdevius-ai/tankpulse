@@ -4,7 +4,7 @@ Phase 04 · IN_REVIEW 2026-12-21. Керування ігровими акаун
 
 [Архітектура](project-docs/USER_SYSTEM_ARCHITECTURE.md) · [БД](project-docs/USER_SYSTEM_DATABASE.md) · [Міграція](project-docs/USER_SYSTEM_MIGRATION.md)
 
-ADR-008 ACCEPTED. Один origin перевірено на ізольованому staging. Production незмінний. Початкове значення раніше невизначених категорій — Private.
+ADR-013 ACCEPTED 2026-12-21: з Phase 05 спершу Playwright E2E і новий порядок завершення фаз з мінімумом ручних перевірок власником, реалізація не розпочата. ADR-008 ACCEPTED. Один origin перевірено на ізольованому staging. Production незмінний. Початкове значення раніше невизначених категорій — Private.
 
 Статуси — PLANNED, IN_PROGRESS, BLOCKED, IN_REVIEW, COMPLETED. Деталі й ризики відкриваються за номером. [Передача](HANDOFF.md) · [Рішення](DECISIONS.md) · [Перевірки](project-docs/TESTING.md).
 

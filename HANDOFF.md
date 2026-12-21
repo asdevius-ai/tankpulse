@@ -3,6 +3,9 @@
 Claude Code · Phase 04 · IN_REVIEW 2026-12-21 · codex/tankpulse-foundation · база a032a2f
 Мета — керування ігровими акаунтами, захист POST /battle для прив’язаних акаунтів, приватність після від’єднання, перевірка на ізольованому staging. Phase 05 не починати.
 
+## Процесне рішення ADR-013 (2026-12-21)
+Власник погодив Playwright E2E з Phase 05 і новий порядок завершення фаз, правила в [AGENTS.md](AGENTS.md), [TESTING](project-docs/TESTING.md#playwright-e2e-з-phase-05), [ADR-013](DECISIONS.md#adr-013). Лише документація, код, залежності, staging і production не змінювались. Phase 05 розпочинати після офіційного закриття Phase 04 і нової команди, першим кроком — інфраструктура E2E, потім функціонал. Push не виконано.
+
 ## Phase 04 — результат
 Реалізовано [міграцію 0004](worker/migrations/0004_game_accounts.sql) (player_state, battlesync_tokens, write_guards, тригери основної гри, прив’язки й від’єднання), [маршрути /api/auth/games/*](worker/src/auth/games.js), перевірку ключа в [POST /battle](worker/src/mod.js), guard опитування в [poll.js](worker/src/poll.js), [UI двох слотів](docs/js/auth.js), [мод 0.4.0](mod/README.md), обмежене опитування staging у [staging/index.js](staging/index.js). Рішення — [ADR-011 і ADR-012](DECISIONS.md#adr-011), [безпека BattleSync](project-docs/BATTLESYNC_SECURITY.md). Перевірки, staging і ручні кроки власника — [TESTING](project-docs/TESTING.md#phase-04).
 
