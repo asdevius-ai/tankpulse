@@ -45,6 +45,18 @@ Staging, CONFIRMED: Worker `tankpulse-phase02-staging` версії `df5dfd19-ed
 
 Результати, CONFIRMED: `node --test tests/*.test.mjs` 114/114, `npx playwright test` 75/75 (69 попередніх і 6 нових у `e2e/battle-page.spec.mjs`: WN8 гравців, 404 `/api/aggregate`, відповідь без `players`, 404 запису напарника, ворожі рядки в іменах і `account_id`, вузька ширина), `node e2e/scripts/scan-artifacts.mjs e2e-results` чисто. Два з нових тестів червоні на коді до виправлень. Staging: Worker d7d19fda-1411-4c11-9a06-bcab5a5022a8 зі збірки c84e184, відкат df5dfd19-ed3d-4caf-a0f0-01d09d82b4f0, SHA-256 збірних файлів збігаються з `docs/`, міграцій немає, D1 не змінювалась. Ручне приймання: F2 PASSED ON LIVE DATA, F1 і F3 NOT TESTABLE ON LIVE DATA (прийняті за E2E), профіль, сторінка танка, 404 сторінки бою й вузька ширина без помилок JS. Не перевірено: сторінка бою з реальним записом, журнал Worker, зображення WG на staging. Деталі — [PHASE05_5_INTEGRATION](PHASE05_5_INTEGRATION.md).
 
+## Phase 06.0 — регресія ізоляції профілів
+
+CONFIRMED на базі `df4dfd4`: у відповіді `/api/auth/me` час `expires_at` містив цифри `961`. Пошук підрядка в серіалізованій відповіді помилково визначив його як чужий ігровий акаунт. [Node CI](https://github.com/asdevius-ai/tankpulse/actions/runs/50860920790) пройшов, [Playwright CI](https://github.com/asdevius-ai/tankpulse/actions/runs/50860920838) — 74/75.
+
+У коміті `a746d4b` тест перевіряє ключі та значення розібраних відповідей. Локальний `/api/auth/me` повертає `expires_at` із суфіксом `961` для чинної сесії. Попередня перевірка в контрольній пробі дала очікуваний хибний збій на цьому часі. Нова дала очікуваний збій, коли у відповідь підставили вкладений `account_id: 961`. Окремий сценарій покриває числові й рядкові ID, ключі об’єктів, елементи масивів, діагностику, нік WG, ідентифікатор провайдера й вкладений JSON подій. Підстановки прибрано перед повним прогоном.
+
+- `node --test tests/*.test.mjs` — 114/114.
+- `npm run test:e2e` — 76/76.
+- `node e2e/scripts/scan-artifacts.mjs e2e-results` — чисто.
+
+GitHub Actions на `a746d4b` — обидва процеси успішні, включно зі скануванням артефактів. [Tests](https://github.com/asdevius-ai/tankpulse/actions/runs/50879056844) · [E2E](https://github.com/asdevius-ai/tankpulse/actions/runs/50879056975).
+
 ## Playwright E2E з Phase 05
 
 Статус — ADR-013 ACCEPTED, інфраструктуру 05.1 розроблено (див. «Phase 05.1» нижче). Список нижче — вимоги. Погоджено 2026-12-21: @playwright/test 1.65.2 точно, Chromium, e2e/, окремий CI-job, локальний HTTPS, синтетичні дані, артефакти лише при помилках на 3 дні, Miniflare/workerd-тести лишаються для того, що node:sqlite не відтворює.
