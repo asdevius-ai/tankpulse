@@ -6,6 +6,7 @@ DROP TRIGGER block_immutable;
 DROP TRIGGER friendship_update_guard;
 DROP TRIGGER friendship_insert_guard;
 DROP TRIGGER friendship_immutable;
+DROP TRIGGER social_invalidate_search_key;
 DROP TRIGGER social_defaults;
 DROP VIEW social_active_friendships;
 DROP TABLE user_blocks;

@@ -73,7 +73,7 @@ export function redirect(location, cookies = []) {
 export const clientIp = (req) => req.headers.get('CF-Connecting-IP') || 'unknown';
 
 export async function readJson(req, max = 4096) {
-  if (!(req.headers.get('Content-Type') || '').startsWith('application/json')) return null;
+  if (req.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return null;
   const text = await req.text();
   if (text.length > max) return null;
   try {

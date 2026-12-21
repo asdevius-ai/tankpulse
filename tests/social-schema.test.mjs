@@ -83,6 +83,16 @@ test('registration creates exactly one settings row with a unique well-formed co
   integrity(db.raw);
 });
 
+test('a profile rename by a pre-0007 writer invalidates the old search key', () => {
+  const db = socialDB();
+  db.exec(`UPDATE user_profiles SET display_name = 'Before' WHERE user_id = 'main';
+    UPDATE user_social_settings SET discoverability = 'search', search_key = 'before' WHERE user_id = 'main';
+    UPDATE user_profiles SET display_name = 'After' WHERE user_id = 'main';`);
+  const { search_key, discoverability } = db.prepare('SELECT search_key, discoverability FROM user_social_settings').get();
+  assert.equal(search_key, null);
+  assert.equal(discoverability, 'search');
+});
+
 test('schema validates pair constraints, state timestamps, settings bounds and unique codes', () => {
   const db = socialDB(2);
   assert.throws(() => pair(db, 'main', 'main'), /CHECK constraint failed/);

@@ -102,6 +102,32 @@ function card(user, name, initials, relation = 'none', avatar = { kind: 'initial
   return { public_id: user.publicId, name, initials, avatar, relation };
 }
 
+test('a block by public id does not grant discovery and card initials are capped', async () => {
+  const t = await setup();
+  const viewer = await seed(t, 'Viewer');
+  const target = await seed(t, 'Target', 'É ß');
+  const { friend_code: code } = (await read(t, target, 'social/settings')).json;
+  const mixedCase = await request(t.env, '/api/me/people/lookup', {
+    method: 'POST', headers: { Cookie: viewer.cookie, Origin: origin, 'X-CSRF-Token': viewer.csrf,
+      'Content-Type': 'Application/JSON; charset=utf-8' }, body: JSON.stringify({ code }),
+  });
+  assert.equal(mixedCase.status, 200);
+  assert.deepEqual(await mixedCase.json(), { person: card(target, 'É ß', 'ÉS') });
+  expect(await put(t, viewer, `blocks/${target.publicId}`), 200, { relation: 'blocked' });
+  expect(await patch(t, target, 'social/settings', { discoverability: 'hidden' }), 200,
+    { discoverability: 'hidden', request_policy: 'everyone', friend_code: code });
+  expect(await lookup(t, viewer, code), 404, { error: 'not_found' });
+  assert.equal((await patch(t, target, 'profile', { display_name: 'Changed', avatar: { kind: 'builtin', id: 8 } }, false)).status, 200);
+  const blocked = await read(t, viewer, 'blocks');
+  assert.equal(blocked.status, 200);
+  assert.equal(blocked.json.blocks.length, 1);
+  assert.deepEqual(blocked.json.blocks[0].person, card(target, null, '?', 'blocked'));
+  suspend(t, target);
+  expect(await remove(t, viewer, `blocks/${target.publicId}`), 204, null);
+  t.db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(target.userId);
+  expect(await read(t, viewer, 'blocks'), 200, { blocks: [] });
+});
+
 test('social settings, normalized exact lookup, code rotation and clearing profile name', async () => {
   const t = await setup();
   const a = await seed(t, 'Alice');
@@ -263,7 +289,7 @@ test('decline, block, deactivation and other refusal causes have the same sender
   expect(await put(t, b, 'blocks/' + a.publicId), 200, { relation: 'blocked' });
   expect(await put(t, a, 'blocks/' + unknown), 404, { error: 'not_found' });
   const blocks = await read(t, b, 'blocks');
-  expect(blocks, 200, { blocks: [{ person: card(a, 'Alice', 'AL', 'blocked'), since: time }] });
+  expect(blocks, 200, { blocks: [{ person: card(a, null, '?', 'blocked'), since: time }] });
   expect(await read(t, a, 'blocks'), 200, { blocks: [] });
   assert.deepEqual(await lookup(t, a, code), cardBeforeBlock);
   assert.deepEqual(await lookup(t, c, code), cardBeforeBlock);

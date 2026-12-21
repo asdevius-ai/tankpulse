@@ -56,6 +56,15 @@ END;
 INSERT INTO user_social_settings(user_id, friend_code, created_at, updated_at)
 SELECT id, upper(hex(randomblob(6))), unixepoch(), unixepoch() FROM users;
 
+-- Old Workers may still edit a profile after a code rollback. A stale key must not keep
+-- that profile searchable under its previous name. Current Workers refresh it in the same batch.
+CREATE TRIGGER social_invalidate_search_key
+AFTER UPDATE OF display_name ON user_profiles
+WHEN OLD.display_name IS NOT NEW.display_name
+BEGIN
+  UPDATE user_social_settings SET search_key = NULL WHERE user_id = NEW.user_id;
+END;
+
 CREATE TRIGGER friendship_immutable
 BEFORE UPDATE ON friendships
 WHEN NEW.user_lo <> OLD.user_lo OR NEW.user_hi <> OLD.user_hi OR NEW.created_at <> OLD.created_at

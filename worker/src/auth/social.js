@@ -7,7 +7,6 @@ const PUBLIC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 const fail = (code, status = 400) => { throw new AuthError(code, status); };
 
 async function json(req, keys) {
-  if (req.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') fail('bad_request');
   const input = await body(req);
   if (Object.keys(input).some((key) => !keys.includes(key))) fail('bad_request');
   return input;
@@ -32,7 +31,7 @@ function card(row) {
   return {
     public_id: row.public_id,
     name: row.display_name,
-    initials: initialsOf(row.display_name),
+    initials: Array.from(initialsOf(row.display_name)).slice(0, 2).join(''),
     avatar: { kind: row.avatar_kind ?? 'initials', id: row.avatar_id },
     relation: row.relation,
   };
@@ -116,10 +115,13 @@ async function friends(req, env, s, _url, _id, softLimit) {
 
 async function blocks(req, env, s, _url, _id, softLimit) {
   softLimit(s.userId);
-  const { results } = await env.DB.prepare(`SELECT ${CARD_FIELDS}, 'blocked' AS relation, b.created_at AS since
-    FROM user_blocks b JOIN users u ON u.id = b.blocked_id AND u.status = 'active' ${PROFILE_JOIN}
+  // A viewer can block by public id alone. An entry must not grant access to the profile.
+  const { results } = await env.DB.prepare(`SELECT u.public_id, b.created_at AS since
+    FROM user_blocks b JOIN users u ON u.id = b.blocked_id AND u.status = 'active'
     WHERE b.blocker_id = ? ORDER BY since DESC, u.public_id`).bind(s.userId).all();
-  return reply(200, { blocks: results.map((row) => ({ person: card(row), since: row.since })) });
+  return reply(200, { blocks: results.map((row) => ({
+    person: card({ public_id: row.public_id, display_name: null, avatar_id: null, relation: 'blocked' }), since: row.since,
+  })) });
 }
 
 // Read the decision, write the audit and make guarded changes in one ordered D1 transaction.
@@ -142,18 +144,19 @@ async function decisionBatch(env, req, s, { context, args, action, auditWhen, wr
   return result.results[0]?.result;
 }
 
-// The external id is resolved inside the decision itself. The target CTE includes only an
-// active counterparty; an unknown, inactive or self id has no target row.
+// Resolve the external id inside the decision. Only removing one's own block may select
+// an inactive counterpart. Unknown and self ids always have no target row.
 const PAIR_CONTEXT = `WITH input AS (
     SELECT ?1 AS actor_id, ?2 AS public_id, ?3 AS at, ?4 AS friends_max,
-      ?5 AS outgoing_max, ?6 AS incoming_max, ?7 AS blocks_max, ?8 AS cooldown
+      ?5 AS outgoing_max, ?6 AS incoming_max, ?7 AS blocks_max, ?8 AS cooldown, ?9 AS allow_inactive
   ), actor AS (
     SELECT u.id, p.display_name FROM input JOIN users u ON u.id = input.actor_id AND u.status = 'active'
     ${PROFILE_JOIN}
   ), target AS (
     SELECT u.id, min(u.id, actor.id) AS lo, max(u.id, actor.id) AS hi,
       settings.discoverability, settings.request_policy
-    FROM input JOIN actor JOIN users u ON u.public_id = input.public_id AND u.status = 'active' AND u.id <> actor.id
+    FROM input JOIN actor JOIN users u ON u.public_id = input.public_id AND u.id <> actor.id
+      AND (u.status = 'active' OR input.allow_inactive)
     LEFT JOIN user_social_settings settings ON settings.user_id = u.id
   ), pair AS (
     SELECT f.* FROM target JOIN friendships f ON f.user_lo = target.lo AND f.user_hi = target.hi
@@ -161,9 +164,9 @@ const PAIR_CONTEXT = `WITH input AS (
     SELECT 1 FROM target JOIN user_blocks b ON b.blocker_id = ?1 AND b.blocked_id = target.id
   )`;
 
-function pairArgs(s, id) {
+function pairArgs(s, id, allowInactive = false) {
   const { friends, outgoing, incoming, blocks, cooldown } = socialLimits();
-  return [s.userId, id, now(), friends, outgoing, incoming, blocks, cooldown];
+  return [s.userId, id, now(), friends, outgoing, incoming, blocks, cooldown, Number(allowInactive)];
 }
 
 function edgeCount(user, status, direction = '') {
@@ -295,7 +298,7 @@ function edgeAction(action) {
       FROM input JOIN actor LEFT JOIN target
     )`;
     const result = await decisionBatch(env, req, s, {
-      context, args: pairArgs(s, id), action: `'${action}'`, auditWhen: `result = 'change'`, writes: [write],
+      context, args: pairArgs(s, id, action === 'unblock'), action: `'${action}'`, auditWhen: `result = 'change'`, writes: [write],
     });
     if (!result) fail('login_required', 401);
     if (!block) return reply(204);
