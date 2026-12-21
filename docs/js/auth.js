@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxfyeep';
-import { avatar, esc, icon, toast } from './ui.js?v=mxxfyeep';
+import { CONFIG } from './config.js?v=mxxh8jg5';
+import { avatar, esc, icon, toast } from './ui.js?v=mxxh8jg5';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -360,27 +360,36 @@ export async function viewAccount(app, section, freshToken = null) {
     return;
   }
   if (!app.isConnected) return;
-  const identities = me.identities.map((i) => `<li><div><b>${esc(PROVIDERS[i.provider])}</b>${i.label === PROVIDERS[i.provider] ? '' : `<span class="muted small">${esc(i.label)}</span>`}</div>
-    ${me.identities.length > 1 ? `<button type="button" class="btn sm danger-t" data-remove="${esc(i.id)}">Видалити</button>` : ''}</li>`).join('');
-  const sessions = me.sessions.map((s) => `<li><div><span><b>${s.current ? 'Цей пристрій' : 'Інший пристрій'}</b>${s.current ? ' <span class="tag good">поточна</span>' : ''}</span>
+  const hasEmail = me.identities.some((i) => i.provider === 'email');
+  const hasPassword = hasEmail;
+  const GLYPH = { email: icon('mail'), wg: icon('tank'), google: '<b class="g-letter">G</b>' };
+  const identities = me.identities.map((i) => `<li><span class="r-ico ${esc(i.provider)}" aria-hidden="true">${GLYPH[i.provider] || icon('user')}</span>
+    <div><span><b>${esc(PROVIDERS[i.provider])}</b>${i.provider === 'email' && hasPassword ? ' <span class="tag">пароль</span>' : ''}</span>
+      <span class="muted small">${i.label === PROVIDERS[i.provider] ? 'Підтверджений вхід' : esc(i.label)}${i.created_at ? ' · додано ' + esc(day(i.created_at)) : ''}</span></div>
+    ${me.identities.length > 1 ? `<button type="button" class="btn sm danger-t" data-remove="${esc(i.id)}">${icon('x')}Видалити</button>` : '<span class="tag gold">єдиний спосіб входу</span>'}</li>`).join('');
+  const sessions = me.sessions.map((s) => `<li class="${s.current ? 'current' : ''}"><span class="r-ico ${s.current ? 'now' : ''}" aria-hidden="true">${icon('monitor')}</span>
+    <div><span><b>${s.current ? 'Цей пристрій' : 'Інший пристрій'}</b>${s.current ? ' <span class="tag good">поточна</span>' : ''}</span>
     <span class="muted small">вхід ${esc(date(s.issued_at))} · активність ${esc(date(s.last_seen_at))}</span></div>
     <button type="button" class="btn sm" data-revoke="${esc(s.family)}">Завершити</button></li>`).join('');
-  const hasEmail = me.identities.some((i) => i.provider === 'email');
   app.innerHTML = section === 'games' ? gamesSection(me, freshToken) : `
-    <section class="me-panel"><div class="me-sec"><h2>Безпека</h2></div>
-      <div class="reauth ${me.recent ? 'ok' : 'old'}">${icon(me.recent ? 'check' : 'lock')}<div><b>${me.recent ? 'Особу підтверджено нещодавно' : 'Підтвердження особи застаріло'}</b>
-        <span class="muted small">${me.recent ? 'Чутливі дії доступні 15 хвилин після входу чи підтвердження.' : 'Чутливі дії (ключі BattleSync, від’єднання, способи входу) попросять підтвердити особу.'}</span></div></div></section>
-    <section class="me-panel"><div class="me-sec"><h2>Способи входу</h2></div><ul class="rows">${identities}</ul>
-      ${providerButtons('link')}
+    <section class="me-panel sec-status ${me.recent ? 'ok' : 'old'}"><div class="reauth ${me.recent ? 'ok' : 'old'}"><span class="r-badge">${icon(me.recent ? 'shield' : 'lock')}</span>
+      <div><h2>Безпека</h2><b>${me.recent ? 'Особу підтверджено нещодавно' : 'Підтвердження особи застаріло'}</b>
+        <span class="muted small">${me.recent ? 'Чутливі дії доступні 15 хвилин після входу чи підтвердження.' : 'Чутливі дії (ключі BattleSync, від’єднання, способи входу) попросять підтвердити особу.'}</span></div>
+      <span class="tag ${me.recent ? 'good' : 'warn'}">${me.recent ? 'активне' : 'потрібне підтвердження'}</span></div>
+      <div class="sec-facts"><div><span class="muted small">Способи входу</span><b>${me.identities.length}</b></div>
+        <div><span class="muted small">Активні сесії</span><b>${me.sessions.length}</b></div>
+        <div><span class="muted small">Ігрові акаунти</span><b>${me.games.length}/2</b></div></div></section>
+    <section class="me-panel"><div class="me-sec"><h2>Способи входу</h2><span class="count">${me.identities.length}</span></div><ul class="rows">${identities}</ul>
+      ${providerButtons('link') ? '<p class="muted small">Додати ще один спосіб входу:</p>' : ''}${providerButtons('link')}
       ${hasEmail ? '' : `<form class="auth-form" data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
         <button type="submit" class="btn gold">Надіслати підтвердження</button><p class="note"></p></form>`}</section>
     ${hasEmail ? `<section class="me-panel"><div class="me-sec"><h2>Зміна пароля</h2></div><form class="auth-form" data-form="password">
       ${field('current', 'Поточний пароль', 'password', 'autocomplete="current-password"')}
       ${passwordFields('new-password')}
       <button type="submit" class="btn gold">Змінити</button><p class="note"></p></form></section>` : ''}
-    <section class="me-panel"><div class="me-sec"><h2>Сесії</h2></div><ul class="rows">${sessions}</ul>
-      <div class="row-btns"><button type="button" class="btn" data-action="logout">Вийти</button>
-      <button type="button" class="btn danger" data-action="logout-all">Вийти з усіх пристроїв</button></div></section>`;
+    <section class="me-panel"><div class="me-sec"><h2>Сесії</h2><span class="count">${me.sessions.length}</span></div><ul class="rows">${sessions}</ul>
+      <div class="row-btns"><button type="button" class="btn" data-action="logout">${icon('back')}Вийти</button>
+      <button type="button" class="btn danger" data-action="logout-all">${icon('x')}Вийти з усіх пристроїв</button></div></section>`;
   let rechecked = false;
   const actionButtons = new Map();
   const protect = (action, execute, confirmation, recent = true) => {

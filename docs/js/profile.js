@@ -1,11 +1,11 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { call, viewAccount } from './auth.js?v=mxxfyeep';
-import { CONFIG } from './config.js?v=mxxfyeep';
-import { rollingWn8, summarize } from './wn8.js?v=mxxfyeep';
+import { call, viewAccount } from './auth.js?v=mxxh8jg5';
+import { CONFIG } from './config.js?v=mxxh8jg5';
+import { rollingWn8, summarize } from './wn8.js?v=mxxh8jg5';
 import {
-  accentFor, ago, bandInfo, esc, fmt0, fmt2, fmtDate, fmtPct, icon, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=mxxfyeep';
+  accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
+} from './ui.js?v=mxxh8jg5';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -38,6 +38,14 @@ const dayShort = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'shor
 const dayShortLocal = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
 const timeShort = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit' });
 const dayLong = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', day: 'numeric', month: 'short' });
+// Staggered entrance for the panels of a section; the site's .rise animation honours prefers-reduced-motion.
+function reveal(container) {
+  container.querySelectorAll(':scope > .me-panel, :scope > form, .me-grid > *, .me-two > .me-panel, .me-two > form, .me-stack > .me-panel').forEach((el, i) => {
+    el.classList.add('rise');
+    el.style.setProperty('--i', Math.min(i, 8));
+  });
+}
+const idx = (i) => `style="--i:${Math.min(i, 12)}"`;
 const route = (section, game) => `#/me/${section}${game ? '/' + game : ''}`;
 const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + new URLSearchParams(params) : ''), { signal });
 const save = (path, body) => call('/api/me/' + path, { method: 'PATCH', body, withCsrf: true });
@@ -91,14 +99,14 @@ function drawStrip(root) {
 // -------------------------------------------------------------------- statistics
 
 const KPI = [
-  ['Бої', (r) => r.battles, fmt0, 0, ''],
-  ['Вінрейт', (r) => pct(r.wins, r.battles), fmtPct, 1, ' п.п.'],
-  ['Сер. шкода', (r) => per(r.damage, r.battles), fmt0, 0, ''],
-  ['Фраги / бій', (r) => per(r.frags, r.battles), fmt2, 2, ''],
-  ['Засвіти / бій', (r) => per(r.spotted, r.battles), fmt2, 2, ''],
-  ['Виживання', (r) => pct(r.survived, r.battles), fmtPct, 1, ' п.п.'],
+  ['Бої', (r) => r.battles, fmt0, 0, '', '0'],
+  ['Вінрейт', (r) => pct(r.wins, r.battles), fmtPct, 1, ' п.п.', 'p'],
+  ['Сер. шкода', (r) => per(r.damage, r.battles), fmt0, 0, '', '0'],
+  ['Фраги / бій', (r) => per(r.frags, r.battles), fmt2, 2, '', '2'],
+  ['Засвіти / бій', (r) => per(r.spotted, r.battles), fmt2, 2, '', '2'],
+  ['Виживання', (r) => pct(r.survived, r.battles), fmtPct, 1, ' п.п.', 'p'],
   ['WN8 за період', (r) => r.wn8, (v) => wn8Html(v, '', 'sm'), 0, ''],
-  ['Сер. досвід', (r) => per(r.xp, r.battles), fmt0, 0, ''],
+  ['Сер. досвід', (r) => per(r.xp, r.battles), fmt0, 0, '', '0'],
 ];
 const number = [new Intl.NumberFormat('uk-UA'), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })];
 
@@ -113,8 +121,8 @@ function delta(current, previous, digits, unit) {
 function kpis(current, expected, previous) {
   const now = summarize(current, expected);
   const before = previous && summarize(previous, expected);
-  return `<div class="me-kpis">${KPI.map(([label, get, format, digits, unit]) => `<div class="me-kpi"><div class="k">${label}</div>
-    <div class="v">${format(get(now))}</div><div class="d">${before ? delta(get(now), get(before), digits, unit) : '<span>за період</span>'}</div></div>`).join('')}</div>`;
+  return `<div class="me-kpis fade">${KPI.map(([label, get, format, digits, unit, code]) => `<div class="me-kpi"><div class="k">${label}</div>
+    <div class="v">${code ? num(get(now), code) : format(get(now))}</div><div class="d">${before ? delta(get(now), get(before), digits, unit) : '<span>за період</span>'}</div></div>`).join('')}</div>`;
 }
 
 function dailySeries(rows, expected) {
@@ -151,12 +159,12 @@ function drawCharts(panel, rows, expected, from, to) {
   const days = Array.from({ length: (last - first) / DAY + 1 }, (_, i) => ({ day: first + i * DAY, count: counts.get(first + i * DAY) ?? 0 }));
   const max = Math.max(1, ...days.map((d) => d.count));
   daily.innerHTML = `<div class="me-daily" role="img" aria-label="${esc(days.map((d) => `${dayShort.format(d.day * 1000)}: ${d.count}`).join(', '))}">
-    ${days.map((d) => `<i style="height:${100 * d.count / max}%" title="${esc(dayShort.format(d.day * 1000))}: ${d.count}"></i>`).join('')}</div>
+    ${days.map((d, i) => `<i style="height:${100 * d.count / max}%;--i:${Math.min(i, 40)}" title="${esc(dayShort.format(d.day * 1000))}: ${d.count}"></i>`).join('')}</div>
     <div class="me-daily-axis"><span>${dayShort.format(first * 1000)}</span><span>${dayShort.format(last * 1000)}</span></div>`;
 }
 
 function recentRows(items, state) {
-  return items.map((b) => `<a class="me-rb-row" href="${route('battles')}">
+  return items.map((b, i) => `<a class="me-rb-row" ${idx(i)} href="${route('battles')}">
     <span class="me-rb-t">${dayShortLocal.format(b.ts * 1000)} ${timeShort.format(b.ts * 1000)}</span>${tankHtml(state.veh, b.tank_id, false)}
     <span class="me-rb-r">${resultHtml(b)}</span><span class="num"><span class="sr-only">Шкода </span>${fmt0(b.damage)}</span>
     ${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</a>`).join('');
@@ -173,7 +181,7 @@ function tankRows(rows, state, key, ascending) {
     battles: (r) => r.battles, wn8: (r) => summarize([r], state.ev).wn8 ?? -1, wr: (r) => pct(r.wins, r.battles),
     dmg: (r) => per(r.damage, r.battles), frags: (r) => per(r.frags, r.battles), surv: (r) => pct(r.survived, r.battles),
   }[key];
-  return rows.slice().sort((a, b) => (ascending ? 1 : -1) * (sort(a) - sort(b))).map((r) => `<tr><th scope="row">${tankHtml(state.veh, r.tank_id, false)}</th>
+  return rows.slice().sort((a, b) => (ascending ? 1 : -1) * (sort(a) - sort(b))).map((r, i) => `<tr ${idx(i)}><th scope="row">${tankHtml(state.veh, r.tank_id, false)}</th>
     <td class="num">${fmt0(r.battles)}</td><td class="num">${wn8Html(summarize([r], state.ev).wn8, '', 'sm')}</td><td class="num">${fmtPct(pct(r.wins, r.battles))}</td>
     <td class="num">${fmt0(per(r.damage, r.battles))}</td><td class="num">${fmt2(per(r.frags, r.battles))}</td><td class="num">${fmtPct(pct(r.survived, r.battles))}</td></tr>`).join('');
 }
@@ -217,6 +225,8 @@ async function statistics(panel, game, state, section, signal) {
           <div class="me-status-row">${syncTag(game)}<span class="muted small">${esc(syncNote(game))}</span></div>
           <a class="btn sm" href="${route('games', id)}">Керувати акаунтами</a></section></div></div>` : `<section class="me-panel"><div class="me-sec"><h2>По танках</h2></div><div data-tanks></div></section>`}`;
   let request = 0;
+  reveal(panel);
+  countUp(panel.querySelector('.me-hero') || panel, 1200);
   const drawRange = () => { panel.querySelector('[data-range-box]').innerHTML = rangeSegment(); };
   async function load() {
     const run = ++request;
@@ -242,10 +252,11 @@ async function statistics(panel, game, state, section, signal) {
         return;
       }
       kpiBox.innerHTML = kpis(current.tanks, state.ev, previous.battles ? previous.tanks : null);
+      countUp(kpiBox, 800);
       drawCharts(panel, current.daily, state.ev, from, to);
       const tanks = current.tanks.slice().sort((a, b) => b.battles - a.battles);
       const top = panel.querySelector('[data-top]');
-      if (top) top.innerHTML = tanks.slice(0, 6).map((r) => `<div class="me-tl-row">${tankHtml(state.veh, r.tank_id, false)}
+      if (top) top.innerHTML = tanks.slice(0, 6).map((r, i) => `<div class="me-tl-row" ${idx(i)}>${tankHtml(state.veh, r.tank_id, false)}
         <span class="muted small num">${fmt0(r.battles)} боїв</span>${wn8Html(summarize([r], state.ev).wn8, '', 'sm')}</div>`).join('');
       const tanksBox = panel.querySelector('[data-tanks]');
       if (tanksBox) {
@@ -285,7 +296,7 @@ async function statistics(panel, game, state, section, signal) {
 
 function battleRows(items, state, lastDay, sorted) {
   let previous = lastDay;
-  const html = items.map((b) => {
+  const html = items.map((b, i) => {
     const day = Math.floor(b.ts / DAY);
     const separator = sorted && day !== previous ? `<div class="me-daysep">${esc(dayLong.format(b.ts * 1000))}</div>` : '';
     previous = day;
@@ -293,7 +304,7 @@ function battleRows(items, state, lastDay, sorted) {
     const source = b.source === 'mod'
       ? `<span class="tag ${verified ? '' : 'warn'}" title="${verified ? 'Дані мода підтверджені Wargaming' : 'Бій від мода ще не підтверджено Wargaming'}">${icon('puzzle')}BattleSync${verified ? '' : ' · перевіряється'}</span>`
       : '<span class="tag">WG API</span>';
-    return `${separator}<article class="me-battle"><div class="c-t">${timeShort.format(b.ts * 1000)}</div><div class="c-k">${tankHtml(state.veh, b.tank_id, false)}</div>
+    return `${separator}<article class="me-battle" ${idx(i)}><div class="c-t">${timeShort.format(b.ts * 1000)}</div><div class="c-k">${tankHtml(state.veh, b.tank_id, false)}</div>
       <div class="c-r">${resultHtml(b)}</div>
       <div class="c-d num"><span class="l">Шкода</span>${fmt0(b.damage)}</div><div class="c-f num"><span class="l">Фраги</span>${fmt0(b.frags)}</div>
       <div class="c-s num"><span class="l">Засвіти</span>${fmt0(b.spotted)}</div><div class="c-x num"><span class="l">Досвід</span>${fmt0(b.xp)}</div>
@@ -344,6 +355,7 @@ async function history(panel, game, state, signal) {
       <span data-segments></span></div>
     <p class="me-status-line" role="status"></p><div data-list></div>
     <div class="me-more"><button type="button" class="btn" data-more hidden>Показати ще</button></div></section>`;
+  reveal(panel);
   const segments = panel.querySelector('[data-segments]');
   const status = panel.querySelector('[role=status]');
   const list = panel.querySelector('[data-list]');
@@ -450,6 +462,7 @@ async function settings(panel, root, signal) {
     `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === level ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('')}</div></div>`).join('')}</div>
       <p class="me-note">${icon('lock')}<span>Зараз усе бачите лише ви: публічних сторінок і списку друзів ще немає. Рівень «Друзі» зберігається й почне діяти разом із друзями. «Публічно» поки недоступне, рейтинги лишаються приватними.</span></p>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
+  reveal(panel);
   panel.querySelectorAll('[data-count]').forEach((counter) => {
     const input = panel.querySelector(`[name=${counter.dataset.count}]`);
     const update = () => { counter.textContent = `${Array.from(input.value).length}/${counter.dataset.max}`; };
@@ -511,13 +524,13 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     };
     const game = games.find((g) => String(g.account_id) === requestedGame) || games.find((g) => g.is_primary) || games[0];
     root.ctx = { profile, games, game, section };
-    root.innerHTML = `<header class="me-strip me-identity"></header>
-      <div class="me-navigation"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
+    root.innerHTML = `<header class="me-strip me-identity rise"></header>
+      <div class="me-navigation rise" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
     `<a href="${route(key, game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span></a>`).join('')}</nav></div>
       <div class="me-content"></div>`;
     drawStrip(root);
     const panel = root.querySelector('.me-content');
-    if (section === 'games' || section === 'security') await viewAccount(panel, section);
+    if (section === 'games' || section === 'security') { await viewAccount(panel, section); reveal(panel); }
     else if (section === 'settings') await settings(panel, root, signal);
     else if (!game) {
       panel.innerHTML = `<section class="me-panel">${empty('tank', 'Прив’яжіть WG-акаунт',
