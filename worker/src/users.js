@@ -1,13 +1,33 @@
+import { profileName, searchKey } from './social-policy.js';
+
 // Internal persistence only. Callers must verify the provider proof and
 // authorize the session user before building a batch. Never pass request JSON.
 function requireValid(value) {
   if (!value) throw new TypeError('Invalid verified identity');
 }
 
+// The nickname of the first linked game becomes the initial profile name (ADR-020). Only the
+// game row inserted by this batch counts, and link_game makes it primary only when the user had
+// no primary: repeats, second games and primary switches never touch the name. The key goes
+// second, because the 0007 trigger clears it on every name change.
+function initialNameStatements(db, userId, gameId, nickname, now) {
+  const name = profileName(nickname);
+  if (name === null) return [];
+  const linked = 'EXISTS (SELECT 1 FROM game_accounts WHERE id=?3 AND user_id=?1 AND is_primary=1)';
+  return [
+    db.prepare(`UPDATE user_profiles SET display_name=?2, updated_at=?4
+      WHERE user_id=?1 AND display_name IS NULL AND ${linked}`).bind(userId, name, gameId, now),
+    db.prepare(`UPDATE user_social_settings SET search_key=?4 WHERE user_id=?1 AND ${linked}
+      AND EXISTS (SELECT 1 FROM user_profiles WHERE user_id=?1 AND display_name=?2)`)
+      .bind(userId, name, gameId, searchKey(name)),
+  ];
+}
+
 function gameStatements(db, userId, proof, now) {
   const { region, accountId, nickname } = proof;
   requireValid(region === 'eu' && Number.isSafeInteger(accountId) && accountId > 0);
   requireValid(typeof nickname === 'string' && nickname.trim() && nickname.length <= 64);
+  const gameId = crypto.randomUUID();
   return [
     db.prepare(`INSERT INTO players(account_id,nickname,added_at) VALUES (?,?,?)
       ON CONFLICT(account_id) DO NOTHING`).bind(accountId, nickname, now),
@@ -18,8 +38,9 @@ function gameStatements(db, userId, proof, now) {
         (SELECT min(column1) FROM (VALUES (1),(2))
           WHERE column1 NOT IN (SELECT slot FROM game_accounts WHERE user_id=?)), ?, ?, ?
       WHERE NOT EXISTS (SELECT 1 FROM game_accounts WHERE user_id=? AND region=? AND account_id=?)`)
-      .bind(crypto.randomUUID(), userId, region, accountId, userId, accountId, now, now,
+      .bind(gameId, userId, region, accountId, userId, accountId, now, now,
         userId, region, accountId),
+    ...initialNameStatements(db, userId, gameId, nickname, now),
   ];
 }
 

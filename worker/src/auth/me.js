@@ -13,7 +13,7 @@ import { body, session } from './request.js';
 import { gameRows, shapeGames } from './games.js';
 import { VISIBLE_PENDING } from '../mod.js';
 import { SUM_COLS, lastNSql, periodSql, totals, visibleBattles, visibleRecords } from '../stats.js';
-import { initialsOf, searchKey } from '../social-policy.js';
+import { initialsOf, profileName, searchKey } from '../social-policy.js';
 import { socialHandler } from './social.js';
 
 export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me/');
@@ -22,7 +22,6 @@ const MAX_PAGE = 100;
 const DEFAULT_PAGE = 50;
 const MAX_LAST_N = 5000;
 const MAX_DAILY_CELLS = 2500;
-const NAME_MAX = 32;
 const BIO_MAX = 280;
 const AVATARS = 16;
 
@@ -78,14 +77,13 @@ async function ownGame(env, userId, accountId) {
 }
 
 // --- text fields ---------------------------------------------------------------------------
-// No markup characters, no control or format characters (zero-width, bidi), NFC. Rendering is
-// still text-only in the client; this keeps hostile content out of storage as well.
+// Rendering is text-only in the client; these rules keep hostile content out of storage as well.
 function displayName(value) {
   if (value === null) return null;
   if (typeof value !== 'string') throw new AuthError('bad_request');
-  const text = value.normalize('NFC').trim();
-  if (!text) return null;
-  if (Array.from(text).length > NAME_MAX || /[\p{C}<>\u2028\u2029]/u.test(text)) throw new AuthError('invalid_display_name');
+  if (!value.trim()) return null;
+  const text = profileName(value);
+  if (text === null) throw new AuthError('invalid_display_name');
   return text;
 }
 

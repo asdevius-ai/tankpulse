@@ -88,7 +88,7 @@ test('profile: defaults, partial update, validation, hostile text never stored',
   const u = await seed(t, 'u', [ACC]);
   const first = await get(t, u, '/api/me/profile');
   assert.equal(first.status, 200);
-  assert.deepEqual(first.json.profile, { display_name: null, name: 'P500', initials: 'P5', bio: '', avatar: { kind: 'initials', id: null },
+  assert.deepEqual(first.json.profile, { display_name: 'P500', name: 'P500', initials: 'P5', bio: '', avatar: { kind: 'initials', id: null },
     primary_game: { region: 'eu', account_id: ACC, nickname: 'P500' }, created_at: first.json.profile.created_at, updated_at: first.json.profile.updated_at });
   const patch = (body, who = u) => call(t, who, '/api/me/profile', { method: 'PATCH', body });
   let r = await patch({ display_name: '  Танкіст Іван  ' });
@@ -141,9 +141,9 @@ test('profile: writes need Origin, CSRF and a session; another user is untouched
   assert.equal((await call(t, u, '/api/me/profile', { method: 'POST', body })).status, 405);
   assert.equal((await call(t, u, '/api/me/profile', { method: 'DELETE' })).status, 405);
   assert.equal((await call(t, u, '/api/me/nothing')).status, 404);
-  assert.equal((await get(t, v, '/api/me/profile')).json.profile.display_name, null);
+  assert.equal((await get(t, v, '/api/me/profile')).json.profile.display_name, 'P501');
   assert.equal((await call(t, u, '/api/me/profile', { method: 'PATCH', body })).status, 200);
-  assert.equal((await get(t, v, '/api/me/profile')).json.profile.display_name, null);
+  assert.equal((await get(t, v, '/api/me/profile')).json.profile.display_name, 'P501');
   assert.equal((await get(t, null, '/api/me/profile')).status, 401);
   // Too many writes.
   let last;

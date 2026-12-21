@@ -31,7 +31,8 @@ test('two profiles and an anonymous visitor see only their own profile, games an
   // Profile edits stay with their owner; markup is refused, quotes are plain text.
   expect((await apiSend(alice.page, 'PATCH', '/api/me/profile', { display_name: 'Alice', bio: 'tank "fan" & more' })).status).toBe(200);
   expect((await apiSend(alice.page, 'PATCH', '/api/me/profile', { bio: '<img src=x onerror=alert(1)>' })).status).toBe(400);
-  expect((await apiGet(bob.page, '/api/me/profile')).body.profile.display_name).toBeNull();
+  // Bob still has the initial name from their own game.
+  expect((await apiGet(bob.page, '/api/me/profile')).body.profile.display_name).toBe('P971');
   expect((await apiGet(alice.page, '/api/me/profile')).body.profile.bio).toBe('tank "fan" & more');
   expect((await apiSend(alice.page, 'PATCH', '/api/me/privacy', { stats: 'public' })).status).toBe(409);
   expect((await apiSend(alice.page, 'PATCH', '/api/me/privacy', { stats: 'friends' })).status).toBe(200);

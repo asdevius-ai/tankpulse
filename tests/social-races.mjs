@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { makeD1, migrations } from './d1-sqlite.mjs';
 import worker from '../worker/src/index.js';
+import { searchKey } from '../worker/src/social-policy.js';
 import { userStore } from '../worker/src/users.js';
 import { issueSession } from '../worker/src/sessions.js';
 
@@ -149,6 +150,33 @@ try {
     assert.equal((await call(a, 'POST', 'people/lookup', { code: before.friend_code })).status, 404);
     assert.equal((await call(a, 'POST', 'people/lookup', { code: rotated.json.friend_code })).json.person.public_id, b.publicId);
   }
+
+  // Linking the first game against a rename and against clearing the name (ADR-020): a chosen name
+  // always wins, and the search key always belongs to the stored name.
+  const seeded = new Set();
+  for (let round = 0; round < 24; round++) {
+    const user = await seed('Link ' + round);
+    assert.equal((await call(user, 'PATCH', 'profile', { display_name: null })).status, 200);
+    const chosen = round % 2 ? null : 'Chosen ' + round;
+    const nickname = 'Nick_' + round;
+    // A rename makes several calls before its write, so the link starts later in every next pair.
+    const linking = async () => {
+      await new Promise((done) => setTimeout(done, (round >> 1) * 15));
+      return DB.batch(store.linkGame(user.userId, { provider: 'wg', region: 'eu', accountId: 9000 + round, nickname }));
+    };
+    const renaming = () => call(user, 'PATCH', 'profile', { display_name: chosen });
+    const [renamed] = await Promise.all([renaming(), linking()]);
+    assert.equal(renamed.status, 200);
+    const { name, key, primary } = await DB.prepare(`SELECT p.display_name AS name, s.search_key AS key,
+        (SELECT account_id FROM game_accounts WHERE user_id = p.user_id AND is_primary = 1) AS "primary"
+      FROM user_profiles p JOIN user_social_settings s USING (user_id) WHERE p.user_id = ?`).bind(user.userId).first();
+    assert.equal(primary, 9000 + round);
+    if (chosen) assert.equal(name, chosen);
+    else assert.ok([null, nickname].includes(name), name);
+    assert.equal(key, searchKey(name));
+    seeded.add(name === nickname ? 'nickname' : name ? 'chosen' : 'cleared');
+  }
+  console.log('Passed: first game link vs rename and vs clearing the name, outcomes seen: ' + [...seeded].sort().join(', '));
 
   async function fill(owner, count, relation) {
     for (let from = 0; from < count; from += 20) {

@@ -4,7 +4,7 @@ import { backup, DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { makeD1 } from './d1-sqlite.mjs';
+import { makeD1, migrations } from './d1-sqlite.mjs';
 import { userStore } from '../worker/src/users.js';
 import worker from '../worker/src/index.js';
 
@@ -14,7 +14,7 @@ const wg = (accountId) => ({ provider: 'wg', region: 'eu', accountId, nickname: 
 
 function setup() {
   const DB = makeD1();
-  DB.raw.exec(migration);
+  for (const { sql } of migrations()) DB.raw.exec(sql);
   const store = userStore({ DB, USER_CORE: 'enabled' });
   async function register(proof) {
     const { userId, statements } = store.registration(proof);
@@ -124,7 +124,12 @@ test('migration preserves tracker rows and HTTP responses, backup restores basel
   await backup(DB.raw, file);
   DB.raw.exec(migration);
   assert.equal(DB.raw.prepare('SELECT count(*) n FROM users').get().n, 0);
-  await DB.batch(userStore({ DB, USER_CORE: 'enabled' }).registration(wg(1)).statements);
+  // Written by hand: the store needs the profile tables of the later migrations.
+  DB.raw.exec(`INSERT INTO users(id,public_id,status,created_at,updated_at) VALUES ('u','p','active',1,1);
+    INSERT INTO game_accounts(id,user_id,region,account_id,slot,tracked_account_id,verified_at,created_at)
+      VALUES ('g','u','eu',1,1,1,1,1);
+    INSERT INTO auth_identities(id,user_id,provider,namespace,subject,verified_at,created_at,wg_account_id)
+      VALUES ('i','u','wg','eu','1',1,1,1)`);
   assert.deepEqual(snapshot(DB.raw), original);
   assert.deepEqual(await responses(DB), before);
   assert.equal(DB.raw.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
