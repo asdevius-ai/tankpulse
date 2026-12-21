@@ -1,6 +1,6 @@
 # Міграція 0005 і епохи володіння (Phase 05.3)
 
-Статус — IN_REVIEW 2026-12-21. Реалізує ADR-014 і ADR-015. Код: [0005_profiles_epochs.sql](../worker/migrations/0005_profiles_epochs.sql), [stats.js](../worker/src/stats.js), [me.js](../worker/src/auth/me.js), правка узгодження в [mod.js](../worker/src/mod.js). Контракти API — [ME_API](ME_API.md). Політика legacy-історії підтверджена власником 2026-12-21 із уточненнями, перша пропозиція — [LEGACY_HISTORY_PROPOSAL](LEGACY_HISTORY_PROPOSAL.md). Staging і production не змінювались, міграція перевірена лише локально (node:sqlite, workerd через Miniflare, `wrangler d1 migrations apply --local` на порожньому `--persist-to`).
+Статус — COMPLETED на рівні розробки 2026-12-21 (власник погодив). Остаточне приймання Phase 05 потребує перевірки на staging: застосування 0005 з резервною копією й bookmark Time Travel, окреме погодження. Реалізує ADR-014 і ADR-015. Код: [0005_profiles_epochs.sql](../worker/migrations/0005_profiles_epochs.sql), [stats.js](../worker/src/stats.js), [me.js](../worker/src/auth/me.js), правка узгодження в [mod.js](../worker/src/mod.js). Контракти API — [ME_API](ME_API.md). Політика legacy-історії підтверджена власником 2026-12-21 із уточненнями, перша пропозиція — [LEGACY_HISTORY_PROPOSAL](LEGACY_HISTORY_PROPOSAL.md). Staging і production не змінювались, міграція перевірена лише локально (node:sqlite, workerd через Miniflare, `wrangler d1 migrations apply --local` на порожньому `--persist-to`).
 
 ## Що робить міграція
 
