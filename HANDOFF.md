@@ -12,7 +12,7 @@ Claude Code · Phase 04 · IN_REVIEW 2026-12-21 · codex/tankpulse-foundation ·
 node --test tests/*.test.mjs 87/87, також із TEST_USER_CORE=1. Python 2.7 три набори. Miniflare user-races з гонками Phase 04 тричі. wrangler d1 migrations apply 0001–0004 на порожньому --persist-to. Google OIDC звірено з документацією.
 
 ## Віддалений стан
-Staging D1 01156683 на 0004, резерв before-0004.sql під LOCALAPPDATA і bookmark Time Travel у [TESTING](project-docs/TESTING.md#staging-phase-04). Staging Worker 20cd3897 без опитування й cron (crons: [], /_poll 404). Тимчасовий cron */5 працював 03:08–03:18 UTC, один тик, 3 виклики WG усього. Secret STAGE_POLL_ACCOUNTS містить одну гру профілю власника, лишається для наступних тестів і діє лише з STAGING_POLL=enabled. Staging D1 містить справжні WG-акаунт, Google sub і пошту власника, не видаляти без його дозволу. Production Worker, D1, Pages і main без змін.
+Staging D1 01156683 на 0004, резерв before-0004.sql під LOCALAPPDATA і bookmark Time Travel у [TESTING](project-docs/TESTING.md#staging-phase-04). **Staging Worker 2ac83ef0 з тимчасовим cron */5 до 11:22 UTC 2026-12-21 (STAGE_POLL_UNTIL), після тесту перерозгорнути без STAGING_POLL і STAGING_CRON та перевірити crons: [] і /_poll 404.** Secret STAGE_POLL_ACCOUNTS — обидві гри профілю власника. Перший cron 03:08–03:18 UTC, один тик. Staging D1 містить справжні WG-акаунт, Google sub і пошту власника, не видаляти без його дозволу. Production Worker, D1, Pages і main без змін.
 
 ## Ризики й технічний борг
 - Перехід production-мода на ключі BattleSync потребує окремого плану сумісності (ADR-011). Production не має 0004.
@@ -25,7 +25,7 @@ Staging D1 01156683 на 0004, резерв before-0004.sql під LOCALAPPDATA 
 - UI-зауваження — у [backlog Phase 05](project-docs/USER_SYSTEM_ROADMAP.md#phase-05).
 
 ## Наступна дія
-Ручна перевірка власником за [TESTING](project-docs/TESTING.md#ручна-перевірка-власником-очікує). Для кроків зі збором агент тимчасово вмикає cron на staging (до 3 год) і після них вимикає. Після підтвердження — закрити Phase 04 як COMPLETED. Phase 05 лише за новою командою.
+Власник пройшов прив’язку двох ігор, зміну основної, паузу й ключ BattleSync. Мод 0.4.0 установлено з резервною копією, config.json вказує на staging ([TESTING](project-docs/TESTING.md#підготовка-тестового-бою)). Далі — тестовий бій, пауза, відкликання ключа, від’єднання. Після тестів вимкнути cron і повернути config.json мода на production. Після підтвердження — закрити Phase 04 як COMPLETED. Phase 05 лише за новою командою.
 
 ## Остання прийнята точка
 2026-12-21 · Claude Code · codex/tankpulse-foundation · Phase 04 · IN_REVIEW · коміти 7e6ed05, 067af3a, 9cb9648, 24dfa3e, 00ea4b5, d2e9f40 і коміт документації. Попередня точка — Phase 03 COMPLETED.
