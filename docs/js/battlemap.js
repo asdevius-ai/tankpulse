@@ -3,8 +3,9 @@
 // shots and hits, with a time slider. Positions are world x/z inside the arena's
 // boundingBox, which the minimap image (img/maps/<map>.webp) covers exactly. Tanks are
 // drawn with the in-game class markers; the map zooms (wheel, pinch, buttons) and pans.
-// Beside it, the battle's timeline follows the replay.
-import { esc, icon, tierRoman } from './ui.js?v=mxwd7s9s';
+// Beside it, the battle's timeline follows the replay. A platoon mate who also runs the
+// mod sent his own record: picking him on the map switches the timeline to his.
+import { esc, icon, placeIndicator, tierRoman } from './ui.js?v=mxwjtmfo';
 
 const VIEW = 1000; // SVG user units across the map
 const ALLY = '#5bd08a';
@@ -86,9 +87,11 @@ function lastSeen(list, t) {
 }
 
 /**
- * @param timeline [{rt, cls, html}] the battle's events, oldest first (the page builds them)
+ * @param timeline [{rt, cls, html}] my events, oldest first (the page builds them)
+ * Returns { seek(rt), setMate(vid, {status: 'loading'|'ok'|'none', timeline}) }: the page
+ * reports each platoon mate's own record as it loads.
  */
-export function battleMap(el, n, { acc, timeline = [] }) {
+export function battleMap(el, n, { acc, timeline: myTimeline = [] }) {
   const meta = n.timeline?.meta || {};
   const geo = meta.map || {};
   const bbox = geo.bbox;
@@ -96,14 +99,46 @@ export function battleMap(el, n, { acc, timeline = [] }) {
   const hasMap = bbox && raw && Object.keys(raw).length;
   const b = n.battle || {};
 
-  const tlHtml = timeline.length
-    ? timeline.map((e, i) => `<button class="bd-ev ${e.cls}" data-i="${i}" title="${hasMap ? 'Показати на карті' : ''}">${e.html}</button>`).join('')
-    : '<div class="muted small bm-tl-empty">Хронології немає: мод не записував цей бій від початку.</div>';
-  const side = `<div class="panel bm-side"><div class="bm-side-h">Хронологія <span class="muted small">мої дії, що сталося зі мною, і хто кого знищив</span></div><div class="bm-tl">${tlHtml}</div></div>`;
+  // Whose timeline is beside the map: mine (pov = null) or a platoon mate's.
+  const mates = new Map(); // vid -> { status, timeline }
+  let pov = null;
+  let timeline = myTimeline;
+  let onTimeline = () => {};
+  const playerOf = (vid) => (n.players || []).find((p) => p.vehicle_id === vid);
+  const side = `<div class="panel bm-side"><div class="bm-side-h"><span>Хронологія <span class="muted small bm-side-sub"></span></span><div class="seg sm bm-who" role="group" aria-label="Чия хронологія" hidden></div></div><div class="bm-tl"></div></div>`;
+  const renderSide = () => {
+    const mate = pov != null ? playerOf(pov) : null;
+    el.querySelector('.bm-side-sub').textContent = mate ? `взводний ${mate.name}: його дії, що сталося з ним, і хто кого знищив` : 'мої дії, що сталося зі мною, і хто кого знищив';
+    const ready = [...mates].filter(([, m]) => m.status === 'ok');
+    const who = el.querySelector('.bm-who');
+    who.hidden = !ready.length;
+    who.innerHTML = ready.length
+      ? `<button data-v="" class="${pov == null ? 'on' : ''}">Моя</button>${ready.map(([vid]) => `<button data-v="${vid}" class="${pov === vid ? 'on' : ''}" title="Хронологія взводного">${esc(playerOf(vid)?.name || '#' + vid)}</button>`).join('')}`
+      : '';
+    who.querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => setPov(btn.dataset.v ? Number(btn.dataset.v) : null)));
+    if (ready.length) requestAnimationFrame(() => placeIndicator(who));
+    el.querySelector('.bm-tl').innerHTML = timeline.length
+      ? timeline.map((e, i) => `<button class="bd-ev ${e.cls}" data-i="${i}" title="${hasMap ? 'Показати на карті' : ''}">${e.html}</button>`).join('')
+      : `<div class="muted small bm-tl-empty">${mate ? 'У хронології взводного немає подій.' : 'Хронології немає: мод не записував цей бій від початку.'}</div>`;
+    onTimeline();
+  };
+  function setPov(vid) {
+    const m = vid != null ? mates.get(vid) : null;
+    if (vid != null && m?.status !== 'ok') return false;
+    pov = vid;
+    timeline = m ? m.timeline : myTimeline;
+    renderSide();
+    return true;
+  }
+  const setMate = (vid, info) => {
+    mates.set(vid, info);
+    if (info.status !== 'loading' || pov === vid) renderSide();
+  };
 
   if (!hasMap) {
     el.innerHTML = `<div class="bm"><div class="panel muted small">Карта є для боїв, записаних модом BattleSync 0.3.0 і новішим. У цьому бою позиції танків ще не записувались.</div>${side}</div>`;
-    return { seek() {} };
+    renderSide();
+    return { seek() {}, setMate };
   }
 
   const [x0, z0, x1, z1] = bbox;
@@ -196,7 +231,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
   const whint = el.querySelector('.bm-whint');
   let whintT = 0;
   const tlBox = el.querySelector('.bm-tl');
-  const tlItems = [...el.querySelectorAll('.bm-tl .bd-ev')];
+  let tlItems = [];
 
   // The image may be missing for a new map: the grid stays on a plain background then.
   svg.querySelector('.bm-img').addEventListener('error', (e) => e.target.remove());
@@ -286,7 +321,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
   let t = end;
   let lastDrawn = null;
   let curEv = -2;
-  const tlRt = timeline.map((e) => e.rt);
+  let tlRt = [];
 
   const tankMarker = (vid, x, y, s, { ghost = false, labels }) => {
     const p = byVid.get(vid);
@@ -294,7 +329,8 @@ export function battleMap(el, n, { acc, timeline = [] }) {
     const [body, cuts] = shapeOf(p?.tank?.class);
     const k = rel === 'me' ? 1.25 : 1;
     const lbl = rel === 'me' ? 'Я' : p?.tank?.short_name || '';
-    return `<g class="bm-tank ${rel}${ghost ? ' ghost' : ''}" data-vid="${vid}" transform="translate(${x} ${y}) scale(${s})"><circle r="14" class="bm-hit"/><g transform="scale(${k})"><path class="body" d="${body}"/>${cuts ? `<path class="cut" d="${cuts}"/>` : ''}</g>${labels && lbl ? `<text class="bm-lbl" x="${rel === 'me' ? 14 : 11}" y="4">${esc(lbl)}</text>` : ''}</g>`;
+    const focus = vid === pov ? ' focus' : '';
+    return `<g class="bm-tank ${rel}${ghost ? ' ghost' : ''}${focus}" data-vid="${vid}" transform="translate(${x} ${y}) scale(${s})"><circle r="14" class="bm-hit"/><g transform="scale(${k})"><path class="body" d="${body}"/>${cuts ? `<path class="cut" d="${cuts}"/>` : ''}</g>${labels && lbl ? `<text class="bm-lbl" x="${rel === 'me' ? 14 : 11}" y="4">${esc(lbl)}</text>` : ''}</g>`;
   };
 
   const draw = () => {
@@ -426,6 +462,14 @@ export function battleMap(el, n, { acc, timeline = [] }) {
     const tk = p.tank || {};
     const me = byVid.get(myVid);
     const squad = p.platoon_id && me?.platoon_id === p.platoon_id && vid !== myVid ? ' · мій взвод' : '';
+    const mate = mates.get(vid);
+    const tlNote = !mate
+      ? ''
+      : mate.status === 'ok'
+        ? `<div class="bm-tip-mate">${icon('clock')}${pov === vid ? 'Його хронологія поруч з картою' : 'Клікни, щоб побачити його хронологію'}</div>`
+        : mate.status === 'loading'
+          ? '<div class="faint small">Шукаємо його запис бою…</div>'
+          : '<div class="faint small">Його хронології немає: у нього не стоїть BattleSync, або цей бій не надіслано.</div>';
     const died = deathAt.get(vid) ?? (p.survived === false ? p.life_time : null);
     const killer = p.killer_vehicle_id && byVid.get(p.killer_vehicle_id);
     const fate = p.survived ? 'вижив' : died != null ? `знищено на ${mmss(died)}${killer ? ` · ${esc(nameOf(p.killer_vehicle_id))}` : ''}` : 'знищено';
@@ -436,6 +480,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
       ${ls ? `<div class="bm-tip-ghost">Зник із засвіту на ${mmss(ls.t)}, тут його бачили востаннє</div>` : ''}
       <div class="bm-tip-s"><span>Урон <b>${n0(p.damage)}</b></span><span>Фраги <b>${n0(p.frags)}</b></span><span>Засвіт <b>${n0(p.spotted)}</b></span><span>Допомога <b>${n0((p.assist_radio || 0) + (p.assist_track || 0) + (p.assist_stun || 0))}</b></span><span>Досвід <b>${n0(p.xp)}</b></span></div>
       <div class="muted">За бій: ${fate}</div>
+      ${tlNote}
       ${pinned && p.account_id ? `<a class="bm-tip-link" href="#/overall/${p.account_id}">${icon('chart')}Загальна статистика гравця</a>` : '<div class="faint small">Клікни, щоб відкрити його статистику</div>'}`;
   };
   let tipVid = null;
@@ -449,7 +494,7 @@ export function battleMap(el, n, { acc, timeline = [] }) {
   const showTip = (g, cx, cy, pinned = false) => {
     const vid = Number(g.dataset.vid);
     const ghost = g.classList.contains('ghost');
-    const key = `${vid}|${ghost}|${pinned}|${ghost ? lastSeen(tracks.get(vid), t)?.t : ''}`;
+    const key = `${vid}|${ghost}|${pinned}|${ghost ? lastSeen(tracks.get(vid), t)?.t : ''}|${mates.get(vid)?.status}|${pov}`;
     if (key !== tipKey || tip.hidden) tip.innerHTML = tipHtml(vid, ghost, pinned);
     tipKey = key;
     tipVid = vid;
@@ -528,10 +573,15 @@ export function battleMap(el, n, { acc, timeline = [] }) {
     pts.delete(e.pointerId);
     if (pts.size < 2) pinchD = 0;
     if (!was || moved || e.type !== 'pointerup') return;
-    // A tap or a click: show the tank under it (touch has no hover), or hide.
+    // A tap or a click: show the tank under it (touch has no hover), or hide. A platoon
+    // mate with his own record also gets his timeline beside the map.
     const g = tankAt(e.clientX, e.clientY);
-    if (g) showTip(g, e.clientX, e.clientY, true);
-    else hideTip();
+    if (g) {
+      const vid = Number(g.dataset.vid);
+      if (vid === myVid && pov != null) setPov(null);
+      else if (mates.get(vid)?.status === 'ok' && pov !== vid) setPov(vid);
+      showTip(g, e.clientX, e.clientY, true);
+    } else hideTip();
   };
   svg.addEventListener('pointerup', up);
   svg.addEventListener('pointercancel', up);
@@ -590,7 +640,15 @@ export function battleMap(el, n, { acc, timeline = [] }) {
       el.querySelectorAll('.bm-speed button').forEach((x) => x.classList.toggle('on', x === btn));
     }),
   );
-  tlItems.forEach((it) => it.addEventListener('click', () => seekTo(timeline[Number(it.dataset.i)].rt)));
+  // The timeline was (re)drawn: new items, keep it in step with the replay.
+  onTimeline = () => {
+    tlItems = [...el.querySelectorAll('.bm-tl .bd-ev')];
+    tlRt = timeline.map((e) => e.rt);
+    curEv = -2;
+    tlItems.forEach((it) => it.addEventListener('click', () => seekTo(timeline[Number(it.dataset.i)].rt)));
+    lastDrawn = null;
+    draw(); // also marks the picked mate on the map
+  };
 
   // Markers are sized in screen pixels: redraw when the map changes size.
   let lastW = 0;
@@ -600,8 +658,10 @@ export function battleMap(el, n, { acc, timeline = [] }) {
     applyView();
   }).observe(stage);
   applyView();
+  renderSide();
 
   return {
+    setMate,
     seek(rt) {
       seekTo(rt);
       stage.scrollIntoView({ behavior: 'smooth', block: 'center' });

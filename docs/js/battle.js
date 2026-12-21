@@ -1,9 +1,9 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; the browser inflates them here.
-import { CONFIG } from './config.js?v=mxwd7s9s';
-import { summarize } from './wn8.js?v=mxwd7s9s';
-import { battleMap } from './battlemap.js?v=mxwd7s9s';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwd7s9s';
+import { CONFIG } from './config.js?v=mxwjtmfo';
+import { summarize } from './wn8.js?v=mxwjtmfo';
+import { battleMap } from './battlemap.js?v=mxwjtmfo';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwjtmfo';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const cache = new Map();
@@ -42,6 +42,7 @@ const DEVICES = {
 const RES = { win: ['win', 'Перемога'], loss: ['loss', 'Поразка'], draw: ['draw', 'Нічия'] };
 
 const mmss = (s) => (s == null || !Number.isFinite(s) ? '—' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`);
+const battlesCount = (n) => `${fmt0(n)} ${n % 10 === 1 && n % 100 !== 11 ? 'бій' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'бої' : 'боїв'}`;
 const signed = (v) => (v > 0 ? `+${fmt0(v)}` : fmt0(v));
 const dev = (n) => DEVICES[n] || n;
 
@@ -55,7 +56,132 @@ function critText(c) {
   return parts.join(', ');
 }
 
-export async function viewBattle({ app, state }, acc, arena, view) {
+// ------------------------------------------------- WN8 of the players -----
+// Left of every name in both teams: tracked players get WN8 over their last 1000
+// recorded battles (one /api/aggregate call for all of them), everyone else WN8 over
+// the whole account (tanks/stats takes one account per call, so a few at a time).
+// Only the number is cached, per account, for the browser session.
+const WN8_LAST = 1000;
+const WN8_TTL = 6 * 3600e3;
+const WN8_PARALLEL = 3;
+let trackedWn8 = null; // { at, promise }
+
+function sessionGet(k, ttl) {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(k));
+    if (s && Date.now() - s.t < ttl) return s;
+  } catch {}
+  return null;
+}
+function sessionSet(k, v) {
+  try {
+    sessionStorage.setItem(k, JSON.stringify({ t: Date.now(), ...v }));
+  } catch {}
+}
+
+/** Calls onValue(account_id, { wn8, title }) for each player as their WN8 arrives. */
+async function loadTeamWn8(ctx, players, onValue) {
+  const { state } = ctx;
+  const tracked = new Set(state.players.map((p) => String(p.account_id)));
+  const ids = [...new Set(players.map((p) => p.account_id).filter(Boolean).map(String))];
+  const mine = ids.filter((id) => tracked.has(id));
+  const others = ids.filter((id) => !tracked.has(id));
+  const failed = (id) => onValue(id, { wn8: null, title: 'Не вдалося завантажити WN8' });
+
+  const recorded = (async () => {
+    if (!mine.length) return;
+    if (!trackedWn8 || Date.now() - trackedWn8.at > 5 * 60e3) {
+      trackedWn8 = { at: Date.now(), promise: ctx.api('/api/aggregate', { n: WN8_LAST }) };
+      trackedWn8.promise.catch(() => (trackedWn8 = null));
+    }
+    let data;
+    try {
+      data = await trackedWn8.promise;
+    } catch {
+      mine.forEach(failed);
+      return;
+    }
+    for (const id of mine) {
+      const p = data.players.find((x) => String(x.account_id) === id);
+      const s = p ? summarize(p.tanks, state.ev) : null;
+      const b = Math.round(p?.battles || 0);
+      onValue(id, { wn8: s?.wn8 ?? null, title: s?.wn8 != null ? `WN8 за останні записані бої (${battlesCount(b)}, не більше ${fmt0(WN8_LAST)})` : 'Немає записаних боїв' });
+    }
+  })();
+
+  const queue = others.slice();
+  const one = async (id) => {
+    const key = `pwn8-${id}`;
+    const hit = sessionGet(key, WN8_TTL);
+    if (hit) return onValue(id, { wn8: hit.wn8, title: hit.title });
+    let d;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        d = await ctx.wg('/tanks/stats/', { account_id: id, extra: 'random', fields: ctx.tankFields });
+        break;
+      } catch {
+        if (attempt >= 1) return failed(id);
+        await new Promise((r) => setTimeout(r, 1200)); // WG limits requests per second
+      }
+    }
+    const rows = (d?.[id] || []).map(ctx.wgTankRow).filter((r) => r.battles > 0);
+    const s = summarize(rows, state.ev);
+    const v = { wn8: s.wn8, title: s.wn8 != null ? `WN8 за весь акаунт (${battlesCount(s.battles)})` : 'Статистика гравця прихована або порожня' };
+    sessionSet(key, v);
+    onValue(id, v);
+  };
+  const worker = async () => {
+    while (queue.length) await one(queue.shift());
+  };
+  await Promise.all([recorded, ...Array.from({ length: Math.min(WN8_PARALLEL, queue.length) }, worker)]);
+}
+
+// ------------------------------------------------------------ timeline -----
+
+/**
+ * The timeline of one player's own record: what he did, what happened to him, and who
+ * destroyed whom (visible kills). `self` words it for me ("Мене знищив") or for a
+ * platoon mate ("Його знищив").
+ */
+function buildTimeline(n, acc, state, self = true) {
+  const players = n.players || [];
+  const byVid = new Map(players.map((p) => [p.vehicle_id, p]));
+  const row = players.find((p) => String(p.account_id) === String(acc));
+  const pov = n.timeline?.meta?.player_vehicle_id ?? row?.vehicle_id;
+  const team = row?.team ?? n.battle?.team;
+  const ev = n.timeline?.events || [];
+  const who = (vid) => {
+    const p = byVid.get(vid);
+    return p ? `<b>${esc(p.tank?.short_name || '?')}</b> <span class="muted">${esc(p.name)}</span>` : '<span class="muted">невідомий танк</span>';
+  };
+  const crit = new Set(ev.filter((e) => e.type === 'PLAYER_DAMAGED_DEVICE_ENEMY').map((e) => `${e.rt}|${e.target}`));
+  const lines = [];
+  for (const e of ev) {
+    if (e.rt == null || e.rt < 0) continue;
+    if (e.e === 'feedback') {
+      const t = who(e.target);
+      if (e.type === 'PLAYER_DAMAGED_HP_ENEMY') lines.push([e.rt, 'hit', `Урон <b>${fmt0(e.damage)}</b> по ${t}${crit.has(`${e.rt}|${e.target}`) ? ' + крит' : ''}`]);
+      else if (e.type === 'PLAYER_KILLED_ENEMY') lines.push([e.rt, 'kill', `Знищив ${t}`]);
+      else if (e.type === 'PLAYER_ASSIST_TO_KILL_ENEMY') lines.push([e.rt, 'assist', `Допомога у знищенні ${t}`]);
+      else if (e.type === 'PLAYER_SPOTTED_ENEMY') lines.push([e.rt, 'spot', `Засвітив ${t}`]);
+      else if (e.type === 'PLAYER_USED_ARMOR') lines.push([e.rt, 'block', `Заблокував <b>${fmt0(e.damage)}</b> від ${t}`]);
+      else if (e.type === 'ENEMY_DAMAGED_HP_PLAYER') lines.push([e.rt, 'recv', `Отримав <b>${fmt0(e.damage)}</b> від ${t}`]);
+      else if (e.type === 'ENEMY_DAMAGED_DEVICE_PLAYER') lines.push([e.rt, 'recv', `Крит від ${t}`]);
+    } else if (e.e === 'kill') {
+      if (e.victim === pov) lines.push([e.rt, 'dead', e.killer && e.killer !== pov ? `${self ? 'Мене' : 'Його'} знищив ${who(e.killer)}` : 'Танк знищено']);
+      else if (e.killer !== pov) {
+        const side = byVid.get(e.victim)?.team === team ? 'ally' : 'enemy';
+        lines.push([e.rt, `other ${side}`, e.killer && byVid.has(e.killer) ? `${who(e.killer)} знищив ${who(e.victim)}` : `Знищено ${who(e.victim)}`]);
+      }
+    }
+  }
+  lines.sort((x, y) => x[0] - y[0]);
+  const ICON = { hit: 'flame', kill: 'cross', assist: 'users', spot: 'eye', block: 'layers', recv: 'heart', dead: 'cross' };
+  return lines.map(([rt, k, html]) => ({ rt, cls: k, html: `<span class="bd-t">${mmss(rt)}</span>${icon(ICON[k] || 'cross')}<span>${html}</span>` }));
+}
+
+export async function viewBattle(ctx, acc, arena, view) {
+  const { app, state } = ctx;
   const owner = state.players.find((x) => String(x.account_id) === String(acc));
   const back = `<a class="crumb rise" href="#/player/${esc(acc)}">${icon('back')}${esc(owner?.nickname || 'Гравець')}</a>`;
   app.innerHTML = `${back}<div class="sk" style="height:120px;border-radius:18px"></div><div class="sk" style="height:300px;border-radius:18px;margin-top:14px"></div>`;
@@ -74,16 +200,10 @@ export async function viewBattle({ app, state }, acc, arena, view) {
   const me = n.me;
   const myTeam = b.team;
   const players = n.players || [];
-  const byVid = new Map(players.map((p) => [p.vehicle_id, p]));
   const myRow = players.find((p) => String(p.account_id) === String(acc));
-  const myVid = n.timeline?.meta?.player_vehicle_id ?? myRow?.vehicle_id;
   const [resCls, resLabel] = RES[b.result] || ['draw', b.result || '—'];
 
   const tankCell = (t) => (t && state.veh[t.tank_id] ? tankHtml(state.veh, t.tank_id) : `<span class="tank"><span class="tier-b">${tierRoman(t?.tier) || '?'}</span><span class="tn">${esc(t?.short_name || t?.user_name || '?')}</span></span>`);
-  const who = (vid) => {
-    const p = byVid.get(vid);
-    return p ? `<b>${esc(p.tank?.short_name || '?')}</b> <span class="muted">${esc(p.name)}</span>` : '<span class="muted">невідомий танк</span>';
-  };
 
   // WN8 of this one battle, like the history table does.
   const one = {
@@ -160,6 +280,12 @@ export async function viewBattle({ app, state }, acc, arena, view) {
   const platoons = new Map();
   for (const p of players) if (p.platoon_id != null) platoons.set(p.platoon_id, (platoons.get(p.platoon_id) || 0) + 1);
   const platoonNo = new Map([...platoons.keys()].map((id, i) => [id, i + 1]));
+  // WN8 left of the name: filled in as it arrives (a re-sort keeps the values).
+  const pwn8 = new Map();
+  const pwn8Html = (id) => {
+    const v = pwn8.get(String(id));
+    return v ? wn8Html(v.wn8, v.title, 'sm') : '<span class="wn8 none sm bd-wait" title="Завантажуємо WN8…">…</span>';
+  };
   const teamCols = [
     {
       key: 'name',
@@ -169,7 +295,8 @@ export async function viewBattle({ app, state }, acc, arena, view) {
       html: (p) => {
         const nm = p.account_id ? `<a class="cell-player" href="#/overall/${p.account_id}" title="Загальна статистика гравця">${avatar(p.name, 'sm')}${esc(p.name)}</a>` : `<span class="bd-name">${esc(p.name)}</span>`;
         const pl = p.platoon_id != null ? ` <span class="tag" title="Взвод">взвод ${platoonNo.get(p.platoon_id)}</span>` : '';
-        return `${nm}${p.clan ? ` <span class="faint small">[${esc(p.clan)}]</span>` : ''}${pl}`;
+        const w = p.account_id ? `<span class="bd-pw8" data-acc="${esc(p.account_id)}">${pwn8Html(p.account_id)}</span>` : '<span class="bd-pw8"></span>';
+        return `<span class="bd-pname">${w}${nm}${p.clan ? ` <span class="faint small">[${esc(p.clan)}]</span>` : ''}${pl}</span>`;
       },
     },
     { key: 'tank', label: 'Танк', sort: (p) => p.tank?.tier || 0, html: (p) => tankCell(p.tank) },
@@ -185,32 +312,24 @@ export async function viewBattle({ app, state }, acc, arena, view) {
   sortableTable(app.querySelector('#bd-t1'), teamCols, players.filter((p) => p.team === myTeam), { sortKey: 'xp', rowClass: (p) => (isMe(p) ? 'me' : '') });
   sortableTable(app.querySelector('#bd-t2'), teamCols, players.filter((p) => p.team !== myTeam), { sortKey: 'xp' });
 
-  // Timeline: what I did, what happened to me, and who destroyed whom (visible kills).
-  const crit = new Set(ev.filter((e) => e.type === 'PLAYER_DAMAGED_DEVICE_ENEMY').map((e) => `${e.rt}|${e.target}`));
-  const lines = [];
-  for (const e of ev) {
-    if (e.rt == null || e.rt < 0) continue;
-    if (e.e === 'feedback') {
-      const t = who(e.target);
-      if (e.type === 'PLAYER_DAMAGED_HP_ENEMY') lines.push([e.rt, 'hit', `Урон <b>${fmt0(e.damage)}</b> по ${t}${crit.has(`${e.rt}|${e.target}`) ? ' + крит' : ''}`]);
-      else if (e.type === 'PLAYER_KILLED_ENEMY') lines.push([e.rt, 'kill', `Знищив ${t}`]);
-      else if (e.type === 'PLAYER_ASSIST_TO_KILL_ENEMY') lines.push([e.rt, 'assist', `Допомога у знищенні ${t}`]);
-      else if (e.type === 'PLAYER_SPOTTED_ENEMY') lines.push([e.rt, 'spot', `Засвітив ${t}`]);
-      else if (e.type === 'PLAYER_USED_ARMOR') lines.push([e.rt, 'block', `Заблокував <b>${fmt0(e.damage)}</b> від ${t}`]);
-      else if (e.type === 'ENEMY_DAMAGED_HP_PLAYER') lines.push([e.rt, 'recv', `Отримав <b>${fmt0(e.damage)}</b> від ${t}`]);
-      else if (e.type === 'ENEMY_DAMAGED_DEVICE_PLAYER') lines.push([e.rt, 'recv', `Крит від ${t}`]);
-    } else if (e.e === 'kill') {
-      if (e.victim === myVid) lines.push([e.rt, 'dead', e.killer && e.killer !== myVid ? `Мене знищив ${who(e.killer)}` : 'Танк знищено']);
-      else if (e.killer !== myVid) {
-        const side = byVid.get(e.victim)?.team === myTeam ? 'ally' : 'enemy';
-        lines.push([e.rt, `other ${side}`, e.killer && byVid.has(e.killer) ? `${who(e.killer)} знищив ${who(e.victim)}` : `Знищено ${who(e.victim)}`]);
-      }
-    }
+  loadTeamWn8(ctx, players, (id, v) => {
+    if (view !== state.view) return;
+    pwn8.set(String(id), v);
+    app.querySelectorAll(`.bd-pw8[data-acc="${id}"]`).forEach((el) => (el.innerHTML = pwn8Html(id)));
+  }).catch(() => {});
+
+  // The map with my timeline beside it. A platoon mate who also runs BattleSync sent his
+  // own record of this battle: picking him on the map shows his timeline.
+  const map = battleMap(app.querySelector('#bd-map'), n, { acc, timeline: buildTimeline(n, acc, state) });
+  const myPlatoon = myRow?.platoon_id;
+  if (myPlatoon == null) return;
+  for (const p of players) {
+    if (p.platoon_id !== myPlatoon || !p.account_id || isMe(p)) continue;
+    map.setMate(p.vehicle_id, { status: 'loading' });
+    loadBattle(p.account_id, arena)
+      .then((m) => view === state.view && map.setMate(p.vehicle_id, { status: 'ok', timeline: buildTimeline(m, p.account_id, state, false) }))
+      .catch(() => view === state.view && map.setMate(p.vehicle_id, { status: 'none' }));
   }
-  lines.sort((x, y) => x[0] - y[0]);
-  const ICON = { hit: 'flame', kill: 'cross', assist: 'users', spot: 'eye', block: 'layers', recv: 'heart', dead: 'cross' };
-  const timeline = lines.map(([rt, k, html]) => ({ rt, cls: k, html: `<span class="bd-t">${mmss(rt)}</span>${icon(ICON[k] || 'cross')}<span>${html}</span>` }));
-  battleMap(app.querySelector('#bd-map'), n, { acc, timeline });
 }
 
 function economyHtml(sc) {

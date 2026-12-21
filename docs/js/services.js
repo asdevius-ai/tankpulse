@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=mxwd7s9s';
+import { summarize } from './wn8.js?v=mxwjtmfo';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, vehKind, wn8Html,
-} from './ui.js?v=mxwd7s9s';
+} from './ui.js?v=mxwjtmfo';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -790,11 +790,12 @@ export async function viewPm(view) {
 
 // --------------------------------------------------------- tank page -------
 
-/** Small tank pictures for a list of ids (one WG call, cached for a week). */
+/** Whole-tank pictures (160×100) for a list of ids (one WG call, cached for a week).
+ * small_icon is a 124×31 strip cut from the picture, so the tank looks cropped. */
 const tankIcons = (ids) =>
-  cached(`ticons-${ids.join(',')}`, 7 * 86400e3, async () => {
-    const d = await ctx.wg('/encyclopedia/vehicles/', { tank_id: ids.join(','), fields: 'images.small_icon' });
-    return Object.fromEntries(ids.map((id) => [id, d?.[id]?.images?.small_icon?.replace(/^http:/, 'https:') || null]));
+  cached(`ticons2-${ids.join(',')}`, 7 * 86400e3, async () => {
+    const d = await ctx.wg('/encyclopedia/vehicles/', { tank_id: ids.join(','), fields: 'images.big_icon' });
+    return Object.fromEntries(ids.map((id) => [id, d?.[id]?.images?.big_icon?.replace(/^http:/, 'https:') || null]));
   });
 
 const kindTags = (k) =>
