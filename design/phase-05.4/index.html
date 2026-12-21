@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>TankPulse · Phase 05.4 · візуальні концепції профілю (синтетичні дані)</title>
+  <link rel="stylesheet" href="shared/base.css">
+  <style>
+    main { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; display: grid; gap: 26px; }
+    h1 { font-size: 28px; } h2 { font-size: 18px; margin-bottom: 10px; }
+    .lead { color: var(--muted); max-width: 760px; margin-top: 8px; }
+    .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .cc { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); align-content: start; }
+    .cc img { width: 100%; height: 230px; object-fit: cover; object-position: top; border-radius: 10px; border: 1px solid var(--line); }
+    .cc .m { display: grid; grid-template-columns: 1fr 90px; gap: 10px; align-items: start; } .cc .m img { height: 230px; }
+    .cc h3 { font-size: 17px; } .cc p { color: var(--muted); font-size: 13.5px; }
+    .links { display: flex; flex-wrap: wrap; gap: 6px; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; } th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; } th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
+    td a { margin-right: 10px; font-weight: 600; }
+    @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="protobar"><span class="pb-t"><b>PHASE 05.4</b> візуальні концепції персонального профілю</span><span class="synth">СИНТЕТИЧНІ ДАНІ</span></div>
+  <main>
+    <header>
+      <h1>Персональний центр гравця TankPulse</h1>
+      <p class="lead">Три прототипи на однакових синтетичних даних. Це макети поза робочим frontend: нічого не підключено до Worker, D1 чи Wargaming, усі числа вигадані (WN8 порахований справжньою формулою з вигаданих боїв). Кнопки діють лише в пам’яті сторінки. У кожному прототипі зверху є перемикач «Стан» для 10 сценаріїв. Відкривається подвійним кліком, без сервера.</p>
+    </header>
+    <section class="cards">
+      <article class="cc"><h3>A · Player Dashboard</h3><p>Статистика й динаміка на першому плані: смуга ідентичності, вкладки-підкреслення, KPI з порівнянням із попереднім періодом, графік WN8.</p>
+        <div class="m"><img src="shots/a/overview.jpg" alt="A, desktop"><img src="shots/a/overview-mobile.jpg" alt="A, mobile"></div>
+        <div class="links"><a class="btn gold" href="a.html">Відкрити A</a><a class="btn" href="a.html#/battles">Історія</a><a class="btn" href="a.html#/games">Акаунти</a></div></article>
+      <article class="cc"><h3>B · Player Hub</h3><p>Ідентичність гравця: постійна картка з WG-слотами, бічна навігація, картки замість таблиць, місце для соціального шару.</p>
+        <div class="m"><img src="shots/b/overview.jpg" alt="B, desktop"><img src="shots/b/overview-mobile.jpg" alt="B, mobile"></div>
+        <div class="links"><a class="btn gold" href="b.html">Відкрити B</a><a class="btn" href="b.html#/battles">Історія</a><a class="btn" href="b.html#/games">Акаунти</a></div></article>
+      <article class="cc"><h3>C · Analytics Pro</h3><p>Компактний професійний вигляд: сайдбар із групами, один рядок фільтрів, смуга KPI зі спарклайнами, щільні таблиці.</p>
+        <div class="m"><img src="shots/c/overview.jpg" alt="C, desktop"><img src="shots/c/overview-mobile.jpg" alt="C, mobile"></div>
+        <div class="links"><a class="btn gold" href="c.html">Відкрити C</a><a class="btn" href="c.html#/battles">Історія</a><a class="btn" href="c.html#/games">Акаунти</a></div></article>
+    </section>
+    <section>
+      <h2>Стани інтерфейсу</h2>
+      <table><thead><tr><th>Стан</th><th>A</th><th>B</th><th>C</th></tr></thead><tbody id="st"></tbody></table>
+    </section>
+  </main>
+  <script src="shared/data.js"></script>
+  <script>
+    const S = { two: ['Два акаунти, активний збір', 'overview'], one: ['Один акаунт', 'overview'], new: ['Новий користувач без WG-акаунта', 'overview'], nohistory: ['Акаунт без історії боїв', 'overview'],
+      paused: ['Збір на паузі', 'overview'], nokey: ['BattleSync без ключа', 'games'], empty: ['Порожній результат фільтра', 'battles'], error: ['Помилка завантаження', 'overview'],
+      loading: ['Завантаження', 'overview'], reauth: ['Прострочена повторна автентифікація', 'security'] };
+    document.getElementById('st').innerHTML = Object.entries(S).map(([k, [t, v]]) => `<tr><td>${t}</td>${['a', 'b', 'c'].map((c) => `<td><a href="${c}.html?state=${k}#/${v}">відкрити</a><a href="shots/${c}/states/${k}.jpg">знімок</a></td>`).join('')}</tr>`).join('');
+  </script>
+</body>
+</html>
