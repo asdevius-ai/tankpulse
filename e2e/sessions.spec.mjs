@@ -79,7 +79,8 @@ test('an extra sign-in method is linked from the account page', async ({ app, se
   await a.page.getByRole('button', { name: 'Wargaming (EU)', exact: true }).first().click();
   await a.page.waitForURL(/#\/auth\/result\//);
   await expect(note(a.page)).toHaveText('Спосіб входу додано до профілю.');
-  await a.page.getByRole('link', { name: 'До акаунта' }).click();
+  await a.page.getByRole('link', { name: 'До профілю' }).click();
+  await a.page.getByRole('link', { name: 'Безпека' }).click();
   const methods = a.page.locator('section', { has: a.page.getByRole('heading', { name: 'Способи входу' }) }).locator('li');
   await expect(methods).toHaveCount(2);
   expect(count(app, 'SELECT count(*) n FROM auth_identities')).toBe(2);
@@ -102,10 +103,10 @@ test('a method can be removed, the last one cannot', async ({ app, seed, open })
   await methods.filter({ hasText: 'Wargaming' }).getByRole('button', { name: 'Видалити' }).click();
   await expect(methods).toHaveCount(1);
   expect(count(app, 'SELECT count(*) n FROM auth_identities')).toBe(1);
-  // Known UX defect (Phase 05.7): the button is still offered for the last method. The server
-  // refuses; this test pins the refusal, not the button.
-  await methods.getByRole('button', { name: 'Видалити' }).click();
-  await expect(toast(a.page)).toHaveText('Не можна видалити останній спосіб входу.');
+  await expect(methods.getByRole('button', { name: 'Видалити' })).toHaveCount(0);
+  const identity = app.db.prepare('SELECT id FROM auth_identities').get();
+  const rejected = await apiPost(a.page, '/api/auth/identities/remove', { id: identity.id });
+  expect([rejected.status, rejected.body.error]).toEqual([409, 'last_login']);
   expect(count(app, 'SELECT count(*) n FROM auth_identities')).toBe(1);
   expect((await me(a.page)).status).toBe(200);
 });
@@ -131,25 +132,23 @@ test('an identity of another user cannot be linked, and nothing is merged', asyn
   expect(count(app, 'SELECT count(DISTINCT user_id) n FROM auth_identities')).toBe(2);
 });
 
-test('sensitive actions need a sign-in newer than 15 minutes', async ({ app, seed, open }) => {
-  const user = await seed({ google: 'g-owner', wgLogin: 730 });
-  const a = await open(user);
-  await a.page.goto('/#/account');
-  const methods = a.page.locator('section', { has: a.page.getByRole('heading', { name: 'Способи входу' }) }).locator('li');
+test('an expired confirmation needs a linked provider and explicit confirmation', async ({ app, seed, open }) => {
+  const a = await open(await seed({ google: 'g-owner', wgLogin: 730 }));
   age.signIn(app, RECENT_PLUS);
-  await a.page.reload();
-  await expect(a.page.getByText('Щоб додати чи видалити спосіб входу, увійдіть знову')).toBeVisible();
-  await methods.filter({ hasText: 'Wargaming' }).getByRole('button', { name: 'Видалити' }).click();
-  await expect(toast(a.page)).toContainText('Для цієї дії увійдіть знову');
-  expect(count(app, 'SELECT count(*) n FROM auth_identities')).toBe(2);
-  // The same rule at the API, not only in the page.
-  const direct = await apiPost(a.page, '/api/auth/games/tokens/create', { region: 'eu', account_id: 730 });
-  expect([direct.status, direct.body.error]).toEqual([401, 'reauth_required']);
-  // Today the only way back is to sign in again (the Phase 05 reauth flow replaces this).
-  await a.page.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await viaProvider(a.page, app, 'google', { sub: 'g-owner' });
-  await expect(note(a.page)).toHaveText('Ви увійшли.');
-  await a.page.goto('/#/account');
-  await methods.filter({ hasText: 'Wargaming' }).getByRole('button', { name: 'Видалити' }).click();
+  await a.page.goto('/#/me/security');
+  const methods = a.page.locator('section', { has: a.page.getByRole('heading', { name: 'Способи входу' }) }).locator('li');
+  const remove = methods.filter({ hasText: 'Wargaming' }).getByRole('button', { name: 'Видалити' });
+  const denied = await apiPost(a.page, '/api/auth/games/tokens/create', { region: 'eu', account_id: 730 });
+  expect([denied.status, denied.body.error]).toEqual([401, 'reauth_required']);
+  await remove.click();
+  const dialog = a.page.getByRole('dialog', { name: 'Підтвердьте особу' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Скасувати' }).click();
+  await expect(methods).toHaveCount(2);
+  app.state.googleClaims = { sub: 'g-owner' };
+  await remove.click();
+  await dialog.getByRole('button', { name: 'Google', exact: true }).click();
   await expect(methods).toHaveCount(1);
+  expect(a.context.dialogs.at(-1)).toContain('Видалити цей спосіб входу?');
+  expect(count(app, 'SELECT count(*) n FROM sessions WHERE reauth_at IS NOT NULL AND revoked_at IS NULL')).toBe(1);
 });

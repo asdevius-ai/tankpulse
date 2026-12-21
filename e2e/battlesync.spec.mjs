@@ -18,7 +18,7 @@ async function createKey(page, nickname) {
 test('a key is created, shown once, limited to two and revoked', async ({ app, seed, open }) => {
   const a = await open(await seed({ google: 'g-owner', games: [950] }));
   await app.world.poll(Math.floor(Date.now() / 1000) - 600); // baseline before the synthetic battles
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   const first = await createKey(a.page, 'P950');
   // Shown once: after the page is rendered again the value is gone, only a stored hash remains.
   await a.page.reload();
@@ -49,8 +49,8 @@ test('POST /battle: no key, wrong key, foreign key and revoked key are refused a
   const a = await open(await seed({ google: 'g-owner', games: [951] }));
   const other = await open(await seed({ google: 'g-other', games: [952] }));
   await app.world.poll(Math.floor(Date.now() / 1000) - 600); // baseline before the synthetic battles
-  await a.page.goto('/#/account');
-  await other.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
+  await other.page.goto('/#/me/games');
   const mine = await createKey(a.page, 'P951');
   const theirs = await createKey(other.page, 'P952');
   app.world.add(UNTRACKED);
@@ -78,7 +78,7 @@ test('POST /battle: no key, wrong key, foreign key and revoked key are refused a
 
 test('a synthetic battle is accepted once, de-duplicated and ignored during a pause', async ({ app, seed, open, request }) => {
   const a = await open(await seed({ google: 'g-owner', games: [953] }));
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   const token = await createKey(a.page, 'P953');
   // Before the baseline snapshot the mod is asked to come back later.
   expect((await sendBattle(request, battleBody(953, 1), token)).status).toBe(503);
@@ -100,7 +100,7 @@ test('a synthetic battle is accepted once, de-duplicated and ignored during a pa
 test('unlinking removes the keys, keeps the history, and an old key never returns', async ({ app, seed, open, request }) => {
   const a = await open(await seed({ google: 'g-owner', games: [954] }));
   await app.world.poll(Math.floor(Date.now() / 1000) - 600); // baseline before the synthetic battles
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   const token = await createKey(a.page, 'P954');
   expect((await sendBattle(request, battleBody(954, 20), token)).status).toBe(200);
   addRecord(app, 954);
@@ -115,10 +115,10 @@ test('unlinking removes the keys, keeps the history, and an old key never return
   // Linked again: the old key is still dead and the game shows no keys.
   app.state.wgAccount = 954;
   app.state.nickname = 'P954';
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   await a.page.getByRole('button', { name: 'Додати WG-акаунт' }).first().click();
   await a.page.waitForURL(/#\/auth\/result\//);
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   await expect(gameCard(a.page, 'P954').locator('summary')).toContainText('(0/2 ключі)');
   expect((await sendBattle(request, battleBody(954, 22), token)).status).toBe(401);
   expect(count(app, 'SELECT count(*) n FROM battlesync_tokens')).toBe(0);

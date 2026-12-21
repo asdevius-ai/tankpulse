@@ -1,16 +1,26 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxwd7s9s';
-import { esc, toast } from './ui.js?v=mxwd7s9s';
+import { CONFIG } from './config.js?v=mxxcz4ba';
+import { esc, toast } from './ui.js?v=mxxcz4ba';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
 let csrf = null;
 let signedIn = false;
+const accountChanges = new BroadcastChannel('tankpulse-account-change');
+
+export function onAccountChange(listener) {
+  accountChanges.addEventListener('message', async () => {
+    await refreshState();
+    listener();
+  });
+}
 
 const MESSAGES = {
   signed_in: 'Ви увійшли.',
+  reauthenticated: 'Особу підтверджено.',
+  reauth_identity_mismatch: 'Підтвердьте особу способом входу, вибраним у цьому профілі.',
   registered: 'Профіль створено, ви увійшли.',
   linked: 'Спосіб входу додано до профілю.',
   password_reset: 'Пароль змінено, всі сесії завершено. Увійдіть з новим паролем.',
@@ -19,7 +29,6 @@ const MESSAGES = {
   provider_error: 'Провайдер не підтвердив вхід. Спробуйте ще раз.',
   unavailable: 'Сервіс тимчасово недоступний.',
   email_exists: 'Ця пошта вже має профіль. Увійдіть паролем і додайте Google на сторінці акаунта.',
-  game_owned: 'Цей WG-акаунт уже прив’язано до іншого профілю.',
   identity_in_use: 'Цей спосіб входу належить іншому профілю.',
   already_linked: 'Цей спосіб входу вже є у вашому профілі.',
   slots_full: 'У профілі вже два WG-акаунти.',
@@ -30,7 +39,7 @@ const MESSAGES = {
   invalid_email: 'Перевірте адресу пошти.',
   invalid_token: 'Посилання недійсне, застаріле або вже використане.',
   rate_limited: 'Забагато спроб. Зачекайте і спробуйте пізніше.',
-  reauth_required: 'Для цієї дії увійдіть знову (вхід дійсний 15 хвилин).',
+  reauth_required: 'Для цієї дії підтвердьте особу. Підтвердження діє 15 хвилин.',
   login_required: 'Увійдіть, щоб продовжити.',
   last_login: 'Не можна видалити останній спосіб входу.',
   email_in_use: 'Ця пошта вже використовується.',
@@ -44,14 +53,14 @@ const MESSAGES = {
 };
 const message = (code) => MESSAGES[code] || 'Не вдалося виконати дію.';
 
-async function call(path, { method = 'GET', body, withCsrf = false } = {}) {
+export async function call(path, { method = 'GET', body, withCsrf = false, signal } = {}) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (withCsrf) headers['X-CSRF-Token'] = csrf || '';
   let res;
   try {
     res = await fetch(base() + path, {
-      method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store',
+      method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store', signal,
     });
   } catch {
     throw new Error('unavailable');
@@ -84,7 +93,7 @@ async function refreshState() {
   const link = document.getElementById('auth-link');
   if (link) {
     link.textContent = signedIn ? 'Акаунт' : 'Увійти';
-    link.href = signedIn ? '#/account' : '#/auth/login';
+    link.href = signedIn ? '#/me' : '#/auth/login';
   }
 }
 
@@ -177,7 +186,8 @@ async function viewLogin(app) {
   bind(app, async ({ email, password }) => {
     await call('/api/auth/login', { method: 'POST', body: { email, key: await deriveKey(email, password) } });
     await refreshState();
-    location.hash = '#/account';
+    accountChanges.postMessage(null);
+    location.hash = '#/me';
   });
   bindProviders(app);
 }
@@ -225,12 +235,11 @@ const TRACKING = {
   paused: 'Збір на паузі',
   stopped: 'Збір вимкнено на сервері',
 };
-let freshToken = null; // shown once, right after it is issued
+const REAUTH_CONTEXT = 'tp-reauth-context';
 
-function gameCard(g, me) {
+function gameCard(g, freshToken) {
   const id = esc(String(g.account_id));
   const name = esc(g.nickname || String(g.account_id));
-  const recentHint = me.recent ? '' : ' title="Увійдіть знову: дія доступна 15 хвилин після входу"';
   const primary = g.is_primary
     ? '<span class="badge">Основний</span>'
     : `<button type="button" data-game="primary" data-id="${id}">Зробити основним</button>`;
@@ -239,31 +248,36 @@ function gameCard(g, me) {
     : `<button type="button" data-game="pause" data-id="${id}">Призупинити збір</button>`;
   const unlink = g.wg_login
     ? `<button type="button" disabled title="Спершу видаліть WG-вхід цього акаунта">Від’єднати</button>`
-    : `<button type="button" data-game="unlink" data-id="${id}"${me.recent ? '' : ' disabled' + recentHint}>Від’єднати</button>`;
+    : `<button type="button" data-game="unlink" data-id="${id}">Від’єднати</button>`;
   const tokens = g.tokens.map((k) => `<li>Ключ від ${esc(date(k.created_at))} · ${k.last_used_at ? 'використано ' + esc(date(k.last_used_at)) : 'ще не використано'}
     <button type="button" data-revoke-token="${esc(k.id)}">Відкликати</button></li>`).join('');
   const shown = freshToken && freshToken.account_id === g.account_id
     ? `<p class="token-once">Скопіюйте ключ зараз, його більше не буде показано:<br><code>${esc(freshToken.token)}</code><br>
+       <button type="button" data-copy-token>Копіювати</button> <button type="button" data-dismiss-token>Приховати</button><span role="status"></span><br>
        Додайте в config.json мода: <code>"account_tokens": {"${id}": "…"}</code></p>` : '';
-  const canIssue = me.recent && g.tokens.length < 2;
+  const canIssue = g.tokens.length < 2;
+  const usage = Math.max(0, ...g.tokens.map((key) => key.last_used_at || 0));
   return `<li class="game"><div><b>${name}</b> · ${esc(g.region.toUpperCase())} · слот ${g.slot} ${primary}</div>
     <div class="muted">${esc(TRACKING[g.tracking] || g.tracking)}${g.wg_login ? ' · також спосіб входу' : ''}</div>
+    ${g.pause_reason ? `<div class="muted">Причина паузи: ${g.pause_reason === 'manual' ? 'за вибором власника' : 'збір призупинено'}</div>` : ''}
+    ${g.last_battle_time ? `<div class="muted">Останній бій за даними WG: ${esc(date(g.last_battle_time))}</div>` : ''}
     <div class="game-actions">${pause}${unlink}</div>
-    <details${shown ? ' open' : ''}><summary>BattleSync (${g.tokens.length}/2 ключі)</summary><ul>${tokens}</ul>${shown}
-      <button type="button" data-game="token" data-id="${id}"${canIssue ? '' : ' disabled' + (me.recent ? ' title="Не більше двох ключів"' : recentHint)}>Створити ключ</button>
+    <details${shown ? ' open' : ''}><summary>BattleSync (${g.tokens.length}/2 ключі)</summary>
+      <p class="muted">${usage ? 'Останнє використання ключа: ' + esc(date(usage)) : g.tokens.length ? 'Мод ще не використав чинні ключі.' : 'Чинного ключа немає.'}</p>
+      <ul>${tokens}</ul>${shown}
+      <button type="button" data-game="token" data-id="${id}"${canIssue ? '' : ' disabled title="Не більше двох ключів"'}>Створити ключ</button>
     </details></li>`;
 }
 
-function gamesSection(me) {
+function gamesSection(me, freshToken) {
   const slots = [1, 2].map((slot) => {
     const g = me.games.find((x) => x.slot === slot);
-    if (g) return gameCard(g, me);
-    const add = config.wg && me.recent
+    if (g) return gameCard(g, freshToken);
+    const add = config.wg
       ? '<button type="button" data-provider="wg">Додати WG-акаунт</button>'
-      : `<span class="muted">${config.wg ? 'Щоб додати акаунт, увійдіть знову.' : 'Прив’язка WG недоступна.'}</span>`;
+      : '<span class="muted">Прив’язка WG недоступна.</span>';
     return `<li class="game empty"><span class="muted">Слот ${slot} вільний</span><span class="auth-providers" data-purpose="link">${add}</span></li>`;
   }).join('');
-  freshToken = null;
   return `<section><h2>WG-акаунти (до двох)</h2><ul class="games">${slots}</ul>
     <p class="muted">Прив’язка підтверджується входом через Wargaming і додає також WG-вхід. Від’єднання зберігає історію приватною і зупиняє збір.</p></section>`;
 }
@@ -273,33 +287,87 @@ const CONFIRM = {
   unlink: 'Від’єднати акаунт? Історія збережеться прихованою, збір зупиниться, ключі BattleSync буде відкликано.',
 };
 
-async function viewAccount(app) {
+function reauthDialog(app, me, action, resume) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'me-dialog';
+  dialog.setAttribute('aria-label', 'Підтвердьте особу');
+  const methods = me.identities.filter((i) => i.provider === 'email' || config[i.provider]);
+  dialog.innerHTML = `<h2>Підтвердьте особу</h2><p>Підтвердження діє 15 хвилин. Після нього підтвердьте початкову дію.</p>
+    <div class="me-filters">${methods.filter((i) => i.provider !== 'email').map((i) =>
+      `<button type="button" data-identity="${esc(i.id)}">${esc(i.label)}</button>`).join('')}</div>
+    ${methods.some((i) => i.provider === 'email') ? `<form data-reauth-password>
+      ${field('password', 'Пароль', 'password', 'autocomplete="current-password" maxlength="128"')}
+      <button type="submit">Підтвердити паролем</button></form>` : ''}
+    <p role="status"></p><form method="dialog"><button>Скасувати</button></form>`;
+  app.append(dialog);
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.showModal();
+  const status = dialog.querySelector('[role=status]');
+  const verify = async (fn) => {
+    const buttons = [...dialog.querySelectorAll('button:not(form[method=dialog] button)')];
+    buttons.forEach((b) => { b.disabled = true; });
+    status.textContent = 'Зачекайте…';
+    try { await fn(); } catch (error) { status.textContent = message(error.message); }
+    finally { buttons.forEach((b) => { b.disabled = false; }); }
+  };
+  dialog.querySelector('[data-reauth-password]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    verify(async () => {
+      const email = methods.find((i) => i.provider === 'email');
+      const input = event.target.elements.password;
+      const password = input.value;
+      input.value = '';
+      const key = await deriveKey(email.label, password);
+      if (!dialog.open || !app.isConnected) return;
+      await call('/api/auth/reauth/password', { method: 'POST', body: { identity_id: email.id, key }, withCsrf: true });
+      await refreshState();
+      if (!dialog.open || !app.isConnected) return;
+      dialog.close();
+      resume();
+    });
+  });
+  dialog.querySelectorAll('[data-identity]').forEach((button) => button.addEventListener('click', () => verify(async () => {
+    const identity = methods.find((i) => i.id === button.dataset.identity);
+    const { url } = await call(`/api/auth/${identity.provider}/start`, {
+      method: 'POST', withCsrf: true, body: { purpose: 'reauth', identity_id: identity.id },
+    });
+    if (!dialog.open || !app.isConnected) return;
+    sessionStorage.setItem(REAUTH_CONTEXT, JSON.stringify({
+      at: Date.now(), user: me.user.public_id, route: location.hash, action,
+    }));
+    location.assign(url);
+  })));
+}
+
+let returnedAction;
+export async function viewAccount(app, section, freshToken = null) {
   let me;
   app.innerHTML = page('Акаунт', '<p class="muted">Завантаження…</p>');
   try {
     me = await call('/api/auth/me');
   } catch (err) {
+    if (!app.isConnected) return;
     if (err.message === 'login_required') {
       location.hash = '#/auth/login';
       return;
     }
     app.innerHTML = page('Акаунт', `<p class="note">${esc(message(err.message))}</p>
       <button type="button" data-action="retry">Спробувати ще раз</button>`);
-    app.querySelector('[data-action="retry"]').addEventListener('click', () => viewAccount(app));
+    app.querySelector('[data-action="retry"]').addEventListener('click', () => viewAccount(app, section));
     return;
   }
-  const identities = me.identities.map((i) => `<li><b>${esc(PROVIDERS[i.provider])}</b> ${esc(i.label)}
-    <button type="button" data-remove="${esc(i.id)}">Видалити</button></li>`).join('');
+  if (!app.isConnected) return;
+  const identities = me.identities.map((i) => `<li><b>${esc(PROVIDERS[i.provider])}</b> ${i.label === PROVIDERS[i.provider] ? '' : esc(i.label)}
+    ${me.identities.length > 1 ? `<button type="button" data-remove="${esc(i.id)}">Видалити</button>` : ''}</li>`).join('');
   const sessions = me.sessions.map((s) => `<li>${s.current ? '<b>Цей пристрій</b>' : 'Інший пристрій'} · вхід ${esc(date(s.issued_at))}
     · активність ${esc(date(s.last_seen_at))} <button type="button" data-revoke="${esc(s.family)}">Завершити</button></li>`).join('');
   const hasEmail = me.identities.some((i) => i.provider === 'email');
-  app.innerHTML = page('Акаунт', `
+  app.innerHTML = section === 'games' ? page('WG-акаунти', gamesSection(me, freshToken)) : page('Безпека', `
     <section><h2>Способи входу</h2><ul>${identities}</ul>
-      ${me.recent ? '' : '<p class="muted">Щоб додати чи видалити спосіб входу, увійдіть знову (дійсно 15 хвилин після входу).</p>'}
+      ${me.recent ? '' : '<p class="muted">Чутливі дії потребують підтвердження особи.</p>'}
       ${providerButtons('link')}
       ${hasEmail ? '' : `<form data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
         <button type="submit">Надіслати підтвердження</button><p class="note"></p></form>`}</section>
-    ${gamesSection(me)}
     ${hasEmail ? `<section><h2>Зміна пароля</h2><form data-form="password">
       ${field('current', 'Поточний пароль', 'password', 'autocomplete="current-password"')}
       ${passwordFields('new-password')}
@@ -307,18 +375,38 @@ async function viewAccount(app) {
     <section><h2>Сесії</h2><ul>${sessions}</ul>
       <button type="button" data-action="logout">Вийти</button>
       <button type="button" data-action="logout-all">Вийти з усіх пристроїв</button></section>`);
-  bindProviders(app);
+  let rechecked = false;
+  const actionButtons = new Map();
+  const protect = (action, execute, confirmation, recent = true) => {
+    const run = async (afterProof = false) => {
+      const prompt = confirmation || (afterProof && action.startsWith('token:') ? 'Створити ключ BattleSync?' : null);
+      if (!app.isConnected || (prompt && !confirm(prompt))) return;
+      try { await execute(); }
+      catch (err) {
+        if (err.message === 'reauth_required') reauthDialog(app, me, action, () => run(true));
+        else toast(esc(message(err.message)));
+      }
+    };
+    const start = () => {
+      if (recent && !me.recent && !rechecked) reauthDialog(app, me, action, () => { rechecked = true; run(true); });
+      else run();
+    };
+    actionButtons.set(action, run);
+    return start;
+  };
+  app.querySelectorAll('[data-provider]').forEach((b, i) => {
+    b.addEventListener('click', protect(`provider:${b.dataset.provider}:${i}`, () => startProvider(b.dataset.provider, 'link'),
+      'Додати вибраний спосіб входу?'));
+  });
   const linkForm = app.querySelector('[data-form="link-email"]');
   if (linkForm) {
     linkForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const note = linkForm.querySelector('.note');
-      try {
-        await call('/api/auth/email/link', { method: 'POST', body: { email: linkForm.email.value }, withCsrf: true });
+      protect('link-email', async () => {
+        await call('/api/auth/email/link', { method: 'POST', body: { email: linkForm.elements.email.value }, withCsrf: true });
         note.textContent = 'Якщо адресу можна додати, ми надіслали лист.';
-      } catch (err) {
-        note.textContent = message(err.message);
-      }
+      }, 'Надіслати підтвердження на цю адресу?')();
     });
   }
   const pw = app.querySelector('[data-form="password"]');
@@ -334,6 +422,7 @@ async function viewAccount(app) {
           body: { current: await deriveKey(email, pw.current.value), key: await deriveKey(email, pw.password.value) },
         });
         await refreshState();
+        accountChanges.postMessage(null);
         note.textContent = 'Пароль змінено, інші сесії завершено.';
       } catch (err) {
         note.textContent = message(err.message);
@@ -342,42 +431,74 @@ async function viewAccount(app) {
   }
   const act = async (fn) => {
     try {
-      await fn();
+      const issued = await fn();
       await refreshState();
-      if (signedIn) viewAccount(app);
+      if (!app.isConnected) return;
+      if (signedIn) viewAccount(app, section, issued);
       else location.hash = '#/auth/login';
     } catch (err) {
+      if (err.message === 'reauth_required') throw err;
       toast(esc(message(err.message)));
     }
   };
-  app.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => act(() =>
-    call('/api/auth/identities/remove', { method: 'POST', body: { id: b.dataset.remove }, withCsrf: true }))));
-  app.querySelectorAll('[data-game]').forEach((b) => b.addEventListener('click', () => {
+  app.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', protect(`identity:${b.dataset.remove}`, () => act(async () => {
+    await call('/api/auth/identities/remove', { method: 'POST', body: { id: b.dataset.remove }, withCsrf: true });
+  }), 'Видалити цей спосіб входу?')));
+  app.querySelectorAll('[data-game]').forEach((b) => {
     const kind = b.dataset.game;
-    if (CONFIRM[kind] && !confirm(CONFIRM[kind])) return;
     const account = { region: 'eu', account_id: Number(b.dataset.id) };
-    b.disabled = true;
-    // On success the page is rendered again; on failure the button comes back.
-    act(async () => {
-      if (kind === 'token') {
-        const { token } = await call('/api/auth/games/tokens/create', { method: 'POST', body: account, withCsrf: true });
-        freshToken = { account_id: account.account_id, token };
-        return;
-      }
-      await call('/api/auth/games/' + kind, { method: 'POST', body: account, withCsrf: true });
-      toast(esc({ primary: 'Основний акаунт змінено.', pause: 'Збір призупинено.', resume: 'Збір відновлено.', unlink: 'Акаунт від’єднано.' }[kind]));
-    }).finally(() => { b.disabled = false; });
-  }));
+    b.addEventListener('click', protect(`${kind}:${account.account_id}`, async () => {
+      if (b.disabled) return;
+      b.disabled = true;
+      try {
+        await act(async () => {
+          if (kind === 'token') {
+            const { token } = await call('/api/auth/games/tokens/create', { method: 'POST', body: account, withCsrf: true });
+            return { account_id: account.account_id, token };
+          }
+          await call('/api/auth/games/' + kind, { method: 'POST', body: account, withCsrf: true });
+          accountChanges.postMessage(null);
+          if (kind === 'unlink' || kind === 'primary') app.dispatchEvent(new Event('me-game-change', { bubbles: true }));
+          toast(esc({ primary: 'Основний акаунт змінено.', pause: 'Збір призупинено.', resume: 'Збір відновлено.', unlink: 'Акаунт від’єднано.' }[kind]));
+        });
+      } finally { b.disabled = false; }
+    }, CONFIRM[kind], ['token', 'unlink'].includes(kind)));
+  });
   app.querySelectorAll('[data-revoke-token]').forEach((b) => b.addEventListener('click', () => {
     if (!confirm('Відкликати ключ? Мод із цим ключем більше не зможе надсилати бої.')) return;
-    act(() => call('/api/auth/games/tokens/revoke', { method: 'POST', body: { id: b.dataset.revokeToken }, withCsrf: true }));
+    act(async () => {
+      await call('/api/auth/games/tokens/revoke', { method: 'POST', body: { id: b.dataset.revokeToken }, withCsrf: true });
+      toast('Ключ відкликано.');
+    });
   }));
   app.querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', () => act(() =>
     call('/api/auth/sessions/revoke', { method: 'POST', body: { id: b.dataset.revoke }, withCsrf: true }))));
-  app.querySelector('[data-action="logout"]').addEventListener('click', () => act(() =>
-    call('/api/auth/logout', { method: 'POST', withCsrf: true })));
-  app.querySelector('[data-action="logout-all"]').addEventListener('click', () => act(() =>
-    call('/api/auth/logout-all', { method: 'POST', withCsrf: true })));
+  app.querySelector('[data-action="logout"]')?.addEventListener('click', () => act(async () => {
+    await call('/api/auth/logout', { method: 'POST', withCsrf: true });
+    accountChanges.postMessage(null);
+  }));
+  app.querySelector('[data-action="logout-all"]')?.addEventListener('click', () => act(async () => {
+    await call('/api/auth/logout-all', { method: 'POST', withCsrf: true });
+    accountChanges.postMessage(null);
+  }));
+  const tokenBox = app.querySelector('.token-once');
+  tokenBox?.querySelector('[data-copy-token]').addEventListener('click', async () => {
+    const status = tokenBox.querySelector('[role=status]');
+    try {
+      await navigator.clipboard.writeText(tokenBox.querySelector('code').textContent);
+      status.textContent = 'Ключ скопійовано.';
+    } catch { status.textContent = 'Виділіть і скопіюйте ключ вручну.'; }
+  });
+  tokenBox?.querySelector('[data-dismiss-token]').addEventListener('click', () => tokenBox.remove());
+  if (returnedAction) {
+    const pending = returnedAction;
+    returnedAction = null;
+    if (pending.user === me.user.public_id && pending.route === location.hash && me.recent) {
+      const run = actionButtons.get(pending.action);
+      if (run) run(true);
+      else if (pending.action === 'link-email') app.querySelector('[data-form="link-email"] input')?.focus();
+    }
+  }
 }
 
 export async function viewAuthRoute(app, section, arg) {
@@ -385,13 +506,23 @@ export async function viewAuthRoute(app, section, arg) {
     app.innerHTML = page('Вхід', '<p class="muted">Вхід поки недоступний.</p>');
     return;
   }
-  if (section === 'account') return viewAccount(app);
   if (arg && (section === 'verify' || section === 'reset')) return viewToken(app, arg, section === 'reset');
   if (section === 'register' || section === 'forgot') return viewEmailStart(app, section);
   if (section === 'result') {
     await refreshState();
+    if (['registered', 'signed_in', 'linked', 'password_reset'].includes(arg)) accountChanges.postMessage(null);
+    const pending = sessionStorage.getItem(REAUTH_CONTEXT);
+    sessionStorage.removeItem(REAUTH_CONTEXT);
+    if (arg === 'reauthenticated' && signedIn && pending) {
+      const context = JSON.parse(pending);
+      if (Date.now() - context.at < 600_000 && /^#\/me\/(games|security)(\/\d+)?$/.test(context.route)) {
+        returnedAction = context;
+        location.replace(context.route);
+        return;
+      }
+    }
     app.innerHTML = page('Вхід', `<p class="note">${esc(message(arg))}</p>
-      <p><a href="${signedIn ? '#/account' : '#/auth/login'}">${signedIn ? 'До акаунта' : 'До входу'}</a></p>`);
+      <p><a href="${signedIn ? '#/me' : '#/auth/login'}">${signedIn ? 'До профілю' : 'До входу'}</a></p>`);
     return;
   }
   return viewLogin(app);

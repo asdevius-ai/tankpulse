@@ -16,7 +16,7 @@ test('manual pause stops one game only, resume takes a new baseline and recovers
   await app.world.poll();
   expect(records(app, 900)).toBe(1);
 
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   await expect(gameCard(a.page, 'P900').getByText('Збір статистики увімкнено')).toBeVisible();
   await gameCard(a.page, 'P900').getByRole('button', { name: 'Призупинити збір' }).click();
   await expect(toast(a.page)).toHaveText('Збір призупинено.');
@@ -50,7 +50,7 @@ test('manual pause stops one game only, resume takes a new baseline and recovers
 test('unlink pauses collection with the system reason', async ({ app, seed, open }) => {
   const a = await open(await seed({ google: 'g-owner', games: [910] }));
   await app.world.poll();
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   await gameCard(a.page, 'P910').getByRole('button', { name: 'Від’єднати' }).click();
   await expect(toast(a.page)).toHaveText('Акаунт від’єднано.');
   expect(state(app, 910)).toMatchObject({ pause_reason: 'unlinked' });
@@ -63,24 +63,24 @@ test('unlink pauses collection with the system reason', async ({ app, seed, open
 test('a manual pause survives unlink and re-linking, a system pause does not', async ({ app, seed, open }) => {
   const a = await open(await seed({ google: 'g-owner', games: [920, 921] }));
   await app.world.poll();
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   await gameCard(a.page, 'P920').getByRole('button', { name: 'Призупинити збір' }).click();
   await expect(gameCard(a.page, 'P920').getByText('Збір на паузі')).toBeVisible();
   for (const nick of ['P920', 'P921']) {
     await gameCard(a.page, nick).getByRole('button', { name: 'Від’єднати' }).click();
     await expect(toast(a.page).last()).toHaveText('Акаунт від’єднано.');
-    await a.page.goto('/#/account');
+    await a.page.goto('/#/me/games');
   }
   // Link both back through WG sign-in links.
   for (const id of [920, 921]) {
     app.state.wgAccount = id;
     app.state.nickname = 'P' + id;
-    await a.page.goto('/#/account');
+    await a.page.goto('/#/me/games');
     await a.page.getByRole('button', { name: 'Додати WG-акаунт' }).first().click();
     await a.page.waitForURL(/#\/auth\/result\//);
     await expect(a.page.locator('.auth .note')).toHaveText('Спосіб входу додано до профілю.');
   }
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   await expect(gameCard(a.page, 'P920').getByText('Збір на паузі')).toBeVisible();
   expect(state(app, 920)).toMatchObject({ pause_reason: 'manual' });
   expect(state(app, 921)).toMatchObject({ paused_at: null });

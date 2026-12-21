@@ -34,7 +34,7 @@ test('each profile sees only its own games, keys and sessions', async ({ app, se
   expect(meA.user.public_id).not.toBe(meB.user.public_id);
   expect((await apiGet(anon.page, '/api/auth/me')).status).toBe(401);
   // The page itself shows nothing of the other profile.
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/games');
   await expect(a.page.getByText('P960').first()).toBeVisible();
   expect(await a.page.content()).not.toContain('P961');
 });
@@ -120,7 +120,7 @@ test('CSRF token and exact Origin are required for every state change', async ({
 test('a revoked session stops working at once, with its CSRF token', async ({ app, seed, open, request }) => {
   const user = await seed({ google: 'g-alice', games: [960] });
   const a = await open(user);
-  await a.page.goto('/#/account');
+  await a.page.goto('/#/me/security');
   const csrf = (await (await request.get('/api/auth/session', { headers: cookie(user) })).json()).csrf;
   expect((await request.get('/api/auth/me', { headers: cookie(user) })).status()).toBe(200);
   await a.page.getByRole('button', { name: 'Вийти з усіх пристроїв' }).click();

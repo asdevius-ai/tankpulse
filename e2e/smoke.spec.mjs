@@ -16,12 +16,13 @@ test('site loads from the isolated origin without console errors', async ({ page
 
 test('registration, session cookie and sign-out work over real HTTPS', async ({ page, app }) => {
   await registerByEmail(page, app, 'user-a@example.test');
-  await page.getByRole('link', { name: 'До акаунта' }).click();
-  await expect(page.getByRole('heading', { name: 'Акаунт', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'До профілю' }).click();
+  await expect(page.getByRole('heading', { name: 'Профіль', exact: true })).toBeVisible();
   const cookies = await page.context().cookies();
   const session = cookies.find((c) => c.name === '__Host-tankpulse');
   expect(session).toMatchObject({ secure: true, httpOnly: true, sameSite: 'Lax', path: '/' });
   expect(app.db.prepare('SELECT count(*) n FROM users').get().n).toBe(1);
+  await page.getByRole('link', { name: 'Безпека' }).click();
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Вхід', exact: true })).toBeVisible();
   expect(await page.evaluate(async () => (await fetch('/api/auth/me')).status)).toBe(401);

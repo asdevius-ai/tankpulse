@@ -75,7 +75,9 @@ test('Wargaming sign-in registers the user, links the game and starts collection
   expect(count(app, 'SELECT count(*) n FROM players WHERE account_id=700 AND active=1')).toBe(1);
   await page.goto('/#/account');
   await expect(page.getByText('P700').first()).toBeVisible();
-  await expect(page.getByText('Основний')).toBeVisible();
+  await page.getByRole('link', { name: 'WG-акаунти' }).click();
+  await expect(page.getByText('Основний', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Безпека' }).click();
   // Signing in again is the same user.
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
   await viaProvider(page, app, 'wg', { account: 700 });

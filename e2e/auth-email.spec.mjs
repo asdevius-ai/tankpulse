@@ -15,7 +15,8 @@ test('registration through a mailed one-time link creates one user and signs in'
   const hash = app.db.prepare('SELECT password_hash h FROM auth_identities').get().h;
   expect(hash).toMatch(/^v1\$/);
   expect(hash).not.toContain(PASSWORD);
-  await page.getByRole('link', { name: 'До акаунта' }).click();
+  await page.getByRole('link', { name: 'До профілю' }).click();
+  await page.getByRole('link', { name: 'Безпека' }).click();
   await expect(page.getByRole('heading', { name: 'Способи входу' })).toBeVisible();
   await expect(page.getByText(EMAIL)).toBeVisible();
 });
@@ -31,7 +32,7 @@ test('sign-in works with the right password and fails neutrally with a wrong one
   await loginByEmail(page, 'nobody@example.test', PASSWORD);
   await expect(page.locator('.note')).toHaveText('Невірна пошта або пароль.');
   await loginByEmail(page, EMAIL);
-  await expect(page.getByRole('heading', { name: 'Акаунт', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Профіль', exact: true })).toBeVisible();
   expect(await page.evaluate(async () => (await fetch('/api/auth/me')).status)).toBe(200);
 });
 
@@ -84,7 +85,7 @@ test('password recovery: new password works, old one is refused, every session e
   await second.page.goto('/');
   await second.page.context().clearCookies();
   await loginByEmail(second.page, EMAIL);
-  await expect(second.page.getByRole('heading', { name: 'Акаунт', exact: true })).toBeVisible();
+  await expect(second.page.getByRole('heading', { name: 'Профіль', exact: true })).toBeVisible();
   const forgotten = await open();
   await forgotten.page.goto('/#/auth/forgot');
   await forgotten.page.getByLabel('Пошта').fill(EMAIL);
@@ -101,13 +102,14 @@ test('password recovery: new password works, old one is refused, every session e
   await loginByEmail(forgotten.page, EMAIL, PASSWORD);
   await expect(forgotten.page.locator('.note')).toHaveText('Невірна пошта або пароль.');
   await loginByEmail(forgotten.page, EMAIL, 'brand new horse staple');
-  await expect(forgotten.page.getByRole('heading', { name: 'Акаунт', exact: true })).toBeVisible();
+  await expect(forgotten.page.getByRole('heading', { name: 'Профіль', exact: true })).toBeVisible();
   expect(count(app, 'SELECT count(*) n FROM users')).toBe(1);
 });
 
 test('password change on the account page needs the current password', async ({ page, app }) => {
   await registerByEmail(page, app, EMAIL);
-  await page.getByRole('link', { name: 'До акаунта' }).click();
+  await page.getByRole('link', { name: 'До профілю' }).click();
+  await page.getByRole('link', { name: 'Безпека' }).click();
   const form = page.locator('[data-form="password"]');
   await form.getByLabel('Поточний пароль').fill('not my password');
   await form.getByLabel(/Пароль \(від 10/).fill('another long password');
@@ -120,7 +122,8 @@ test('password change on the account page needs the current password', async ({ 
 
 test('signing out from the account page ends the session and clears the cookie', async ({ page, app }) => {
   await registerByEmail(page, app, EMAIL);
-  await page.getByRole('link', { name: 'До акаунта' }).click();
+  await page.getByRole('link', { name: 'До профілю' }).click();
+  await page.getByRole('link', { name: 'Безпека' }).click();
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Вхід', exact: true })).toBeVisible();
   expect((await page.context().cookies()).find((c) => c.name === '__Host-tankpulse')).toBeUndefined();

@@ -1,12 +1,13 @@
-import { CONFIG } from './config.js?v=mxwd7s9s';
-import { rollingWn8, summarize } from './wn8.js?v=mxwd7s9s';
+import { CONFIG } from './config.js?v=mxxcz4ba';
+import { rollingWn8, summarize } from './wn8.js?v=mxxcz4ba';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxwd7s9s';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwd7s9s';
-import { viewBattle } from './battle.js?v=mxwd7s9s';
-import { initAuth, viewAuthRoute } from './auth.js?v=mxwd7s9s';
+} from './ui.js?v=mxxcz4ba';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxxcz4ba';
+import { viewBattle } from './battle.js?v=mxxcz4ba';
+import { initAuth, onAccountChange, viewAuthRoute } from './auth.js?v=mxxcz4ba';
+import { viewProfile } from './profile.js?v=mxxcz4ba';
 
 const app = document.getElementById('app');
 const state = {
@@ -779,10 +780,17 @@ function syncTabs(tab) {
 
 const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
 const tabFor = (a) => (a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
+let profileRequest;
 
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
-  const [, a, b] = h.split('/');
+  const [, a, b, arg] = h.split('/');
+  profileRequest?.abort();
+  app.querySelector('.me-view')?.remove();
+  if (a === 'account') {
+    history.replaceState(null, '', '#/me/security');
+    return route();
+  }
   const view = ++state.view;
   state.reload = null;
   syncTabs(tabFor(a));
@@ -796,8 +804,13 @@ async function route() {
     else if (a === 'pm') await viewPm(view);
     else if (a === 'tank') await viewTank(b, view);
     else if (a === 'mods') await viewMods(view);
-    else if (a === 'auth') await viewAuthRoute(app, b, h.split('/')[3] || '');
-    else if (a === 'account') await viewAuthRoute(app, 'account');
+    else if (a === 'auth') await viewAuthRoute(app, b, arg || '');
+    else if (a === 'me') {
+      profileRequest = new AbortController();
+      const root = document.createElement('div');
+      app.replaceChildren(root);
+      await viewProfile(root, b, arg, state, profileRequest.signal);
+    }
     else await viewRecorded(view);
   } catch (e) {
     console.error(e);
@@ -806,6 +819,24 @@ async function route() {
 }
 
 window.addEventListener('hashchange', route);
+app.addEventListener('me-game-change', route);
+onAccountChange(() => {
+  if (!document.hidden && /^#\/me(\/|$)/.test(location.hash)) route();
+});
+window.addEventListener('pagehide', () => {
+  profileRequest?.abort();
+  app.querySelector('.me-view')?.remove();
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && /^#\/(me|account)(\/|$)/.test(location.hash)) route();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!/^#\/me(\/|$)/.test(location.hash)) return;
+  if (document.hidden) {
+    profileRequest?.abort();
+    app.querySelector('.me-view')?.remove();
+  } else route();
+});
 window.addEventListener('resize', () => {
   placeIndicator(document.querySelector('.tabs'));
   document.querySelectorAll('.seg').forEach((g) => placeIndicator(g));
