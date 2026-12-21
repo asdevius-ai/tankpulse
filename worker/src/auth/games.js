@@ -30,7 +30,7 @@ export function gameRows(env, userId) {
   return [
     env.DB.prepare(`SELECT g.region, g.account_id, g.slot, g.is_primary, p.nickname,
         s.paused_at, s.pause_reason, p.active, p.random_battles IS NULL AS baseline_pending,
-        p.baseline_at, p.last_battle_time, p.rec_battles,
+        p.baseline_at, p.last_battle_time,
         EXISTS (SELECT 1 FROM auth_identities ai WHERE ai.user_id = g.user_id AND ai.provider = 'wg'
           AND ai.wg_account_id = g.account_id AND ai.disabled_at IS NULL) AS wg_login
       FROM game_accounts g
@@ -53,9 +53,9 @@ export function shapeGames(games, tokens) {
     wg_login: Boolean(g.wg_login),
     tracking: g.paused_at !== null ? 'paused' : !g.active ? 'stopped' : g.baseline_pending ? 'starting' : 'collecting',
     paused_at: g.paused_at,
+    pause_reason: g.pause_reason,
     baseline_at: g.baseline_at,
     last_battle_time: g.last_battle_time,
-    rec_battles: g.rec_battles,
     tokens: tokens.filter((t) => t.account_id === g.account_id)
       .map(({ id, created_at, last_used_at }) => ({ id, created_at, last_used_at })),
   }));

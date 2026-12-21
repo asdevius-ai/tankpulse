@@ -1,0 +1,391 @@
+// Private owner API under /api/me/ (Phase 05.3, ADR-014/015). Every route needs a live session;
+// changes also need the exact Origin and the session CSRF token. Nothing here is public and
+// every response is private, no-store. A game is only ever selected by the session user's own
+// game_accounts row, so a foreign or unknown account id answers the same 404.
+//
+// Which history rows an owner may read is decided by stats.js (visibleRecords/visibleBattles):
+// his own epochs of the game, plus legacy API rows from before the first link while he holds
+// the game. Hidden rows never enter a list, a total, an average, a count or an error message.
+import { enabled } from '../sessions.js';
+import { AuthError, b64url, fromB64url, hex, hmac, now, reply } from './common.js';
+import { auditStatement, limit, secret } from './guard.js';
+import { body, session } from './request.js';
+import { gameRows, shapeGames } from './games.js';
+import { VISIBLE_PENDING } from '../mod.js';
+import { SUM_COLS, lastNSql, periodSql, totals, visibleBattles, visibleRecords } from '../stats.js';
+
+export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me/');
+
+const MAX_PAGE = 100;
+const DEFAULT_PAGE = 50;
+const MAX_LAST_N = 5000;
+const NAME_MAX = 32;
+const BIO_MAX = 280;
+const AVATARS = 16;
+
+// Levels a category may take in Phase 05: there is no public read route and no friends graph
+// yet, so Public is refused (it needs the explicit consent flow of Phase 06-07), and the
+// leaderboard stays off until its own opt-in exists.
+export const CATEGORIES = ['profile', 'games', 'stats', 'battles', 'battle_details', 'friends', 'achievements', 'leaderboard'];
+export const DEFAULT_LEVELS = {
+  profile: 'private', games: 'private', stats: 'private', battles: 'private', battle_details: 'private',
+  friends: 'friends', achievements: 'private', leaderboard: 'private',
+};
+const ALLOWED_LEVELS = Object.fromEntries(CATEGORIES.map((c) => [c, c === 'leaderboard' ? ['private'] : ['private', 'friends']]));
+
+// --- request limits -------------------------------------------------------------------
+// Reads are not counted in D1: a counter write per read would cost more than the read. This is
+// a best-effort per-isolate window, so a burst from one user is cut on the isolate that serves
+// it; Cloudflare's platform limits stay the outer wall. Writes use the shared D1 counters.
+const READ_LIMIT = 120;
+const READ_WINDOW = 60;
+const windows = new Map();
+function softLimit(userId) {
+  const time = now();
+  const w = windows.get(userId);
+  if (!w || time - w.start >= READ_WINDOW) {
+    if (windows.size > 5000) windows.clear();
+    windows.set(userId, { start: time, hits: 1 });
+    return;
+  }
+  if (++w.hits > READ_LIMIT) throw new AuthError('rate_limited', 429);
+}
+
+// --- parameters -------------------------------------------------------------------------
+function intParam(url, name, { min, max, fallback }) {
+  const raw = url.searchParams.get(name);
+  if (raw === null) {
+    if (fallback === undefined) throw new AuthError('bad_request');
+    return fallback;
+  }
+  if (!/^\d{1,16}$/.test(raw)) throw new AuthError('bad_request');
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new AuthError('bad_request');
+  return n;
+}
+const gameParam = (url) => intParam(url, 'game', { min: 1, max: Number.MAX_SAFE_INTEGER });
+
+// The game must be linked to the session user now. The same 404 covers "unknown" and "not yours".
+async function ownGame(env, userId, accountId) {
+  const row = await env.DB.prepare(`SELECT g.account_id, p.nickname FROM game_accounts g
+    LEFT JOIN players p ON p.account_id = g.tracked_account_id
+    WHERE g.user_id=? AND g.region='eu' AND g.account_id=?`).bind(userId, accountId).first();
+  if (!row) throw new AuthError('not_found', 404);
+  return row;
+}
+
+// --- text fields ---------------------------------------------------------------------------
+const initialsOf = (name) => {
+  const words = String(name || '').trim().split(/[\s_.-]+/u).filter(Boolean);
+  if (!words.length) return '?';
+  const first = (w) => Array.from(w)[0].toUpperCase();
+  return (words.length > 1 ? first(words[0]) + first(words[1]) : Array.from(words[0]).slice(0, 2).join('').toUpperCase());
+};
+
+// No markup characters, no control or format characters (zero-width, bidi), NFC. Rendering is
+// still text-only in the client; this keeps hostile content out of storage as well.
+function displayName(value) {
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new AuthError('bad_request');
+  const text = value.normalize('NFC').trim();
+  if (!text) return null;
+  if (Array.from(text).length > NAME_MAX || /[\p{C}<>\u2028\u2029]/u.test(text)) throw new AuthError('invalid_display_name');
+  return text;
+}
+
+function biography(value) {
+  if (typeof value !== 'string') throw new AuthError('bad_request');
+  const text = value.normalize('NFC').replace(/\r\n?/g, '\n').trim();
+  if (Array.from(text).length > BIO_MAX
+    || /[\p{Cc}\p{Cs}\p{Co}\p{Cn}<>\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(text.replace(/\n/g, ''))) {
+    throw new AuthError('invalid_bio');
+  }
+  return text;
+}
+
+function avatar(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AuthError('bad_request');
+  if (value.kind === 'initials' && Object.keys(value).length === 1) return { kind: 'initials', id: null };
+  if (value.kind === 'builtin' && Object.keys(value).length === 2 && Number.isInteger(value.id)
+    && value.id >= 1 && value.id <= AVATARS) return { kind: 'builtin', id: value.id };
+  throw new AuthError('invalid_avatar');
+}
+
+// --- profile -----------------------------------------------------------------------------------
+async function readProfile(env, userId) {
+  const [profile, primary, user] = await env.DB.batch([
+    env.DB.prepare('SELECT display_name, bio, avatar_kind, avatar_id, updated_at FROM user_profiles WHERE user_id=?').bind(userId),
+    env.DB.prepare(`SELECT g.region, g.account_id, p.nickname FROM game_accounts g
+      LEFT JOIN players p ON p.account_id = g.tracked_account_id WHERE g.user_id=? AND g.is_primary=1`).bind(userId),
+    env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(userId),
+  ]);
+  const p = profile.results[0] || { display_name: null, bio: '', avatar_kind: 'initials', avatar_id: null, updated_at: null };
+  const game = primary.results[0] || null;
+  const name = p.display_name || (game && game.nickname) || null;
+  return {
+    display_name: p.display_name,
+    name,
+    initials: initialsOf(name),
+    bio: p.bio,
+    avatar: { kind: p.avatar_kind, id: p.avatar_id },
+    primary_game: game && { region: game.region, account_id: game.account_id, nickname: game.nickname },
+    created_at: user.results[0] ? user.results[0].created_at : null,
+    updated_at: p.updated_at,
+  };
+}
+
+async function getProfile(req, env, s) {
+  return reply(200, { profile: await readProfile(env, s.userId) });
+}
+
+async function patchProfile(req, env, s) {
+  const input = await body(req);
+  const keys = Object.keys(input);
+  if (!keys.length || keys.some((k) => !['display_name', 'bio', 'avatar'].includes(k))) throw new AuthError('bad_request');
+  const change = {};
+  if ('display_name' in input) change.display_name = displayName(input.display_name);
+  if ('bio' in input) change.bio = biography(input.bio);
+  if ('avatar' in input) change.avatar = avatar(input.avatar);
+  await limit(env, req, [['profile:user', s.userId]]);
+  const time = now();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO user_profiles(user_id, created_at, updated_at) VALUES (?1, ?2, ?2)`).bind(s.userId, time),
+    env.DB.prepare(`UPDATE user_profiles SET
+      display_name = CASE WHEN ?2 THEN ?3 ELSE display_name END,
+      bio = CASE WHEN ?4 THEN ?5 ELSE bio END,
+      avatar_kind = CASE WHEN ?6 THEN ?7 ELSE avatar_kind END,
+      avatar_id = CASE WHEN ?6 THEN ?8 ELSE avatar_id END,
+      updated_at = ?9 WHERE user_id = ?1`).bind(s.userId,
+      'display_name' in change ? 1 : 0, change.display_name ?? null,
+      'bio' in change ? 1 : 0, change.bio ?? null,
+      change.avatar ? 1 : 0, change.avatar ? change.avatar.kind : null, change.avatar ? change.avatar.id : null,
+      time),
+    await auditStatement(env, req, { actor: s.userId, action: 'profile_update', provider: 'session' }),
+  ]);
+  return reply(200, { profile: await readProfile(env, s.userId) });
+}
+
+// --- games and collection -----------------------------------------------------------------------
+async function getGames(req, env, s) {
+  const [games, tokens] = await env.DB.batch(gameRows(env, s.userId));
+  return reply(200, { games: shapeGames(games.results, tokens.results) });
+}
+
+// State of collection per game. The recorded counts scan every readable row of the game, so
+// they are opt-in (?counts=1): a status check must stay a few index reads. Counts come from the
+// rows the owner may read, never from players.rec_*: those also hold what earlier owners and
+// unassigned rows recorded.
+async function getCollection(req, env, s, url) {
+  const counts = url.searchParams.get('counts');
+  if (counts !== null && counts !== '1') throw new AuthError('bad_request');
+  const [games, tokens, recorded] = await env.DB.batch([
+    ...gameRows(env, s.userId),
+    counts
+      ? env.DB.prepare(`SELECT g.account_id, COALESCE(SUM(r.battles), 0) AS battles, COUNT(r.id) AS records,
+          MIN(r.ts) AS first_ts, MAX(r.ts) AS last_ts
+        FROM game_accounts g LEFT JOIN records r ON r.account_id = g.account_id AND r.status = 'final'
+          AND ${visibleRecords('r', 1)}
+        WHERE g.user_id = ?1 GROUP BY g.account_id`).bind(s.userId)
+      : env.DB.prepare('SELECT 1 WHERE 0'),
+  ]);
+  const shaped = shapeGames(games.results, tokens.results);
+  return reply(200, {
+    games: shaped.map((g) => {
+      const c = recorded.results.find((r) => r.account_id === g.account_id);
+      return {
+        account_id: g.account_id,
+        nickname: g.nickname,
+        is_primary: g.is_primary,
+        tracking: g.tracking,
+        paused_at: g.paused_at,
+        pause_reason: g.pause_reason,
+        baseline_at: g.baseline_at,
+        wg_last_battle_time: g.last_battle_time, // public lifetime value from the WG API
+        keys_active: g.tokens.length,
+        ...(c ? { recorded: { battles: Math.round((c.battles || 0) * 1000) / 1000, records: c.records || 0, first_ts: c.first_ts ?? null, last_ts: c.last_ts ?? null } } : {}),
+      };
+    }),
+  });
+}
+
+// --- statistics -----------------------------------------------------------------------------------
+async function getStats(req, env, s, url) {
+  const accountId = gameParam(url);
+  const period = url.searchParams.has('from') || url.searchParams.has('to');
+  let mode;
+  let stmt;
+  if (period) {
+    const from = intParam(url, 'from', { min: 0, max: 2 ** 31, fallback: 0 });
+    const to = intParam(url, 'to', { min: 0, max: 2 ** 31, fallback: 2 ** 31 });
+    mode = { type: 'period', from, to };
+    stmt = env.DB.prepare(periodSql(` AND ${visibleRecords('records', 4)}`)).bind(accountId, from, to, s.userId);
+  } else {
+    const n = intParam(url, 'n', { min: 1, max: MAX_LAST_N, fallback: 100 });
+    mode = { type: 'last', n };
+    stmt = env.DB.prepare(lastNSql(` AND ${visibleRecords('records', 3)}`)).bind(accountId, n, s.userId);
+  }
+  const game = await ownGame(env, s.userId, accountId);
+  const { results } = await stmt.all();
+  return reply(200, {
+    game: { account_id: game.account_id, nickname: game.nickname },
+    scope: 'tankpulse_history', // own recorded battles, not the public WG lifetime numbers
+    mode,
+    ...totals(results),
+  });
+}
+
+// --- battle history -----------------------------------------------------------------------------------
+// The cursor is opaque and sealed: it carries the keyset position (ts, id), the user and the game,
+// so row numbers never reach the client and a cursor cannot be moved to another user or game.
+async function sealKey(env) {
+  return crypto.subtle.importKey('raw', await hmac(secret(env), 'me-cursor'), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function seal(env, payload) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await sealKey(env), new TextEncoder().encode(JSON.stringify(payload)));
+  return b64url(new Uint8Array([...iv, ...new Uint8Array(data)]));
+}
+async function unseal(env, text) {
+  try {
+    if (typeof text !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(text)) throw new Error('shape');
+    const raw = fromB64url(text);
+    const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, await sealKey(env), raw.slice(12));
+    return JSON.parse(new TextDecoder().decode(data));
+  } catch {
+    throw new AuthError('bad_request');
+  }
+}
+
+async function getBattles(req, env, s, url) {
+  const accountId = gameParam(url);
+  const limitN = intParam(url, 'limit', { min: 1, max: MAX_PAGE, fallback: DEFAULT_PAGE });
+  const tank = url.searchParams.has('tank') ? intParam(url, 'tank', { min: 1, max: 2 ** 31 }) : null;
+  let before = { ts: 2 ** 31, id: 2 ** 53 };
+  if (url.searchParams.has('cursor')) {
+    const c = await unseal(env, url.searchParams.get('cursor'));
+    if (c.u !== s.userId || c.g !== accountId || c.t !== tank || !Number.isSafeInteger(c.ts) || !Number.isSafeInteger(c.id)) {
+      throw new AuthError('bad_request');
+    }
+    before = { ts: c.ts, id: c.id };
+  }
+  await ownGame(env, s.userId, accountId);
+  const { results } = await env.DB.prepare(`SELECT r.id, r.tank_id, r.ts, ${SUM_COLS.map((c) => 'r.' + c).join(', ')},
+      r.source, r.status, r.arena_unique_id,
+      EXISTS (SELECT 1 FROM mod_battles m WHERE r.arena_unique_id IS NOT NULL AND m.arena_unique_id = r.arena_unique_id
+        AND m.account_id = r.account_id AND m.detail IS NOT NULL AND ${visibleBattles('m', 1)}) AS has_detail
+    FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
+    WHERE r.account_id = ?2 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND ${visibleRecords('r', 1)}
+      AND (?3 IS NULL OR r.tank_id = ?3) AND (r.ts < ?4 OR (r.ts = ?4 AND r.id < ?5))
+    ORDER BY r.ts DESC, r.id DESC LIMIT ?6`).bind(s.userId, accountId, tank, before.ts, before.id, limitN + 1).all();
+  const page = results.slice(0, limitN);
+  const last = page[page.length - 1];
+  const idKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const items = [];
+  for (const r of page) {
+    const opaque = hex(new Uint8Array(await crypto.subtle.sign('HMAC', idKey, new TextEncoder().encode(`rec:${s.userId}:${r.id}`)))).slice(0, 16);
+    items.push({
+      id: opaque,
+      tank_id: r.tank_id,
+      ts: r.ts,
+      ...Object.fromEntries(SUM_COLS.map((c) => [c, r[c]])),
+      source: r.source,
+      verified: r.status === 'final',
+      arena: r.has_detail ? r.arena_unique_id : null,
+    });
+  }
+  return reply(200, {
+    game: accountId,
+    items,
+    next: results.length > limitN
+      ? await seal(env, { u: s.userId, g: accountId, t: tank, ts: last.ts, id: last.id })
+      : null,
+  });
+}
+
+async function getBattle(req, env, s, url, arena) {
+  const accountId = gameParam(url);
+  await ownGame(env, s.userId, accountId);
+  const row = await env.DB.prepare(`SELECT m.detail FROM mod_battles m
+    WHERE m.arena_unique_id = ?2 AND m.account_id = ?3 AND m.detail IS NOT NULL AND ${visibleBattles('m', 1)}`)
+    .bind(s.userId, arena, accountId).first();
+  if (!row) throw new AuthError('not_found', 404);
+  return new Response(new Uint8Array(row.detail), { headers: {
+    'Content-Type': 'application/octet-stream',
+    'Cache-Control': 'private, no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  } });
+}
+
+// --- privacy ----------------------------------------------------------------------------------------------
+async function readPrivacy(env, userId) {
+  const { results } = await env.DB.prepare('SELECT category, level FROM user_privacy WHERE user_id=?').bind(userId).all();
+  const stored = Object.fromEntries(results.map((r) => [r.category, r.level]));
+  return CATEGORIES.map((category) => ({
+    category,
+    level: stored[category] || DEFAULT_LEVELS[category],
+    allowed: ALLOWED_LEVELS[category],
+  }));
+}
+
+async function getPrivacy(req, env, s) {
+  return reply(200, { categories: await readPrivacy(env, s.userId) });
+}
+
+async function patchPrivacy(req, env, s) {
+  const input = await body(req);
+  const entries = Object.entries(input);
+  if (!entries.length || entries.length > CATEGORIES.length) throw new AuthError('bad_request');
+  for (const [category, level] of entries) {
+    if (!CATEGORIES.includes(category) || typeof level !== 'string') throw new AuthError('bad_request');
+    if (!['public', 'friends', 'private'].includes(level)) throw new AuthError('bad_request');
+    // Public and anything else not offered yet: a refusal that names no other state.
+    if (!ALLOWED_LEVELS[category].includes(level)) throw new AuthError('level_unavailable', 409);
+  }
+  await limit(env, req, [['profile:user', s.userId]]);
+  const time = now();
+  await env.DB.batch([
+    ...entries.map(([category, level]) => env.DB.prepare(`INSERT INTO user_privacy(user_id, category, level, updated_at)
+      VALUES (?, ?, ?, ?) ON CONFLICT(user_id, category) DO UPDATE SET level = excluded.level, updated_at = excluded.updated_at`)
+      .bind(s.userId, category, level, time)),
+    await auditStatement(env, req, { actor: s.userId, action: 'privacy_update', provider: 'session' }),
+  ]);
+  return reply(200, { categories: await readPrivacy(env, s.userId) });
+}
+
+// --- router -------------------------------------------------------------------------------------------------
+const GET = {
+  '/api/me/profile': getProfile,
+  '/api/me/games': getGames,
+  '/api/me/collection': getCollection,
+  '/api/me/stats': getStats,
+  '/api/me/battles': getBattles,
+  '/api/me/privacy': getPrivacy,
+};
+const PATCH = {
+  '/api/me/profile': patchProfile,
+  '/api/me/privacy': patchPrivacy,
+};
+
+export async function meRoute(req, env, url) {
+  const path = url.pathname.replace(/\/+$/, '');
+  if (!enabled(env) || url.protocol !== 'https:' || !env.APP_ORIGIN || url.origin !== env.APP_ORIGIN) {
+    return reply(404, { error: 'not_found' });
+  }
+  try {
+    const detail = /^\/api\/me\/battles\/(\d{1,20})$/.exec(path);
+    const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
+    const handler = detail && req.method === 'GET' ? null : routes && routes[path];
+    if (!handler && !detail) return reply(routes ? 404 : 405, { error: routes ? 'not_found' : 'method_not_allowed' });
+    if (detail && req.method !== 'GET') return reply(405, { error: 'method_not_allowed' });
+    const write = req.method !== 'GET';
+    if (write && req.headers.get('Origin') !== env.APP_ORIGIN) return reply(403, { error: 'forbidden' });
+    const s = await session(req, env, { csrf: write });
+    if (!write) softLimit(s.userId);
+    return detail ? await getBattle(req, env, s, url, detail[1]) : await handler(req, env, s, url);
+  } catch (e) {
+    if (e instanceof AuthError) return reply(e.status, { error: e.reason });
+    console.error('me route failed', e && e.name);
+    return reply(503, { error: 'unavailable' });
+  }
+}

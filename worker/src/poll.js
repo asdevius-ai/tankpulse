@@ -102,7 +102,7 @@ async function processPlayer(env, p, acc, current, now, stats) {
   }
   // Match the player's mod battles in the same transaction, so the history never
   // shows a battle both as the API record and as the pending mod battle.
-  if (diffs.length) stmts.push(...matchStatements(db, p.account_id, now));
+  if (diffs.length) stmts.push(...matchStatements(db, p.account_id, now, env.USER_CORE === 'enabled'));
   if (stmts.length) {
     spend(stats);
     await db.batch([...stateGuard(env, p), ...stmts]);

@@ -161,6 +161,17 @@ async function ready(page) {
   if (page.url() === 'about:blank') await page.goto('/');
 }
 
+// Any method, with the CSRF token of the page's session (PATCH for /api/me).
+export async function apiSend(page, method, path, body) {
+  await ready(page);
+  return page.evaluate(async ([m, p, b]) => {
+    const csrf = (await (await fetch('/api/auth/session')).json()).csrf;
+    const res = await fetch(p, { method: m, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(b) });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  }, [method, path, body]);
+}
+
 export const apiGet = async (page, path) => ready(page).then(() => page.evaluate(async (p) => {
   const res = await fetch(p);
   return { status: res.status, body: await res.json().catch(() => null) };

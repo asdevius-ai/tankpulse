@@ -72,13 +72,15 @@ export const VISIBLE_PENDING = `(r.status = 'pending' AND r.source = 'mod' AND r
 
 // --- matching ----------------------------------------------------------------
 
-const MATCH_PICK_SQL = `
+// With the user core on (migration 0005) a mod battle only pairs with an API record of the same
+// ownership epoch (ADR-015), so a battle never moves between owners and legacy rows stay apart.
+const matchPickSql = (epochs) => `
 INSERT INTO mod_match (mod_id, api_id)
 SELECT mod_id, api_id FROM (
   SELECT p.id AS mod_id, p.ts AS ts, (
     SELECT r.id FROM records r
     WHERE r.account_id = p.account_id AND r.source = 'api' AND r.status = 'final'
-      AND r.tank_id = p.tank_id
+      AND r.tank_id = p.tank_id${epochs ? ' AND r.epoch_id IS p.epoch_id' : ''}
       AND r.ts >= p.ts - ${MATCH_TS_BEFORE} AND r.ts <= p.ts + ${MATCH_TS_AFTER}
       AND ${MATCH_KEYS.map((k) => `r.${k} >= p.${k}`).join(' AND ')}
       AND (r.wins - p.wins) + (r.losses - p.losses) <= r.battles - 1
@@ -110,12 +112,12 @@ WHERE r.id = m.api_id`;
 const MATCH_FINAL_SQL = "UPDATE records SET status = 'final' WHERE id IN (SELECT mod_id FROM mod_match)";
 
 /** Statements that match up to MATCH_ROUNDS pending mod battles of one account. */
-export function matchStatements(db, accountId, now) {
+export function matchStatements(db, accountId, now, epochs = false) {
   const stmts = [];
   for (let i = 0; i < MATCH_ROUNDS; i++) {
     stmts.push(
       db.prepare('DELETE FROM mod_match'),
-      db.prepare(MATCH_PICK_SQL).bind(accountId),
+      db.prepare(matchPickSql(epochs)).bind(accountId),
       db.prepare(MATCH_COUNTERS_SQL).bind(accountId),
       // Delete before reduce: a record reduced from 2 to 1 battles must stay.
       db.prepare(MATCH_DELETE_SQL),
@@ -147,7 +149,7 @@ export async function matchPending(env, now, spend) {
   const { results } = await env.DB.prepare("SELECT DISTINCT account_id FROM records WHERE status = 'pending'").all();
   if (!results.length) return 0;
   spend?.();
-  await env.DB.batch(results.flatMap((r) => matchStatements(env.DB, r.account_id, now)));
+  await env.DB.batch(results.flatMap((r) => matchStatements(env.DB, r.account_id, now, env.USER_CORE === 'enabled')));
   return results.length;
 }
 
@@ -255,7 +257,7 @@ export async function handleBattle(req, env, json) {
   }
   stmts.push(db.prepare('UPDATE players SET mod_last_seen = ? WHERE account_id = ?').bind(now, b.accountId));
   if (token) stmts.push(db.prepare('UPDATE battlesync_tokens SET last_used_at = ? WHERE id = ? AND revoked_at IS NULL').bind(now, token));
-  stmts.push(...matchStatements(db, b.accountId, now));
+  stmts.push(...matchStatements(db, b.accountId, now, env.USER_CORE === 'enabled'));
   const res = await db.batch(stmts);
   let duplicate = res[0].meta.changes === 0;
   if (duplicate && token) {

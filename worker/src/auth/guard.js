@@ -14,6 +14,7 @@ export const LIMITS = {
   'stage:ip': [10, 900],
   'games:user': [30, 900],
   'bstoken:user': [10, 3600],
+  'profile:user': [30, 900],
 };
 
 export function secret(env) {

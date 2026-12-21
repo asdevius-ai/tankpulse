@@ -22,9 +22,19 @@
 
 Частку автоматизації (ціль 90–95% технічно автоматизованих перевірок) не заявляти без вимірювання, наприклад за переліком перевірок фази з позначкою «авто» чи «вручну».
 
+## Phase 05.3 — епохи володіння, міграція 0005 і /api/me
+
+Статус — IN_REVIEW 2026-12-21. Опис — [EPOCHS_0005](EPOCHS_0005.md), [ME_API](ME_API.md). CONFIRMED локально (Windows, Node 26.15.0, Playwright 1.65.2), staging і production не використовувались, лише синтетичні дані:
+
+- `node --test tests/*.test.mjs` — 110/110 (21 новий + 1 потік), у тому числі `TEST_USER_CORE=1`. Нові набори: `epochs.test.mjs` (міграція на порожній БД і після 0001–0004 із синтетичною legacy-історією, межі епох, збереження кількостей і контрольних сум, `foreign_key_check`, `quick_check`, A→B→A, інваріанти тригерів, конфлікт прив’язки, межа в одну секунду), `me.test.mjs` (профіль, приватність, CSRF, Origin, ліміти, no-store, видимість для A/nobody/B/nobody/A, класи B і C, keyset-пагінація, неправильні id, ін’єкції, деталі бою, відкликана й призупинена сесія, плани запитів без повного скану), `epochs-flow.test.mjs` (опитування, `/battle` з ключами, звірка в межах епохи, відкликаний ключ, запізнілий бій).
+- Miniflare 5.20261216.0 (workerd): `node tests/user-races.mjs` — додано гонки епох (дві одночасні прив’язки одного акаунта, прив’язка проти від’єднання, подвійне від’єднання, запис історії проти від’єднання): не більше одного відкритого епоха, без перетинів, рядок `game_accounts` існує рівно поки відкритий епох, штамп не належить іншому власнику, `foreign_key_check` чистий.
+- `wrangler d1 migrations apply --local --persist-to <тимчасова тека>` з `schema.sql` як базою: 0001–0005 застосовано, `quick_check` ok, `foreign_key_check` порожній, 24 тригери.
+- Playwright: 63 E2E (60 регресійних і 3 нових у `e2e/me-api.spec.mjs`: два профілі й анонім, прямі запити без cookie/CSRF/Origin, A → від’єднання → B → від’єднання → A), 63/63 без повторів. Мережеві, скан-артефактів і production-isolation перевірки лишились у наборі.
+- Не перевірялось: справжній D1 і реплікація, staging, реальні WG і Google, мобільні екрани й UI (інтерфейс — 05.4+). Витік через `rec_battles` у `/api/auth/me` знайдено при аналізі й усунено (поле прибрано).
+
 ## Phase 05.2 — регресійне E2E
 
-Статус — IN_REVIEW 2026-12-21. Матриця покриття Phase 02–04 — [E2E_COVERAGE](E2E_COVERAGE.md). CONFIRMED локально (Windows, Node 26.15.0): `npm test` 88/88, `CI=true npx playwright test` 60/60 тричі поспіль без повторів (1,5 хв, 1,1 хв, 1,1 хв при двох воркерах), `npm audit` 0. Нових E2E-тестів 51 (було 9), разом E2E 60 і 88 `node --test`, тобто 148 автоматичних перевірок, не рахуючи Python і Miniflare-скриптів.
+Статус — COMPLETED 2026-12-21 (власник погодив). Матриця покриття Phase 02–04 — [E2E_COVERAGE](E2E_COVERAGE.md). CONFIRMED локально (Windows, Node 26.15.0): `npm test` 88/88, `CI=true npx playwright test` 60/60 тричі поспіль без повторів (1,5 хв, 1,1 хв, 1,1 хв при двох воркерах), `npm audit` 0. Нових E2E-тестів 51 (було 9), разом E2E 60 і 88 `node --test`, тобто 148 автоматичних перевірок, не рахуючи Python і Miniflare-скриптів.
 
 Файли в e2e/: smoke (4), isolation (5), network (5), auth-email (7), auth-providers (8), sessions (9), games (6), pause (3), battlesync (4), privacy (6), artifact-scan (3). Допоміжне — [helpers.mjs](../e2e/support/helpers.mjs), [server.mjs](../e2e/support/server.mjs), [fixtures.mjs](../e2e/fixtures.mjs).
 

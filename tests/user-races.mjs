@@ -139,6 +139,59 @@ try {
   assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results, []);
   console.log('Passed: primary switch, pause/resume, token limit, revoke, unlink with switch, poll guard');
 
+  // Phase 05.3: ownership epochs under concurrent link, unlink and writes (ADR-015).
+  const E = 9001;
+  const epochRows = async () => (await DB.prepare('SELECT id,user_id,linked_at,unlinked_at FROM game_ownership_epochs WHERE account_id=? ORDER BY id').bind(E).all()).results;
+  const checkEpochs = async (label) => {
+    const rows = await epochRows();
+    const game = (await DB.prepare('SELECT user_id FROM game_accounts WHERE account_id=?').bind(E).all()).results;
+    const open = rows.filter((r) => r.unlinked_at === null);
+    assert.ok(open.length <= 1, label + ': one open epoch at most');
+    assert.equal(open.length, game.length, label + ': a game row exists exactly while an epoch is open');
+    if (open.length) assert.equal(open[0].user_id, game[0].user_id, label + ': same holder');
+    for (let i = 0; i < rows.length; i++) {
+      assert.ok(rows[i].unlinked_at === null || rows[i].unlinked_at >= rows[i].linked_at, label + ': interval order');
+      if (i) assert.ok(rows[i].linked_at >= rows[i - 1].unlinked_at, label + ': no overlap');
+    }
+    assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results, []);
+    return rows;
+  };
+  const e1 = register('epoch-1'), e2 = register('epoch-2');
+  await DB.batch([...e1.statements, ...e2.statements]);
+  await race([e1, e2].map(({ userId }) => store.linkGame(userId, wg(E))), /UNIQUE/);
+  await checkEpochs('concurrent link');
+  assert.equal((await epochRows()).length, 1);
+  for (let i = 0; i < 6; i++) {
+    const holder = (await DB.prepare('SELECT user_id FROM game_accounts WHERE account_id=?').bind(E).first('user_id'));
+    const other = holder === e1.userId ? e2.userId : e1.userId;
+    // Unlink by the holder and link by the other at once, then a duplicate unlink.
+    await Promise.allSettled([
+      DB.batch([DB.prepare('DELETE FROM game_accounts WHERE user_id=? AND account_id=?').bind(holder, E)]),
+      DB.batch(store.linkGame(other, wg(E))),
+      DB.batch([DB.prepare('DELETE FROM game_accounts WHERE user_id=? AND account_id=?').bind(holder, E)]),
+    ]);
+    await checkEpochs('round ' + i);
+    // Make sure someone holds it for the next round.
+    const now = (await DB.prepare('SELECT count(*) n FROM game_accounts WHERE account_id=?').bind(E).first('n'));
+    if (!now) await DB.batch(store.linkGame(i % 2 ? e1.userId : e2.userId, wg(E)));
+    await checkEpochs('round ' + i + ' refill');
+  }
+  // A history write racing an unlink is stamped with the epoch it was written in, or with nothing.
+  for (let i = 0; i < 4; i++) {
+    const holder = await DB.prepare('SELECT user_id FROM game_accounts WHERE account_id=?').bind(E).first('user_id');
+    const [w] = await Promise.all([
+      DB.prepare(`INSERT INTO records(account_id,tank_id,ts,battles,wins,losses,damage,spotted,frags,def,survived,xp,detected_at,source)
+        VALUES (?,1,?,1,1,0,1,0,0,0,0,0,?,'api')`).bind(E, 100 + i, 100 + i).run(),
+      DB.batch([DB.prepare('DELETE FROM game_accounts WHERE user_id=? AND account_id=?').bind(holder, E)]),
+    ]);
+    const stamped = await DB.prepare('SELECT epoch_id,(SELECT user_id FROM game_ownership_epochs WHERE id=epoch_id) u FROM records WHERE id=?').bind(w.meta.last_row_id).first();
+    assert.ok(stamped.epoch_id === null || stamped.u === holder, JSON.stringify(stamped));
+    await DB.batch(store.linkGame(i % 2 ? e1.userId : e2.userId, wg(E)));
+    await checkEpochs('write race ' + i);
+  }
+  assert.ok((await epochRows()).length > 8);
+  console.log('Passed: concurrent link/unlink/write keep one open epoch, no overlap, no foreign stamping');
+
 } finally {
   await mf.dispose();
 }

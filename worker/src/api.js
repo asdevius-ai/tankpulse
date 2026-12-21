@@ -3,8 +3,9 @@
 import { newStats, wgGet } from './wg.js';
 import { authRoute, isAuthPath } from './auth/routes.js';
 import { VISIBLE_PENDING, handleBattle } from './mod.js';
+import { SUM_COLS, lastNSql, periodSql } from './stats.js';
+import { isMePath, meRoute } from './auth/me.js';
 
-const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
 
 function corsHeaders(req, env) {
   const origin = req.headers.get('Origin');
@@ -93,33 +94,8 @@ async function activePlayers(env, accountId) {
 
 // --- aggregates -------------------------------------------------------------
 
-// Last N battles: newest records first; the record that crosses N is taken proportionally.
-const LAST_N_SQL = `
-WITH r AS (
-  SELECT id, tank_id, ts, ${SUM_COLS.join(',')}
-  FROM records WHERE account_id = ?1 AND status = 'final'
-  ORDER BY ts DESC, id DESC LIMIT ?2
-), c AS (
-  SELECT *, SUM(battles) OVER (ORDER BY ts DESC, id DESC ROWS UNBOUNDED PRECEDING) AS cum FROM r
-), f AS (
-  SELECT *, CASE WHEN cum <= ?2 THEN 1.0 ELSE (?2 - (cum - battles)) * 1.0 / battles END AS k
-  FROM c WHERE cum - battles < ?2
-)
-SELECT tank_id,
-  ${SUM_COLS.map((c) => `SUM(${c} * k) AS ${c}`).join(',\n  ')},
-  SUM(CASE WHEN battles = 1 THEN 1 ELSE 0 END) AS single,
-  MAX(CASE WHEN k < 1 THEN battles ELSE 0 END) AS boundary,
-  MIN(ts) AS first_ts, MAX(ts) AS last_ts
-FROM f GROUP BY tank_id`;
-
-const PERIOD_SQL = `
-SELECT tank_id,
-  ${SUM_COLS.map((c) => `SUM(${c}) AS ${c}`).join(',\n  ')},
-  SUM(CASE WHEN battles = 1 THEN 1 ELSE 0 END) AS single,
-  0 AS boundary,
-  MIN(ts) AS first_ts, MAX(ts) AS last_ts
-FROM records WHERE account_id = ?1 AND status = 'final' AND ts >= ?2 AND ts < ?3
-GROUP BY tank_id`;
+const LAST_N_SQL = lastNSql();
+const PERIOD_SQL = periodSql();
 
 async function aggregate(env, url) {
   const accountId = url.searchParams.get('account_id');
@@ -253,6 +229,7 @@ async function addPlayer(env, nickname) {
 export async function handleRequest(req, env, ctx, { poll }) {
   const url = new URL(req.url);
   if (isAuthPath(url.pathname)) return authRoute(req, env, url);
+  if (isMePath(url.pathname)) return meRoute(req, env, url);
   const cors = corsHeaders(req, env);
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
