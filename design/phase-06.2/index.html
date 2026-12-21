@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Друзі · TankPulse — прототип</title>
+  <link rel="stylesheet" href="../../docs/css/style.css">
+  <link rel="stylesheet" href="../../docs/css/profile.css">
+  <link rel="stylesheet" href="friends.css">
+  <script defer src="friends.js"></script>
+</head>
+<body>
+  <header class="top"><div class="top-in">
+    <div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#f2c25e"/><path d="M7 20l5-6 4 3 8-9" fill="none" stroke="#1d1405" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>TankPulse<small>World of Tanks · EU</small></span></div>
+    <button class="btn profile-entry" data-go="requests">Мій профіль <i id="header-alert" class="incoming-alert" aria-label="Нових запитів: 2" role="img"></i></button>
+  </div></header>
+  <main class="me-view friends-preview">
+    <header class="me-strip">
+      <span class="ava owner" aria-hidden="true">ТК</span>
+      <div class="me-id"><h1>Тарас Коваль</h1><p>Player Center</p></div>
+    </header>
+    <div class="me-navigation"><nav aria-label="Player Center">
+      <span>Огляд</span><span>Статистика</span><span>Історія боїв</span>
+      <a href="#friends" aria-current="page">Друзі <b class="incoming-count" aria-label="Вхідних запитів: 2">2</b></a>
+      <span>WG-акаунти</span><span>Налаштування</span>
+    </nav></div>
+    <section class="me-panel friends-panel" aria-labelledby="heading">
+      <div class="me-sec"><h2 id="heading" tabindex="-1">Друзі</h2><button class="btn gold" data-go="find">Знайти друга</button></div>
+      <div id="tabs" class="me-seg" role="tablist" aria-label="Друзі">
+        <button id="tab-friends" role="tab" aria-controls="content" data-tab="friends">Друзі <span id="friend-count">3</span></button>
+        <button id="tab-requests" role="tab" aria-controls="content" data-tab="requests">Запити <b class="incoming-count" aria-label="Вхідних запитів: 2">2</b></button>
+        <button id="tab-find" role="tab" aria-controls="content" data-tab="find">Знайти</button>
+        <button id="tab-blocks" role="tab" aria-controls="content" data-tab="blocks">Заблоковані</button>
+      </div>
+      <div id="content" role="tabpanel"></div>
+      <p class="feedback" aria-live="polite"></p>
+    </section>
+    <details class="demo"><summary>Прототип · тестові дані</summary><div>
+      <button class="btn" data-demo="normal">Звичайний</button>
+      <button class="btn" data-demo="loading">Завантаження</button>
+      <button class="btn" data-demo="empty">Порожній список</button>
+      <button class="btn" data-demo="error">Помилка</button>
+    </div></details>
+  </main>
+</body>
+</html>
