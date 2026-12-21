@@ -1,7 +1,7 @@
 # Передача роботи
 
 Claude Code · Phase 04 · IN_REVIEW 2026-12-21 · codex/tankpulse-foundation · база a032a2f
-Мета — керування ігровими акаунтами, захист POST /battle для прив’язаних акаунтів, приватність після від’єднання, перевірка на ізольованому staging. Phase 05 не починати.
+Мета — керування ігровими акаунтами, захист POST /battle для прив’язаних акаунтів, приватність після від’єднання, перевірка на ізольованому staging. Реалізація, автоматичні й ручні перевірки завершені, Phase 04 лишається IN_REVIEW до остаточного погодження власника. Phase 05 не починати до окремої команди.
 
 ## Процесне рішення ADR-013 (2026-12-21)
 Власник погодив Playwright E2E з Phase 05 і новий порядок завершення фаз, правила в [AGENTS.md](AGENTS.md), [TESTING](project-docs/TESTING.md#playwright-e2e-з-phase-05), [ADR-013](DECISIONS.md#adr-013). Лише документація, код, залежності, staging і production не змінювались. Phase 05 розпочинати після офіційного закриття Phase 04 і нової команди, першим кроком — інфраструктура E2E, потім функціонал. Push не виконано.
@@ -12,26 +12,32 @@ Claude Code · Phase 04 · IN_REVIEW 2026-12-21 · codex/tankpulse-foundation ·
 Виправлені дефекти аудиту (червоне на a032a2f, зелене тепер) — історія поверталась у старі API після від’єднання, повторна прив’язка скидала ручну паузу, is_primary не встановлювався, конфлікт власника давав conflict, POST /battle приймав прив’язані акаунти без доказу й розкривав факт відстеження. Додатково закрито гонку опитування з паузою та між двома опитуваннями.
 
 ## Перевірки
-node --test tests/*.test.mjs 87/87, також із TEST_USER_CORE=1. Python 2.7 три набори. Miniflare user-races з гонками Phase 04 тричі. wrangler d1 migrations apply 0001–0004 на порожньому --persist-to. Google OIDC звірено з документацією.
+node --test tests/ 88/88, також із TEST_USER_CORE=1. Python 2.7 три набори. Miniflare user-races з гонками Phase 04. wrangler d1 migrations apply 0001–0004 на порожній БД, foreign_key_check і quick_check чисті. Google OIDC звірено з документацією. Реальні ручні перевірки власника на staging з WG EU і модом 0.4.0 пройдено, результати, межі й невирішене — у [TESTING](project-docs/TESTING.md#ручна-перевірка-власником--результати). Аудит staging D1 — дублікатів, перевищення двох ігор і профілів без основної гри немає.
 
 ## Віддалений стан
-Staging D1 01156683 на 0004, резерв before-0004.sql під LOCALAPPDATA і bookmark Time Travel у [TESTING](project-docs/TESTING.md#staging-phase-04). **Staging Worker 2ac83ef0 з тимчасовим cron */5 до 11:22 UTC 2026-12-21 (STAGE_POLL_UNTIL), після тесту перерозгорнути без STAGING_POLL і STAGING_CRON та перевірити crons: [] і /_poll 404.** Secret STAGE_POLL_ACCOUNTS — обидві гри профілю власника. Перший cron 03:08–03:18 UTC, один тик. Staging D1 містить справжні WG-акаунт, Google sub і пошту власника, не видаляти без його дозволу. Production Worker, D1, Pages і main без змін.
+Staging Worker 3f373fae без cron і опитування (crons: [], /_poll 404), D1 01156683 на 0004 з тестовою історією, її зберігати для майбутніх фаз. Резерв before-0004.sql під LOCALAPPDATA/TankPulse/phase02-01156683 і bookmark Time Travel у [TESTING](project-docs/TESTING.md#staging-phase-04). Secret STAGE_POLL_ACCOUNTS лишається й не діє без STAGING_POLL. Staging D1 містить справжні WG-акаунти, Google sub і пошту власника, не видаляти без його дозволу. Production Worker, D1, Pages і main без змін.
+
+Локальний BattleSync — мод 0.4.0 у клієнті, config.json відновлено з резервної копії Documents/TankPulse/battlesync-backup-20261221-112118 (production, без stage_key і ключів), sent.txt не відновлювали, щоб staging-бої не пішли на production. Гру не запускали.
 
 ## Ризики й технічний борг
-- Перехід production-мода на ключі BattleSync потребує окремого плану сумісності (ADR-011). Production не має 0004.
+- Сумісність мода 0.4.0 з production-бекендом підтверджена лише порівнянням коду, живої перевірки не було. Перехід production-мода на ключі BattleSync потребує окремого плану (ADR-011). Production не має 0004.
 - Ключ BattleSync лежить у config.json відкритим текстом, автентичність даних бою не доводиться.
+- Власник не має маршруту перегляду власної історії, старі API закриті для всіх до Phase 05.
+- Вручну призупинену гру від’єднано й прив’язано знову лише в автотесті, на staging цього не проходили. Для другої гри профілю бій через BattleSync не перевіряли.
+- Автозупинку cron підтверджено побічно (опитування після дедлайну не виконувались), саму відмову тика не видно.
+- Міграція 0004 не перевірялась на копії production-даних, доступ до production D1 заборонено.
 - ADR-009 для production не затверджено. Сервер не перевіряє довжину пароля.
-- auth_attempts.subject тримає пошту відкритим текстом до використання або строку дії, очищення на маршрутах початку входу без cron. Шифрування — PROPOSED.
+- auth_attempts.subject тримає пошту відкритим текстом до використання або строку дії. Шифрування — PROPOSED.
 - Підпис Google ID token не перевіряється за ADR-010, токен лише з token endpoint.
 - Ліміти в D1 витрачають записи квоти Free.
 - Реєстрація з пошти першою з реальною доставкою не проходилася.
-- UI-зауваження — у [backlog Phase 05](project-docs/USER_SYSTEM_ROADMAP.md#phase-05).
+- Backlog Phase 05 з перевірок Phase 03 і 04 — у [roadmap](project-docs/USER_SYSTEM_ROADMAP.md#phase-05).
 
 ## Наступна дія
-Власник пройшов прив’язку двох ігор, зміну основної, паузу й ключ BattleSync. Мод 0.4.0 установлено з резервною копією, config.json вказує на staging ([TESTING](project-docs/TESTING.md#підготовка-тестового-бою)). Далі — тестовий бій, пауза, відкликання ключа, від’єднання. Після тестів вимкнути cron і повернути config.json мода на production. Після підтвердження — закрити Phase 04 як COMPLETED. Phase 05 лише за новою командою.
+Власник остаточно погоджує закриття Phase 04 (зараз IN_REVIEW). Після погодження — оновити статус на COMPLETED у PROGRESS, HANDOFF і Notion. Phase 05 лише за новою командою, спершу Playwright E2E за ADR-013. Перед використанням мода 0.4.0 на production — окрема перевірка сумісності й рішення про ключі.
 
 ## Остання прийнята точка
-2026-12-21 · Claude Code · codex/tankpulse-foundation · Phase 04 · IN_REVIEW · коміти 7e6ed05, 067af3a, 9cb9648, 24dfa3e, 00ea4b5, d2e9f40 і коміт документації. Попередня точка — Phase 03 COMPLETED.
+2026-12-21 · Claude Code · codex/tankpulse-foundation · Phase 04 · IN_REVIEW · коміти 7e6ed05, 067af3a, 9cb9648, 24dfa3e, 00ea4b5, d2e9f40, 6f65e71, 27ba480 і коміт фіналізації. Попередня точка — Phase 03 COMPLETED.
 
 ## Phase 03 — результат
 Email, Google OIDC і WG EU вхід, прив’язка способів входу, сесії з ротацією та відкликанням, ліміти, аудит і доступ до staging через форму /_stage. Код у [auth](worker/src/auth/), [сесії](worker/src/sessions.js), [міграція 0003](worker/migrations/0003_auth.sql), [клієнт](docs/js/auth.js), [staging](staging/index.js). Рішення в ADR-009 (PROPOSED, лише staging) та ADR-010. Маршрути, команди, ручні сценарії власника й знеособлена звірка staging у [TESTING](project-docs/TESTING.md#phase-03).

@@ -428,6 +428,30 @@ test('BattleSync: linked accounts need a live token of their owner, legacy accou
   assert.equal(legacy.body.duplicate, false);
 });
 
+test('a token deleted by unlink never comes back when the same game is linked again', async () => {
+  const t = await setup();
+  const w = world(t);
+  w.add(A);
+  w.add(B);
+  assert.equal(await wgAs(t, A), 'registered');
+  assert.equal(await wgAs(t, B, 'link'), 'linked');
+  const old = await newToken(t, A);
+  assert.equal((await removeWgLogin(t, A)).status, 200);
+  assert.equal((await act(t, 'unlink', key(A))).status, 200);
+  assert.equal(count(t, 'SELECT count(*) n FROM battlesync_tokens'), 0);
+  assert.equal(await wgAs(t, A, 'link'), 'linked');
+  await w.poll(NOW - 600);
+  // The same owner, the same game, a new GameAccount row: the old token is still unknown.
+  assert.equal(count(t, 'SELECT count(*) n FROM battlesync_tokens'), 0);
+  assert.equal((await battle(t.env, battleBody(A, 30), old)).status, 401);
+  assert.equal((await battle(t.env, battleBody(A, 30))).status, 403);
+  assert.equal(count(t, 'SELECT count(*) n FROM mod_battles WHERE account_id=?', A), 0);
+  // Only a token created after the re-link works.
+  const fresh = await newToken(t, A);
+  assert.equal((await battle(t.env, battleBody(A, 31), fresh)).status, 200);
+  assert.equal(count(t, 'SELECT count(*) n FROM mod_battles WHERE account_id=?', A), 1);
+});
+
 test('BattleSync token checks are skipped entirely with the user core off', async () => {
   const DB = makeD1();
   DB.raw.exec(fixture);
