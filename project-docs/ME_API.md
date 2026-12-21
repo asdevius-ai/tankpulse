@@ -34,11 +34,11 @@
 ### GET /api/me/profile
 
 ```json
-{"profile":{"display_name":null,"name":"Nick","initials":"NI","bio":"","avatar":{"kind":"initials","id":null},
+{"profile":{"display_name":"Nick","name":"Nick","initials":"NI","bio":"","avatar":{"kind":"initials","id":null},
  "primary_game":{"region":"eu","account_id":123,"nickname":"Nick"},"created_at":1,"updated_at":2}}
 ```
 
-`name` — `display_name`, інакше нік основної гри, інакше `null`. `initials` — до двох літер імені. `primary_game` — `null`, якщо ігор немає.
+`name` — `display_name`, інакше нік основної гри, інакше `null`. Цю підстановку бачить лише власник. Для нового профілю `display_name` спочатку дорівнює ніку першого WG-акаунта ([ADR-020](../DECISIONS.md#adr-020)). `initials` — до двох літер імені. `primary_game` — `null`, якщо ігор немає.
 
 ### PATCH /api/me/profile
 

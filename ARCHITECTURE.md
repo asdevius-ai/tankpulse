@@ -61,7 +61,7 @@ Matching is SQL at the end of the `POST /battle` batch, in the poll's batch that
 
 ## Соціальний граф (Phase 06.1)
 
-Backend перевірено локально. Розгортання входить до окремого етапу. [План](project-docs/PHASE06_PLAN.md) · [ADR-018 і ADR-019](DECISIONS.md#adr-018) · [API](project-docs/SOCIAL_API.md).
+Backend перевірено локально. Розгортання входить до окремого етапу. [План](project-docs/PHASE06_PLAN.md) · [ADR-018, ADR-019](DECISIONS.md#adr-018) і [ADR-020](DECISIONS.md#adr-020) · [API](project-docs/SOCIAL_API.md).
 
 - Дружба зв’язує профілі TankPulse через `users.id`. Зміни прив’язок WG не впливають на граф. [0007](worker/migrations/0007_social.sql) додає налаштування, один рядок на пару й окремі напрямлені блоки.
 - Під `/api/me/` працюють 16 маршрутів зі спільними перевірками сесії та Origin/CSRF. SQL-пакет фіксує рішення, аудит і соціальну зміну атомарно. Тригери контролюють інваріанти й ліміти з активними контрагентами.
