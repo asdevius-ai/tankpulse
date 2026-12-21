@@ -76,6 +76,8 @@ export async function cleanup(env) {
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM auth_attempts WHERE id_hash IN
       (SELECT id_hash FROM auth_attempts WHERE expires_at < ? LIMIT 50)`).bind(time - 3600),
+    env.DB.prepare(`DELETE FROM reauth_attempts WHERE id_hash IN
+      (SELECT id_hash FROM reauth_attempts WHERE expires_at < ? LIMIT 50)`).bind(time - 3600),
     // Email attempts hold the address: drop them as soon as they are spent or expired. A spent
     // link fails the same way whether its row is marked used or gone.
     env.DB.prepare(`DELETE FROM auth_attempts WHERE id_hash IN (SELECT id_hash FROM auth_attempts

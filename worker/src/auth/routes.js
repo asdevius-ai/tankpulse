@@ -205,10 +205,9 @@ async function changePassword(req, env) {
 
 // --- Google and WG -------------------------------------------------------------
 
-async function startProvider(req, env, provider) {
+async function startProvider(req, env, provider, reauth = false) {
   if (provider === 'google' ? !googleEnabled(env) : !wgEnabled(env)) throw new AuthError('not_found', 404);
   const input = await body(req);
-  const reauth = input.purpose === 'reauth';
   const purpose = input.purpose === 'link' || reauth ? 'link' : 'login';
   const s = purpose === 'link' ? await session(req, env, { recent: !reauth }) : null;
   const identity = reauth ? await reauthIdentity(env, s, input.identity_id, provider) : null;
@@ -218,10 +217,16 @@ async function startProvider(req, env, provider) {
   const state = randomToken();
   const url = provider === 'google' ? await googleStart(env, state, browser) : await wgStart(env, state);
   const time = now();
-  await env.DB.prepare(`INSERT INTO auth_attempts
-    (id_hash,purpose,provider,user_id,browser_hash,created_at,expires_at,reauth_family,reauth_identity_id) VALUES (?,?,?,?,?,?,?,?,?)`)
-    .bind(await sha256hex('state:' + state), purpose, provider, s ? s.userId : null,
-      await sha256hex('browser:' + browser), time, time + ATTEMPT_TTL, reauth ? s.family : null, identity?.id ?? null).run();
+  const hashes = [await sha256hex('state:' + state), await sha256hex('browser:' + browser)];
+  if (reauth) {
+    await env.DB.prepare(`INSERT INTO reauth_attempts
+      (id_hash,browser_hash,provider,user_id,family,identity_id,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)`)
+      .bind(...hashes, provider, s.userId, s.family, identity.id, time, time + ATTEMPT_TTL).run();
+  } else {
+    await env.DB.prepare(`INSERT INTO auth_attempts
+      (id_hash,browser_hash,provider,purpose,user_id,created_at,expires_at) VALUES (?,?,?,?,?,?,?)`)
+      .bind(...hashes, provider, purpose, s?.userId ?? null, time, time + ATTEMPT_TTL).run();
+  }
   return reply(200, { url }, [setCookie(ATTEMPT, browser, ATTEMPT_TTL)]);
 }
 
@@ -230,9 +235,13 @@ const result = (code, cookies = []) => redirect(`/#/auth/result/${code}`, [clear
 async function callback(req, env, url, provider, pathState = null) {
   const browser = cookieValue(req, ATTEMPT);
   if (!browser || !/^[A-Za-z0-9_-]{43}$/.test(browser)) return result('expired');
-  const attempt = await env.DB.prepare(`UPDATE auth_attempts SET used_at=?
+  const search = [now(), await sha256hex('browser:' + browser), provider, now()];
+  const attempt = await env.DB.prepare(`UPDATE reauth_attempts SET used_at=?
     WHERE browser_hash=? AND provider=? AND used_at IS NULL AND expires_at>?
-    RETURNING id_hash, purpose, user_id, reauth_family, reauth_identity_id`).bind(now(), await sha256hex('browser:' + browser), provider, now()).first();
+    RETURNING id_hash, 'reauth' AS purpose, user_id, family, identity_id`).bind(...search).first()
+    || await env.DB.prepare(`UPDATE auth_attempts SET used_at=?
+    WHERE browser_hash=? AND provider=? AND used_at IS NULL AND expires_at>?
+    RETURNING id_hash, purpose, user_id`).bind(...search).first();
   if (!attempt) return result('expired');
   // Both the HttpOnly browser binding and the state are required: the cookie stops login CSRF,
   // the state stops a foreign callback from completing a live attempt (e.g. a link).
@@ -256,7 +265,7 @@ async function callback(req, env, url, provider, pathState = null) {
     return result('provider_error');
   }
   try {
-    if (attempt.reauth_family) return await reauthProvider(req, env, attempt, proof);
+    if (attempt.purpose === 'reauth') return await reauthProvider(req, env, attempt, proof);
     return attempt.purpose === 'link'
       ? await linkProvider(req, env, attempt, proof)
       : await loginProvider(req, env, proof);
@@ -278,9 +287,9 @@ async function reauthIdentity(env, s, id, provider) {
 
 async function reauthProvider(req, env, attempt, proof) {
   const s = await readSession(req, env);
-  if (!s || s.userId !== attempt.user_id || s.family !== attempt.reauth_family) throw new AuthError('session_mismatch');
+  if (!s || s.userId !== attempt.user_id || s.family !== attempt.family) throw new AuthError('session_mismatch');
   const [provider, namespace, subject] = providerKey(proof);
-  const identity = await reauthIdentity(env, s, attempt.reauth_identity_id, provider);
+  const identity = await reauthIdentity(env, s, attempt.identity_id, provider);
   if (identity.namespace !== namespace || identity.subject !== subject) throw new AuthError('reauth_identity_mismatch', 403);
   const cookie = await rotateSession(env, s, identity.id);
   if (!cookie) throw new AuthError('session_mismatch');
@@ -440,6 +449,8 @@ const POST = {
   '/api/auth/password/change': changePassword,
   '/api/auth/login': login,
   '/api/auth/reauth/password': reauthPassword,
+  '/api/auth/reauth/google/start': (req, env) => startProvider(req, env, 'google', true),
+  '/api/auth/reauth/wg/start': (req, env) => startProvider(req, env, 'wg', true),
   '/api/auth/google/start': (req, env) => startProvider(req, env, 'google'),
   '/api/auth/wg/start': (req, env) => startProvider(req, env, 'wg'),
   '/api/auth/identities/remove': removeIdentity,

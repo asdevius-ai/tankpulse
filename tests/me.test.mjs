@@ -345,6 +345,11 @@ test('battle filters and keysets work across the full visible range, including t
   assert.equal(stats.battles, 6);
   assert.equal(stats.daily.reduce((sum, day) => sum + day.battles, 0), 6);
   assert.equal((await get(t, u, `/api/me/stats?game=${ACC}&from=0&to=${NOW}&daily=1`)).status, 400);
+  const pending = modBattle(t, ACC, NOW + 100);
+  t.db.prepare("UPDATE records SET tank_id=99,status='pending' WHERE arena_unique_id=?").run(pending);
+  const { json: tanks } = await get(t, u, `/api/me/battles/tanks?game=${ACC}`);
+  assert.deepEqual(tanks.tanks, [1, 99]);
+  assert.equal((await get(t, other, `/api/me/battles/tanks?game=${ACC}`)).status, 404);
 });
 
 test('WG lifetime snapshots stay separate from the owner-recorded history', async () => {

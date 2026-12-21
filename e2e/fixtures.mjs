@@ -42,7 +42,7 @@ export const test = base.extend({
     for (const { context, page } of opened) {
       if (testInfo.status !== testInfo.expectedStatus) {
         await testInfo.attach('screenshot-' + opened.indexOf(opened.find((o) => o.page === page)),
-          { body: await page.screenshot().catch(() => Buffer.alloc(0)), contentType: 'image/png' });
+          { body: await page.screenshot({ mask: [page.locator('.token-once')] }).catch(() => Buffer.alloc(0)), contentType: 'image/png' });
       }
       if (!context.allowExternal) expect(context.external, 'the browser tried to leave the test origin').toEqual([]);
       await context.close();

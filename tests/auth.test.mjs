@@ -291,7 +291,7 @@ test('provider reauthentication is bound to the identity and session family, and
   const google = t.db.prepare("SELECT id FROM auth_identities WHERE provider='google'").get().id;
   const wg = t.db.prepare("SELECT id FROM auth_identities WHERE provider='wg'").get().id;
   const googleStart = async () => {
-    const r = await t.post('/api/auth/google/start', { purpose: 'reauth', identity_id: google }, true);
+    const r = await t.post('/api/auth/reauth/google/start', { identity_id: google }, true);
     assert.equal(r.status, 200);
     const auth = new URL((await r.json()).url);
     t.state.nonce = auth.searchParams.get('nonce');
@@ -300,6 +300,7 @@ test('provider reauthentication is bound to the identity and session family, and
   t.db.prepare('UPDATE sessions SET issued_at=issued_at-901').run();
   const original = t.db.prepare('SELECT * FROM sessions').get();
   let callback = await googleStart();
+  assert.equal(t.db.prepare("SELECT count(*) n FROM auth_attempts WHERE used_at IS NULL").get().n, 0);
   t.state.googleClaims = { sub: 'other-identity' };
   assert.match((await t.send(callback)).headers.get('Location'), /reauth_identity_mismatch$/);
   t.state.googleClaims = {};
@@ -308,7 +309,7 @@ test('provider reauthentication is bound to the identity and session family, and
   t.db.prepare("UPDATE sessions SET family='different-session'").run();
   assert.match((await t.send(callback)).headers.get('Location'), /session_mismatch$/);
   assert.equal(t.db.prepare('SELECT reauth_at FROM sessions').get().reauth_at, null);
-  const start = await t.post('/api/auth/wg/start', { purpose: 'reauth', identity_id: wg }, true);
+  const start = await t.post('/api/auth/reauth/wg/start', { identity_id: wg }, true);
   assert.equal(start.status, 200);
   const verified = new URL(t.state.redirect);
   verified.search = new URLSearchParams({ status: 'ok', account_id: '500', access_token: 'a'.repeat(40) });

@@ -295,6 +295,16 @@ const BATTLE_RESULTS = new Map([
   ['loss', 'r.battles = 1 AND r.losses = 1'],
   ['draw', 'r.battles = 1 AND r.wins = 0 AND r.losses = 0'],
 ]);
+const BATTLE_SCOPE = `FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
+  WHERE r.account_id = ?2 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND ${visibleRecords('r', 1)}`;
+
+async function getBattleTanks(req, env, s, url) {
+  const accountId = gameParam(url);
+  await ownGame(env, s.userId, accountId);
+  const { results } = await env.DB.prepare(`SELECT DISTINCT r.tank_id ${BATTLE_SCOPE} ORDER BY r.tank_id`)
+    .bind(s.userId, accountId).all();
+  return reply(200, { tanks: results.map((r) => r.tank_id) });
+}
 
 async function getBattles(req, env, s, url) {
   const accountId = gameParam(url);
@@ -323,8 +333,7 @@ async function getBattles(req, env, s, url) {
       r.source, r.status, r.arena_unique_id, ${sortColumn} AS sort_value,
       EXISTS (SELECT 1 FROM mod_battles m WHERE r.arena_unique_id IS NOT NULL AND m.arena_unique_id = r.arena_unique_id
         AND m.account_id = r.account_id AND m.detail IS NOT NULL AND ${visibleBattles('m', 1)}) AS has_detail
-    FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
-    WHERE r.account_id = ?2 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND ${visibleRecords('r', 1)}
+    ${BATTLE_SCOPE}
       AND (?3 IS NULL OR r.tank_id = ?3) AND r.ts >= ?4 AND r.ts < ?5
       AND (${BATTLE_RESULTS.get(result)}) AND (?6 = 'all' OR r.source = ?6)
       ${before.value === null ? '' : `AND (${sortColumn}, r.id) ${comparison} (?8, ?9)`}
@@ -415,6 +424,7 @@ const GET = {
   '/api/me/stats': getStats,
   '/api/me/lifetime': getLifetime,
   '/api/me/battles': getBattles,
+  '/api/me/battles/tanks': getBattleTanks,
   '/api/me/privacy': getPrivacy,
 };
 const PATCH = {

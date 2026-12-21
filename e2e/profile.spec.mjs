@@ -21,6 +21,17 @@ test('settings save a profile and avatar, preserve text, and keep two browser pr
   await first.page.getByLabel('Ім’я').fill('а'.repeat(33));
   await first.page.getByRole('button', { name: 'Зберегти профіль' }).click();
   await expect(first.page.locator('[data-profile]').getByRole('status')).toContainText('32 символів');
+  await first.page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(first.page.locator('.me-view')).toBeHidden();
+  await first.page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(first.page.locator('.me-view')).toBeVisible();
+  await expect(first.page.getByLabel('Ім’я')).toHaveValue('а'.repeat(33));
   await second.page.goto('/#/me/settings');
   await expect(second.page.getByLabel('Ім’я')).toHaveValue('');
   await expect(second.page.locator('[data-privacy]').getByLabel('Статистика')).toHaveValue('private');

@@ -779,7 +779,7 @@ function syncTabs(tab) {
 }
 
 const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
-const tabFor = (a) => (a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
+const tabFor = (a) => (a === 'me' ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 let profileRequest;
 
 async function route() {
@@ -830,12 +830,22 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && /^#\/(me|account)(\/|$)/.test(location.hash)) route();
 });
-document.addEventListener('visibilitychange', () => {
+document.addEventListener('visibilitychange', async () => {
   if (!/^#\/me(\/|$)/.test(location.hash)) return;
+  const root = app.querySelector('.me-view');
   if (document.hidden) {
-    profileRequest?.abort();
-    app.querySelector('.me-view')?.remove();
-  } else route();
+    if (!root) return;
+    root.style.visibility = 'hidden';
+    root.inert = true;
+    root.querySelector('.token-once')?.remove();
+    root.querySelector('dialog[open]')?.close();
+    return;
+  }
+  const valid = await root?.revalidate?.();
+  if (document.hidden || (root && !root.isConnected)) return;
+  if (!valid) { route(); return; }
+  root.inert = false;
+  root.style.visibility = '';
 });
 window.addEventListener('resize', () => {
   placeIndicator(document.querySelector('.tabs'));

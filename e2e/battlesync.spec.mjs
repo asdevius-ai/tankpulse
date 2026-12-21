@@ -3,6 +3,8 @@
 import { test, expect } from './fixtures.mjs';
 import { addRecord, apiPost, battleBody, count, gameCard, key, sendBattle, seedUser } from './support/helpers.mjs';
 
+test.use({ trace: 'off', screenshot: 'off' });
+
 const toast = (page) => page.locator('#toasts .toast').last();
 const UNTRACKED = 4242;
 

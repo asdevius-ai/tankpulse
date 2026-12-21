@@ -3,6 +3,8 @@
 import { test, expect } from './fixtures.mjs';
 import { SESSION_COOKIE, apiGet, apiPost, count, key } from './support/helpers.mjs';
 
+test.use({ trace: 'off' });
+
 const json = { 'Content-Type': 'application/json' };
 const cookie = (user) => ({ Cookie: `${SESSION_COOKIE}=${user.cookie}` });
 

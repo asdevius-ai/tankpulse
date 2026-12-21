@@ -66,7 +66,7 @@ export async function call(path, { method = 'GET', body, withCsrf = false, signa
     throw new Error('unavailable');
   }
   const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'unavailable');
+  if (!res.ok) throw new Error(data.error || (res.status === 401 ? 'login_required' : 'unavailable'));
   return data;
 }
 
@@ -278,7 +278,7 @@ function gamesSection(me, freshToken) {
       : '<span class="muted">Прив’язка WG недоступна.</span>';
     return `<li class="game empty"><span class="muted">Слот ${slot} вільний</span><span class="auth-providers" data-purpose="link">${add}</span></li>`;
   }).join('');
-  return `<section><h2>WG-акаунти (до двох)</h2><ul class="games">${slots}</ul>
+  return `<section><ul class="games">${slots}</ul>
     <p class="muted">Прив’язка підтверджується входом через Wargaming і додає також WG-вхід. Від’єднання зберігає історію приватною і зупиняє збір.</p></section>`;
 }
 
@@ -328,8 +328,8 @@ function reauthDialog(app, me, action, resume) {
   });
   dialog.querySelectorAll('[data-identity]').forEach((button) => button.addEventListener('click', () => verify(async () => {
     const identity = methods.find((i) => i.id === button.dataset.identity);
-    const { url } = await call(`/api/auth/${identity.provider}/start`, {
-      method: 'POST', withCsrf: true, body: { purpose: 'reauth', identity_id: identity.id },
+    const { url } = await call(`/api/auth/reauth/${identity.provider}/start`, {
+      method: 'POST', withCsrf: true, body: { identity_id: identity.id },
     });
     if (!dialog.open || !app.isConnected) return;
     sessionStorage.setItem(REAUTH_CONTEXT, JSON.stringify({
@@ -513,10 +513,12 @@ export async function viewAuthRoute(app, section, arg) {
     if (['registered', 'signed_in', 'linked', 'password_reset'].includes(arg)) accountChanges.postMessage(null);
     const pending = sessionStorage.getItem(REAUTH_CONTEXT);
     sessionStorage.removeItem(REAUTH_CONTEXT);
-    if (arg === 'reauthenticated' && signedIn && pending) {
-      const context = JSON.parse(pending);
-      if (Date.now() - context.at < 600_000 && /^#\/me\/(games|security)(\/\d+)?$/.test(context.route)) {
-        returnedAction = context;
+    if (signedIn && pending) {
+      let context;
+      try { context = JSON.parse(pending); } catch { /* Discard an invalid continuation. */ }
+      if (context && Date.now() - context.at < 600_000 && /^#\/me\/(games|security)(\/\d+)?$/.test(context.route)) {
+        if (arg === 'reauthenticated') returnedAction = context;
+        else toast(esc(message(arg)));
         location.replace(context.route);
         return;
       }

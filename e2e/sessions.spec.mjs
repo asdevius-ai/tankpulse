@@ -145,6 +145,13 @@ test('an expired confirmation needs a linked provider and explicit confirmation'
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Скасувати' }).click();
   await expect(methods).toHaveCount(2);
+  app.provider.google.mode = 'cancel';
+  await remove.click();
+  await dialog.getByRole('button', { name: 'Google', exact: true }).click();
+  await expect(a.page).toHaveURL(/#\/me\/security$/);
+  await expect(toast(a.page)).toHaveText('Вхід скасовано.');
+  await expect(methods).toHaveCount(2);
+  app.provider.google.mode = 'ok';
   app.state.googleClaims = { sub: 'g-owner' };
   await remove.click();
   await dialog.getByRole('button', { name: 'Google', exact: true }).click();
