@@ -1,7 +1,7 @@
 # Передача роботи
 
-Claude Code · Phase 04 · IN_REVIEW 2026-12-21 · codex/tankpulse-foundation · база a032a2f
-Мета — керування ігровими акаунтами, захист POST /battle для прив’язаних акаунтів, приватність після від’єднання, перевірка на ізольованому staging. Реалізація, автоматичні й ручні перевірки завершені, Phase 04 лишається IN_REVIEW до остаточного погодження власника. Phase 05 не починати до окремої команди.
+Claude Code · Phase 04 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · база a032a2f
+Мета — керування ігровими акаунтами, захист POST /battle для прив’язаних акаунтів, приватність після від’єднання, перевірка на ізольованому staging. Власник погодив завершення Phase 04 (88/88 автотестів, ручні перевірки на staging). Завершення не є дозволом на production deployment. Phase 05 не починати до окремої команди.
 
 ## Процесне рішення ADR-013 (2026-12-21)
 Власник погодив Playwright E2E з Phase 05 і новий порядок завершення фаз, правила в [AGENTS.md](AGENTS.md), [TESTING](project-docs/TESTING.md#playwright-e2e-з-phase-05), [ADR-013](DECISIONS.md#adr-013). Лише документація, код, залежності, staging і production не змінювались. Phase 05 розпочинати після офіційного закриття Phase 04 і нової команди, першим кроком — інфраструктура E2E, потім функціонал. Push не виконано.
@@ -34,10 +34,10 @@ Staging Worker 3f373fae без cron і опитування (crons: [], /_poll 4
 - Backlog Phase 05 з перевірок Phase 03 і 04 — у [roadmap](project-docs/USER_SYSTEM_ROADMAP.md#phase-05).
 
 ## Наступна дія
-Власник остаточно погоджує закриття Phase 04 (зараз IN_REVIEW). Після погодження — оновити статус на COMPLETED у PROGRESS, HANDOFF і Notion. Phase 05 лише за новою командою, спершу Playwright E2E за ADR-013. Перед використанням мода 0.4.0 на production — окрема перевірка сумісності й рішення про ключі.
+Phase 05 — наступна фаза, готова до початку за новою командою власника. За [ADR-013](DECISIONS.md#adr-013) вона починається з інфраструктури Playwright E2E (ізольоване середовище, дані, кілька сесій, артефакти при помилках, GitHub Actions, запуск однією командою), потім функціонал профілів і backlog з Phase 03 і 04 у [roadmap](project-docs/USER_SYSTEM_ROADMAP.md#phase-05). Playwright стає першою залежністю package.json, версію й вплив на node --test погодити окремо. Обов’язкові перевірки перед production — [TESTING](project-docs/TESTING.md#обовязкові-перевірки-перед-production-релізом), без окремого погодження production, merge і deploy не виконувати.
 
 ## Остання прийнята точка
-2026-12-21 · Claude Code · codex/tankpulse-foundation · Phase 04 · IN_REVIEW · коміти 7e6ed05, 067af3a, 9cb9648, 24dfa3e, 00ea4b5, d2e9f40, 6f65e71, 27ba480 і коміт фіналізації. Попередня точка — Phase 03 COMPLETED.
+2026-12-21 · Claude Code · codex/tankpulse-foundation · Phase 04 · COMPLETED · коміти 7e6ed05, 067af3a, 9cb9648, 24dfa3e, 00ea4b5, d2e9f40, 6f65e71, 27ba480, fcdf7f6 і коміт закриття. Попередня точка — Phase 03 COMPLETED.
 
 ## Phase 03 — результат
 Email, Google OIDC і WG EU вхід, прив’язка способів входу, сесії з ротацією та відкликанням, ліміти, аудит і доступ до staging через форму /_stage. Код у [auth](worker/src/auth/), [сесії](worker/src/sessions.js), [міграція 0003](worker/migrations/0003_auth.sql), [клієнт](docs/js/auth.js), [staging](staging/index.js). Рішення в ADR-009 (PROPOSED, лише staging) та ADR-010. Маршрути, команди, ручні сценарії власника й знеособлена звірка staging у [TESTING](project-docs/TESTING.md#phase-03).
