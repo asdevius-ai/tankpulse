@@ -1,12 +1,12 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxrqb65';
-import { CONFIG } from './config.js?v=mxxrqb65';
-import { viewFriends } from './friends.js?v=mxxrqb65';
-import { rollingWn8, summarize } from './wn8.js?v=mxxrqb65';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxuc76k';
+import { CONFIG } from './config.js?v=mxxuc76k';
+import { viewFriends } from './friends.js?v=mxxuc76k';
+import { rollingWn8, summarize } from './wn8.js?v=mxxuc76k';
 import {
   accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=mxxrqb65';
+} from './ui.js?v=mxxuc76k';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -447,7 +447,7 @@ async function settings(panel, root, signal) {
   const { categories } = await api('privacy', null, signal);
   panel.innerHTML = `<div class="me-two">
     <form class="me-panel" data-profile><div class="me-sec"><h2>Профіль</h2></div><div class="me-form">
-      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Порожнє: ви бачите нік основної гри, інші — «Профіль без імені»</span>
+      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Нік першого WG-акаунта стає початковим іменем під час прив’язки, його можна змінити. Ім’я бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний. Порожнє: інші бачать «Профіль без імені»</span>
         <input name="display_name" maxlength="64" value="${esc(profile.display_name || '')}" placeholder="${esc(profile.primary_game?.nickname || '')}" autocomplete="off"><em class="me-count" data-count="display_name" data-max="32"></em></label>
       <label class="me-lab">Короткий опис<span class="small">до 280 символів, переноси дозволені, без &lt; &gt;</span>
         <textarea name="bio" maxlength="560" rows="3">${esc(profile.bio)}</textarea><em class="me-count" data-count="bio" data-max="280"></em></label>

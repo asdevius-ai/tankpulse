@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxrqb65';
-import { avatar, esc, icon, toast } from './ui.js?v=mxxrqb65';
+import { CONFIG } from './config.js?v=mxxuc76k';
+import { avatar, esc, icon, toast } from './ui.js?v=mxxuc76k';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -261,6 +261,7 @@ async function viewLogin(app) {
     ${field('password', 'Пароль', 'password', 'autocomplete="current-password"')}
     <button type="submit">Увійти</button><p class="note"></p></form>
     ${providerButtons('login')}
+    ${wgNameNote()}
     <p class="muted"><a href="#/auth/register">Реєстрація поштою</a> · <a href="#/auth/forgot">Забули пароль?</a></p>`);
   bind(app, async ({ email, password }) => {
     await call('/api/auth/login', { method: 'POST', body: { email, key: await deriveKey(email, password) } });
@@ -304,6 +305,9 @@ async function viewToken(app, token, reset) {
     location.hash = `#/auth/result/${result.result}`;
   });
 }
+
+// Shown before the first game is linked: its nickname becomes visible to other people (ADR-020).
+const wgNameNote = (me) => (config.wg && !me?.games.length ? `<p class="muted small">Якщо ім’я профілю порожнє, ним стане нік першого WG-акаунта. Його бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний. Змінити ім’я можна в налаштуваннях.</p>` : '');
 
 const date = (ts) => new Date(ts * 1000).toLocaleString('uk-UA');
 const PROVIDERS = { email: 'Пошта', google: 'Google', wg: 'Wargaming' };
@@ -361,7 +365,8 @@ function gamesSection(me, freshToken) {
   }).join('');
   return `<section class="me-panel"><div class="me-sec"><h2>WG-акаунти</h2><span class="count">${me.games.length}/2</span></div>
     <ul class="games">${slots}</ul>
-    <p class="muted small">Прив’язка підтверджується входом через Wargaming і додає також WG-вхід. Від’єднання зберігає історію приватною і зупиняє збір.</p></section>`;
+    <p class="muted small">Прив’язка підтверджується входом через Wargaming і додає також WG-вхід. Від’єднання зберігає історію приватною і зупиняє збір.</p>
+    ${wgNameNote(me)}</section>`;
 }
 
 const CONFIRM = {
@@ -459,7 +464,7 @@ export async function viewAccount(app, section, freshToken = null) {
         <div><span class="muted small">Активні сесії</span><b>${me.sessions.length}</b></div>
         <div><span class="muted small">Ігрові акаунти</span><b>${me.games.length}/2</b></div></div></section>
     <section class="me-panel"><div class="me-sec"><h2>Способи входу</h2><span class="count">${me.identities.length}</span></div><ul class="rows">${identities}</ul>
-      ${providerButtons('link') ? '<p class="muted small">Додати ще один спосіб входу:</p>' : ''}${providerButtons('link')}
+      ${providerButtons('link') ? '<p class="muted small">Додати ще один спосіб входу:</p>' : ''}${providerButtons('link')}${wgNameNote(me)}
       ${hasEmail ? '' : `<form class="auth-form" data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
         <button type="submit" class="btn gold">Надіслати підтвердження</button><p class="note"></p></form>`}</section>
     ${hasEmail ? `<section class="me-panel"><div class="me-sec"><h2>Зміна пароля</h2></div><form class="auth-form" data-form="password">
