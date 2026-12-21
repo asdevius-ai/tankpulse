@@ -1,11 +1,11 @@
-import { CONFIG } from './config.js?v=mxwd7s9s';
-import { rollingWn8, summarize } from './wn8.js?v=mxwd7s9s';
+import { CONFIG } from './config.js?v=mxwjwtwe';
+import { rollingWn8, summarize } from './wn8.js?v=mxwjwtwe';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxwd7s9s';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwd7s9s';
-import { viewBattle } from './battle.js?v=mxwd7s9s';
+} from './ui.js?v=mxwjwtwe';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwjwtwe';
+import { viewBattle } from './battle.js?v=mxwjwtwe';
 
 const app = document.getElementById('app');
 const state = {
@@ -788,7 +788,7 @@ async function route() {
   window.scrollTo({ top: 0, behavior: 'instant' });
   try {
     if (a === 'player' && b) await viewPlayer(b, view);
-    else if (a === 'battle' && b) await viewBattle({ app, state }, b, h.split('/')[3] || '', view);
+    else if (a === 'battle' && b) await viewBattle({ app, state, wg, api, wgTankRow, tankFields: TANK_FIELDS }, b, h.split('/')[3] || '', view);
     else if (a === 'overall') await viewOverall(b, view);
     else if (a === 'services') viewServices();
     else if (a === 'marks' || a === 'mastery') await viewThresholds(a, view);
