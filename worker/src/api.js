@@ -1,6 +1,7 @@
 // HTTP API for the site (GET, CORS) + admin endpoints.
 
 import { newStats, wgGet } from './wg.js';
+import { sessionRoute } from './sessions.js';
 import { VISIBLE_PENDING, handleBattle } from './mod.js';
 
 const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
@@ -197,6 +198,9 @@ async function addPlayer(env, nickname) {
 
 export async function handleRequest(req, env, ctx, { poll }) {
   const url = new URL(req.url);
+  if (['/api/auth/session', '/api/auth/logout', '/api/auth/refresh'].includes(url.pathname)) {
+    return sessionRoute(req, env, url);
+  }
   const cors = corsHeaders(req, env);
   const path = url.pathname.replace(/\/+$/, '') || '/';
 

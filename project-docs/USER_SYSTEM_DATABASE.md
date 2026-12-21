@@ -32,9 +32,11 @@ CONFIRMED локально і на окремій staging D1 — [0001](../worke
 users | id T PK, public_id T, status T, created_at, updated_at, version | UNIQUE(public_id), status з pending, active, suspended, deleting. version для умовних змін
 auth_identities | id T PK, user_id T FK users.id, provider T, namespace T, subject T, verified_at, created_at, disabled_at?, password_hash T? | UNIQUE(provider,namespace,subject), індекс (user_id,disabled_at). CHECK допустимих провайдерів і формату, хеш потрібен лише для email
 game_accounts | id T PK, user_id T FK users.id, region T, account_id, slot, is_primary=0, tracked_account_id FK players.account_id, verified_at, created_at | UNIQUE(region,account_id), UNIQUE(user_id,slot), UNIQUE(tracked_account_id), частковий UNIQUE(user_id) для is_primary=1
-sessions | id_hash T PK, user_id T FK users.id, issued_at, last_seen_at, expires_at, revoked_at? | (user_id,revoked_at), (expires_at), expires_at більше issued_at
+sessions | id_hash T PK, family T UNIQUE, user_id T FK users.id, issued_at, last_seen_at, expires_at, revoked_at? | (user_id,revoked_at), (expires_at), expires_at більше issued_at
 auth_attempts | id_hash T PK, user_id T? FK users.id, purpose T, provider T, browser_hash T, nonce_hash T?, expires_at, used_at? | (expires_at), одноразове погашення, для link потрібен user_id
 audit_logs | id T PK, actor_id T? FK users.id, action T, target_ref T?, outcome T, created_at | (actor_id,created_at), (created_at), знеособити перед видаленням
+
+CONFIRMED локально — [0002](../worker/migrations/0002_sessions.sql) після 0001. Час у секундах Unix. Випадковий family зберігається при заміні хешу й дозволяє завершити вже авторизований вихід під час ротації. Зміна статусу на неактивний відкликає всі сесії тригером. Видалення користувача каскадно прибирає сесії.
 
 Перші три таблиці — межа 02. Сесії та спроби потрібні у 03, журнал вводити до перших привілейованих дій. Не зберігати непідтверджені ідентичності в auth_identities. Для email namespace фіксований local, subject — адреса за єдиним правилом нормалізації без провайдерних скорочень. Google — канонічний перевірений issuer і sub, WG — регіон і канонічний десятковий account_id. Не використовувати нік або Google email як ключ. Унікальність охоплює й вимкнені записи до явного звільнення.
 
