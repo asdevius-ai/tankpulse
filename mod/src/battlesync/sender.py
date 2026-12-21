@@ -7,9 +7,11 @@ until the server accepts it. The thread only does files and HTTPS; what happened
 goes back to the game's main thread through a Queue (core drains it from a
 BigWorld.callback timer, the only place that touches the game).
 
-No tokens of any kind are sent: the server accepts battles of the players the
-site tracks and checks the counted stats against the Wargaming API. The mod never
-reads or sends game logins, passwords or game tokens.
+For a game account linked to a TankPulse profile the server needs a BattleSync
+token: the owner creates it on the account page and puts it into config.json
+(account_tokens). It is read at send time, sent only as an Authorization header
+and never written into the outbox or the log. Accounts without a token are sent
+as before. The mod never reads or sends game logins, passwords or game tokens.
 """
 import base64
 import json
@@ -35,6 +37,8 @@ _RETRY_MAX = 600
 _PERMANENT = (400, 413)
 # The site does not track this player (yet): keep the battle, try again rarely.
 _NOT_TRACKED = 403
+# The BattleSync token is missing, wrong or revoked: keep the battle, try again rarely.
+_UNAUTHORIZED = 401
 
 for _d in (OUTBOX_DIR, FAILED_DIR):
     if not os.path.isdir(_d):
@@ -145,9 +149,10 @@ def probe(server_url):
 class Sender(object):
     """One daemon thread that sends outbox files, oldest first."""
 
-    def __init__(self, server_url, results):
+    def __init__(self, server_url, results, headers_for=None):
         self.url = server_url.rstrip('/') + '/battle'
         self.results = results  # Queue of (kind, key, detail) for the main thread
+        self.headers_for = headers_for  # account_id -> extra headers (credentials)
         self._wake = threading.Event()
         self._stop = False
         self._failures = 0
@@ -182,7 +187,7 @@ class Sender(object):
                     self._failures += 1
                     delay = min(_RETRY_MIN * 2 ** (self._failures - 1), _RETRY_MAX)
                     break
-                if outcome == 'not_tracked':
+                if outcome in ('not_tracked', 'unauthorized'):
                     delay = _RETRY_MAX
                     break
                 self._failures = 0
@@ -195,10 +200,16 @@ class Sender(object):
                 body = f.read()
         except (IOError, OSError):
             return 'gone'
-        req = urllib2.Request(self.url, body, {
+        headers = {
             'Content-Type': 'application/json',
             'User-Agent': 'BattleSync/%s' % storage.MOD_VERSION,
-        })
+        }
+        if self.headers_for is not None:
+            try:
+                headers.update(self.headers_for(key.rsplit('_', 1)[-1]))
+            except Exception:
+                log_exc('credentials for %s' % key)
+        req = urllib2.Request(self.url, body, headers)
         try:
             resp = urllib2.urlopen(req, timeout=_TIMEOUT, context=_ssl_context())
             answer = json.loads(resp.read() or '{}')
@@ -208,6 +219,10 @@ class Sender(object):
                 text = e.read()[:300]
             except Exception:
                 pass
+            if e.code == _UNAUTHORIZED:
+                log('send %s: the BattleSync token is missing, wrong or revoked (HTTP 401); kept, will retry', key)
+                self.results.put(('unauthorized', key, e.code))
+                return 'unauthorized'
             if e.code == _NOT_TRACKED:
                 log('send %s: the site does not track this player (HTTP 403 %s); kept, will retry', key, text)
                 self.results.put(('not_tracked', key, e.code))
@@ -232,6 +247,9 @@ class Sender(object):
             os.remove(path)
         except Exception:
             log_exc('clear outbox %s' % key)
-        log('sent %s: %s', key, json.dumps(answer, sort_keys=True))
+        if answer.get('ignored'):
+            log('sent %s: accepted but not stored (%s)', key, answer.get('ignored'))
+        else:
+            log('sent %s: %s', key, json.dumps(answer, sort_keys=True))
         self.results.put(('sent', key, answer))
         return 'sent'

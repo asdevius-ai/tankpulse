@@ -30,7 +30,8 @@ class Server(object):
     def __init__(self):
         self.battles = {}
         self.requests = 0
-        self.mode = 'ok'  # 'ok' | '500' | 'not_tracked' | 'bad'
+        self.mode = 'ok'  # 'ok' | '500' | 'not_tracked' | 'bad' | 'token' | 'paused'
+        self.token = None
         self.headers_seen = []
         outer = self
 
@@ -48,6 +49,12 @@ class Server(object):
                     return self._reply(403, {'error': 'player is not tracked by the site'})
                 if outer.mode == 'bad':
                     return self._reply(400, {'error': 'summary.ts is out of range'})
+                if outer.mode in ('token', 'paused') and self.headers.get('Authorization') != 'Bearer ' + str(outer.token):
+                    return self._reply(401, {'error': 'invalid token'})
+                if outer.mode == 'paused':
+                    b = json.loads(body)
+                    return self._reply(200, {'ok': True, 'ignored': 'paused', 'duplicate': False,
+                                             'arena_unique_id': b['key']['arena_unique_id'], 'recorded': False})
                 b = json.loads(body)
                 key = (b['key']['arena_unique_id'], b['key']['account_id'])
                 duplicate = key in outer.battles
@@ -185,9 +192,49 @@ def main():
         assert [r[0] for r in drain(results)][-1] == 'rejected'
         s.stop()
 
-        # nothing that looks like a credential is sent
+        # nothing that looks like a credential is sent without a token in the config
         for h in srv.headers_seen:
-            assert not [k for k in h if k.lower() in ('authorization', 'cookie')], h
+            assert not [k for k in h if k.lower() in ('authorization', 'cookie', 'x-stage-key')], h
+
+        # --- a linked account: the token from config.json goes in the header, read at send time ---
+        token = 'bs1_' + 'A' * 43
+        stage = 'S' * 40
+        srv.token = token
+        srv.mode = 'token'
+        srv.headers_seen = []
+        results = Queue()
+        s = sender.Sender(srv.url, results, storage.send_headers)
+        k5 = sender.enqueue(normalized(5), {})
+        s.wake()
+        assert wait(lambda: [r for r in drain(results) if r[0] == 'unauthorized'])
+        assert os.path.exists(sender.outbox_path(k5))  # kept, retried rarely
+        n = srv.requests
+        time.sleep(0.6)
+        assert srv.requests == n
+        storage.write_atomic(storage.CONFIG_PATH, storage.dumps({
+            'account_tokens': {'594820217': token, '1': 'not-a-token'}, 'stage_key': stage}))
+        assert wait(lambda: not os.path.exists(sender.outbox_path(k5)), timeout=6)
+        seen = srv.headers_seen[-1]
+        assert seen.get('authorization') == 'Bearer ' + token, seen
+        assert seen.get('x-stage-key') == stage, seen
+        # another account gets no token (a malformed value is dropped, not sent)
+        assert 'Authorization' not in storage.send_headers('1')
+        assert 'Authorization' not in storage.send_headers('2')
+        # --- paused on the site: acknowledged, the battle leaves the outbox and is not resent ---
+        srv.mode = 'paused'
+        k6 = sender.enqueue(normalized(6), {})
+        s.wake()
+        assert wait(lambda: not os.path.exists(sender.outbox_path(k6)))
+        assert k6 in sender.load_sent()
+        s.stop()
+        # the token and the stage key never reach the outbox, the sent list or the log
+        for root, _, files in os.walk(storage.BASE_DIR):
+            for name in files:
+                if name == 'config.json':
+                    continue
+                with open(os.path.join(root, name), 'rb') as f:
+                    data = f.read()
+                assert token[4:] not in data and stage not in data, name
     finally:
         srv.close()
         os.chdir(HERE)

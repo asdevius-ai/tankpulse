@@ -17,7 +17,7 @@ C:\Python27\python.exe -E -s mod/tests/test_sender.py                         # 
 
 | File | Contents |
 | --- | --- |
-| `config.json` | `enabled`, `battle_types` (`all` / `random`), `notify`, `server_url` (set by default; empty = keep battles on disk only) |
+| `config.json` | `enabled`, `battle_types` (`all` / `random`), `notify`, `server_url` (set by default; empty = keep battles on disk only), `account_tokens` (0.4.0+, BattleSync tokens per account), `stage_key` (0.4.0+, isolated test server only) |
 | `battlesync.log` | the mod's own log |
 | `battles/<arenaUniqueID>_<accountID>.raw.json` | the full battle results object the client received |
 | `battles/<arenaUniqueID>_<accountID>.json` | normalized battle, with the timeline |
@@ -49,4 +49,6 @@ The mod only subscribes to events; it does not replace client functions, shows n
 - The sender is its own daemon thread and uses `urllib2` with certificate checks and a 30 s timeout. Network errors, HTTP 5xx and 429 keep the file and retry with backoff (30 s … 10 min) and after a restart. HTTP 400/413 move it to `outbox/failed/`.
 - The game's main thread reads the sender's results every 2 s (`BigWorld.callback`) and shows notifications: "бій відправлено" or "відправлено боїв: N", "помилка відправки, повторю пізніше" (once per battle), "сайт тебе ще не відстежує", "сервер відхилив бій". The sender thread never touches the game.
 - At game start the mod checks once that HTTPS to `server_url` works and writes `server check: … -> HTTP 200` (or the error) to the log.
-- No tokens of any kind are sent: no BattleSync token, and never game logins, passwords or game tokens. HTTP 403 means the site doesn't track the player yet; the battle stays in `outbox/` and is retried every 10 minutes, with one notification per session.
+- An account linked to a TankPulse profile needs a BattleSync token (0.4.0+). The owner creates it on the account page (shown once) and adds it to `config.json` as `"account_tokens": {"<account_id>": "bs1_..."}`. The sender reads it from the config at send time, so no restart is needed, and sends it only as `Authorization: Bearer`; it is never written to the outbox, `sent.txt` or the log. Accounts without a token are sent as before, with no credentials. Game logins, passwords and game tokens are never read or sent.
+- HTTP 403 means the site doesn't track the player yet, or the account is linked and needs a token; HTTP 401 means the token is wrong or revoked. In both cases the battle stays in `outbox/` and is retried every 10 minutes, with one notification per session. A `200` answer with `ignored` (collection paused, or the battle ended before collection started) clears the battle from the outbox; its files stay in `battles/`.
+- The token authorizes the source of the data. It does not prove the battle data is genuine: whoever controls the client can change what the mod sends. Counted stats still come from the WG API (see [ARCHITECTURE.md](../ARCHITECTURE.md#client-mod-battlesync)).

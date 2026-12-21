@@ -243,6 +243,7 @@ class BattleSync(object):
         self._labels = {}       # battle key -> u'Tank, Map' for notifications
         self._retry_noted = set()
         self._not_tracked_noted = False
+        self._unauthorized_noted = False
         self.timeline = None
         self._battle_subs = []
         self._shells = {}
@@ -289,14 +290,14 @@ class BattleSync(object):
         if not (url.startswith('https://') or url.startswith('http://127.0.0.1:')):  # the latter: local tests
             log('sending is off: server_url must start with https://')
             return
-        self.sender = sender.Sender(url, self._send_results)
+        self.sender = sender.Sender(url, self._send_results, storage.send_headers)
         self.writer.submit('backfill', _job_backfill, sender.load_sent(), self.sender.wake)
         self._drain_cb = BigWorld.callback(_DRAIN_EVERY, self._drain)
 
     def _drain(self):
         """Main thread: what the sender did since the last look, as notifications."""
         self._drain_cb = BigWorld.callback(_DRAIN_EVERY, self._drain)
-        sent, retry, rejected, not_tracked = [], [], [], False
+        sent, retry, rejected, not_tracked, unauthorized = [], [], [], False, False
         while True:
             try:
                 kind, key, detail = self._send_results.get_nowait()
@@ -312,6 +313,8 @@ class BattleSync(object):
                 rejected.append((key, detail))
             elif kind == 'not_tracked' and not self._not_tracked_noted:
                 self._not_tracked_noted = not_tracked = True
+            elif kind == 'unauthorized' and not self._unauthorized_noted:
+                self._unauthorized_noted = unauthorized = True
         if not self.cfg.get('notify', True):
             return
         if len(sent) == 1:
@@ -323,6 +326,8 @@ class BattleSync(object):
             self._note(u'BattleSync: помилка відправки, повторю пізніше')
         if not_tracked:
             self._note(u'BattleSync: сайт тебе ще не відстежує, напиши адміністратору. Бої чекають на диску')
+        if unauthorized:
+            self._note(u'BattleSync: ключ недійсний або відкликаний, створи новий на сторінці акаунта. Бої чекають на диску')
         if rejected:
             self._note(u'BattleSync: сервер відхилив бій (HTTP %s), деталі в battlesync.log' % rejected[0][1])
 

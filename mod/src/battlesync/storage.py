@@ -14,7 +14,7 @@ import traceback
 from Queue import Queue, Empty
 
 MOD_ID = 'asdev1us.battlesync'
-MOD_VERSION = '0.3.0'
+MOD_VERSION = '0.4.0'
 
 DEFAULT_CONFIG = {
     'enabled': True,
@@ -24,8 +24,16 @@ DEFAULT_CONFIG = {
     'notify': True,
     # where battles are sent; empty = keep them on disk only
     'server_url': 'https://wn8-tracker.koshyk-connector.workers.dev',
+    # BattleSync tokens from the TankPulse account page, one per game account:
+    # {"<account_id>": "bs1_..."}. Needed only for accounts linked to a TankPulse profile.
+    'account_tokens': {},
+    # Only for the isolated test server: its access key, sent as X-Stage-Key. Leave empty.
+    'stage_key': '',
     'debug': False,
 }
+
+_TOKEN = re.compile(r'^bs1_[A-Za-z0-9_-]{43}$')
+_STAGE_KEY = re.compile(r'^[!-~]{32,256}$')
 
 _LOG_MAX_BYTES = 2 * 1024 * 1024
 
@@ -213,3 +221,29 @@ class Writer(object):
 
     def stop(self):
         self._q.put(('stop', None, ()))
+
+
+def send_headers(account_id):
+    """Sender thread: credentials for one battle, read fresh from config.json so a new or
+    revoked token works without a game restart. Values are never logged."""
+    headers = {}
+    try:
+        cfg = read_json(CONFIG_PATH) if os.path.exists(CONFIG_PATH) else {}
+    except Exception:
+        log('config.json could not be read for sending')
+        return headers
+    tokens = cfg.get('account_tokens') if isinstance(cfg, dict) else None
+    token = tokens.get(str(account_id)) if isinstance(tokens, dict) else None
+    if isinstance(token, basestring):
+        token = token.strip()
+        if _TOKEN.match(token):
+            headers['Authorization'] = 'Bearer ' + str(token)
+        elif token:
+            log('account_tokens has a malformed value for one account; it is not sent')
+    stage = cfg.get('stage_key') if isinstance(cfg, dict) else None
+    if isinstance(stage, basestring) and stage.strip():
+        if _STAGE_KEY.match(stage.strip()):
+            headers['X-Stage-Key'] = str(stage.strip())
+        else:
+            log('stage_key is malformed; it is not sent')
+    return headers
