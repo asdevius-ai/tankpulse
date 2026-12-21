@@ -165,3 +165,9 @@ Public дозволяє перегляд усім, Friends Only — власни
 ### Що ще перевірити
 
 UNKNOWN — безпечна конфігурація сесій, перевірка WG callback, квоти й поведінка D1 під навантаженням. OPEN QUESTION — строки зберігання raw, політика збору після unlink і початкові значення, позначені PROPOSED. Підтримка EU, автозапуск, рівні приватності й майбутній домен погоджені.
+
+## Перевірка ADR-007 у фазі 02
+
+CONFIRMED локально — [HTTPS-тест](../tests/session-origins.mjs) відтворив хости з README на loopback у Chrome і Edge 159 з обмеженням сторонніх cookie. На одному origin браузер надіслав host-only Secure HttpOnly SameSite=Lax cookie. З GitHub Pages до workers.dev після успішного OPTIONS із точним Origin та credentials браузер виконав POST без cookie. Це узгоджується з [правилами Lax](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#lax). Чужий preflight і неправильний CSRF відхилив тестовий сервер. Він імітує callback і не перевіряє провайдерів або бойову конфігурацію.
+
+PROPOSED — погодити один origin для сайту та API через [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/), перевірити маршрути й кеш на staging без купівлі домену. За збереження окремих сервісів розглянути власний спільний домен із точним CORS. До 03 залишаються реальні повернення провайдерів, ротація, logout та ізоляція середовищ. Власника попереджено.

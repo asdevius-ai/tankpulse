@@ -1,21 +1,15 @@
 # Передача роботи
 
-2026-12-21 · Codex · codex/tankpulse-foundation · база 2ab6a47 · Phase 02 · ядро користувачів · IN_PROGRESS
+2026-12-21 · Codex · codex/tankpulse-foundation · база 2ab6a47 · реалізація 09b7883 · Phase 02 · ядро користувачів · BLOCKED
 
-## Мета
-Перевірити адитивну міграцію, серверні операції й сумісність на ізольованій копії. Перевірити межі сесій за ADR-007 до 03.
+## Мета й виконане
+Збережено сім таблиць трекера. [Міграція](worker/migrations/0001_user_core.sql) додає users, game_accounts та auth_identities. [Сервіс](worker/src/users.js) готує пакет для перевірених даних, USER_CORE за замовчуванням вимкнено. HTTP-входу немає. Складений FK WG вимагає власну гру. Тригери захищають останній вхід і активують лише нову прив’язку. ADR-001–007 без змін.
 
-## Виконано
-HEAD збігається з локальним origin/codex/tankpulse-foundation, дерево на старті чисте. Звірено ADR-001–007 і worker/schema.sql. players.account_id є INTEGER PRIMARY KEY, можна додати FK без перебудови. Окремий staging не оголошено. Node 26.15.0, Git 2.56.1, Wrangler у кеші. Без змін віддаленої БД.
+## Перевірки
+На старті чиста гілка збігалася з локальним origin/codex/tankpulse-foundation. Node 26.15.0 до змін 48/48, після 52/52, також із TEST_USER_CORE=1. Node 22 — 52/52. tests/users.test.mjs звіряє синтетичну копію, відновлення, API та обмеження. tests/mod.test.mjs перевірено на обох схемах. Локальний Wrangler 4.176.0 на окремому тимчасовому стані застосував базу й 0001, migrations list порожній. tests/user-races.mjs пройшов чотири гонки Miniflare. [Команди](project-docs/TESTING.md).
+
+## Блокер і залишок
+tests/session-origins.mjs на локальному HTTPS у Chrome й Edge 159 показав відсутність Lax cookie для запиту з Pages до Worker. Власника попереджено. [Висновок за ADR-007](project-docs/USER_SYSTEM_ARCHITECTURE.md). До 03 перевірити обрану схему на staging, повернення Google/WG, ротацію, вихід, ізоляцію середовищ, реальну тестову D1 і знеособлену копію. Підтвердженого staging у Git немає. Віддалені міграції, deploy, push не виконувалися. Приватність старих маршрутів залишається умовою відкриття прив’язок.
 
 ## Наступна дія
-Підготувати перевірки обмежень і копії за project-docs/USER_SYSTEM_MIGRATION.md.
-
-## Ядро
-worker/migrations/0001_user_core.sql та worker/src/users.js. Складений FK WG вимагає власну гру, тригери захищають останній вхід і активують лише нову прив’язку. USER_CORE вимкнено, маршрутів немає. До змін 48/48. Wrangler 4.176.0 на окремому тимчасовому --local --persist-to застосував schema.sql і міграцію. Далі перевірити гонки, копію, сесії та повтор за журналом.
-
-## Перевірки ядра
-tests/users.test.mjs — 4/4 після виправлення закриття копії, Node 22 — 52/52. tests/user-races.mjs — Miniflare 5, чотири гонки пройшли. Wrangler migrations list на тій самій локальній БД не показує незастосованих версій. У tests/session-origins.mjs підміна route не відтворює preflight, замінити локальним HTTPS.
-
-## Межа сесій
-tests/session-origins.mjs тепер використовує локальний HTTPS і одноразові контексти. Chrome та Edge 159 передали Lax лише в межах одного origin. CORS preflight дозволеного сайту пройшов, cookie немає, чужий Origin і хибний CSRF відхилено тестовим сервером. Власника попереджено. tests/mod.test.mjs підтримує TEST_USER_CORE=1, 52/52 на розширеній схемі. Залишилось оновити специфікації. Блокер до 03 — погодити один origin і перевірити callback та сесії на staging.
+Погодити з власником тестування сайту й API на одному origin через Workers Static Assets. Зберегти чинну публікацію до окремого дозволу. Перед передачею між середовищами потрібен погоджений push.
