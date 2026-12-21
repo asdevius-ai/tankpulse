@@ -8,6 +8,49 @@ test.use({ trace: 'off' });
 const json = { 'Content-Type': 'application/json' };
 const cookie = (user) => ({ Cookie: `${SESSION_COOKIE}=${user.cookie}` });
 
+function containsProfileData(value, accountId, subject) {
+  if (typeof value === 'string') {
+    const diagnostic = new RegExp('(?<!\\d)' + accountId + ':');
+    return value === String(accountId) || diagnostic.test(value) ||
+      value.includes('P' + accountId) || (subject !== undefined && value.includes(subject));
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => containsProfileData(entry, accountId, subject));
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.entries(value).some(([key, entry]) =>
+      containsProfileData(key, accountId, subject) || containsProfileData(entry, accountId, subject));
+  }
+  return value === accountId;
+}
+
+function decodeEventDetail(detail) {
+  try {
+    return JSON.parse(detail);
+  } catch {
+    return detail;
+  }
+}
+
+test('privacy checks distinguish identifiers from incidental digits', () => {
+  const unrelated = {
+    sessions: [{ expires_at: 2_000_000_961, family: 'abc-961-def' }],
+  };
+  expect(containsProfileData(unrelated, 961, 'g-bob')).toBe(false);
+  for (const [label, leaked] of [
+    ['numeric account ID', { games: [{ account_id: 961 }] }],
+    ['string account ID', { games: [{ account_id: '961' }] }],
+    ['account-keyed object', { accounts: { 961: {} } }],
+    ['exact ID in another field', { expires_at: 961 }],
+    ['account error', { errors: ['WG account=961: failed'] }],
+    ['nickname in a label', { nickname: 'P961 · EU' }],
+    ['provider subject', { identity: { subject: 'g-bob' } }],
+    ['encoded event detail', decodeEventDetail('{"active":[961]}')],
+  ]) {
+    expect(containsProfileData(leaked, 961, 'g-bob'), label).toBe(true);
+  }
+});
+
 async function twoProfiles(app, seed, open) {
   const alice = await seed({ google: 'g-alice', games: [960] });
   const bob = await seed({ google: 'g-bob', games: [961] });
@@ -20,7 +63,11 @@ async function twoProfiles(app, seed, open) {
 }
 
 test('each profile sees only its own games, keys and sessions', async ({ app, seed, open }) => {
-  const { a, b, anon } = await twoProfiles(app, seed, open);
+  const { alice, a, b, anon } = await twoProfiles(app, seed, open);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  // Keep the session live and reproduce the account digits in its real API response.
+  const expiresAt = Math.ceil(nowSeconds / 1000) * 1000 + 961;
+  app.db.prepare('UPDATE sessions SET expires_at=? WHERE user_id=?').run(expiresAt, alice.userId);
   const tokenOfBob = await apiPost(b.page, '/api/auth/games/tokens/create', key(961));
   expect(tokenOfBob.status).toBe(201);
   const meA = (await apiGet(a.page, '/api/auth/me')).body;
@@ -30,9 +77,10 @@ test('each profile sees only its own games, keys and sessions', async ({ app, se
   expect(meA.games[0].tokens).toEqual([]);
   expect(meB.games[0].tokens).toHaveLength(1);
   expect(meB.games[0].tokens[0]).not.toHaveProperty('token');
-  expect(JSON.stringify(meA)).not.toMatch(/P961|g-bob|961/);
-  expect(JSON.stringify(meB)).not.toMatch(/P960|g-alice|960/);
+  expect(containsProfileData(meA, 961, 'g-bob'), "Alice's response contains Bob's profile data").toBe(false);
+  expect(containsProfileData(meB, 960, 'g-alice'), "Bob's response contains Alice's profile data").toBe(false);
   expect(meA.sessions).toHaveLength(1);
+  expect(meA.sessions[0].expires_at).toBe(expiresAt);
   expect(meA.user.public_id).not.toBe(meB.user.public_id);
   expect((await apiGet(anon.page, '/api/auth/me')).status).toBe(401);
   // The page itself shows nothing of the other profile.
@@ -73,10 +121,14 @@ test('legacy statistics routes do not return linked games to anyone', async ({ a
       expect([path, (await apiGet(who, path)).status]).toEqual([path, 404]);
     }
     const players = (await apiGet(who, '/api/players')).body.players;
-    expect(JSON.stringify(players)).not.toMatch(/960|961|P960|P961/);
+    const status = (await apiGet(who, '/api/status')).body;
+    const eventDetails = status.events.map(({ detail }) => decodeEventDetail(detail));
+    for (const accountId of [960, 961]) {
+      expect(containsProfileData(players, accountId), '/api/players returned game ' + accountId).toBe(false);
+      expect(containsProfileData([status, eventDetails], accountId), '/api/status returned game ' + accountId).toBe(false);
+    }
     const aggregate = (await apiGet(who, '/api/aggregate?account_id=960')).body;
     expect(aggregate).toEqual({ mode: null, players: [] });
-    expect(JSON.stringify((await apiGet(who, '/api/status')).body)).not.toMatch(/"(960|961)"|960:|961:/);
   }
   // Same without any cookie at all, from outside the browser.
   expect((await request.get('/api/records?account_id=960')).status()).toBe(404);
