@@ -1,0 +1,67 @@
+# Дані TankPulse
+
+## CONFIRMED — схема репозиторію
+
+[worker/schema.sql](../worker/schema.sql) у 11176d6 — один файл створення таблиць та індексів IF NOT EXISTS. Версійних SQL-міграцій у Git не знайдено. Повтор CREATE не додає поля наявної таблиці. UNKNOWN — фактична схема production, обсяг, сироти, виконані зміни.
+
+У переліку без позначки тип INTEGER, T означає TEXT, B — BLOB, ? допускає NULL, = задає default. Спільні лічильники S — battles, wins, losses, damage, spotted, frags, def, survived, xp. Час боїв і опитувань у секундах Unix за [poll.js](../worker/src/poll.js).
+
+Таблиця | Колонки й ключі
+---|---
+players | account_id PK, nickname T, active=1, random_battles?, last_battle_time?, pending_since?, baseline_at?, last_record_at?, rec_battles=0, rec_single=0, rec_records=0, mod_token_hash T?, mod_last_seen?, added_at
+tank_snapshots | account_id, tank_id, S. PK(account_id,tank_id), WITHOUT ROWID
+records | id PK AUTOINCREMENT, account_id, tank_id, ts, S, acct_seen_at?, detected_at, source T=api, arena_unique_id T?, status T=final
+events | id PK AUTOINCREMENT, ts, account_id?, kind T, detail T?
+meta | key TEXT PRIMARY KEY без явного NOT NULL, value T?
+mod_battles | id PK AUTOINCREMENT, arena_unique_id T, account_id, ts, bonus_type?, tank_id?, received_at, mod_version T?, schema_version?, summary T (JSON), detail B? (zlib)
+mod_match | mod_id, api_id без оголошеного PK
+
+Явних FK немає. account_id логічно з’єднує players зі знімками, записами, модом та подіями. mod_match тимчасово містить два records.id в одному batch, без посилання на mod_battles.id. meta зберігає last_poll. nickname може змінюватися. Лічильники players прискорюють читання, один records може містити кілька боїв.
+
+- records_acc_ts(account_id,ts DESC,id DESC) підтримує курсор. records_pending(account_id) лише для pending. Унікальний records_arena(arena_unique_id,account_id) діє за ненульової арени.
+- mod_battles_key унікальний за (arena_unique_id,account_id), mod_battles_acc_ts за (account_id,ts DESC) та mod_battles_acc_received за (account_id,received_at) неунікальні. Ключ арени лишається текстовим.
+
+## PROPOSED — ядро за ADR-004
+
+Схема для обговорення, без DDL. Типи як вище, усі PK явно NOT NULL. Внутрішні id генерує сервер. Зовнішні ключі з RESTRICT, видалення залежних даних явне. Перевіряти FK на тестовій D1. Час UTC в секундах.
+
+Таблиця | Поля | Обмеження та індекси
+---|---|---
+users | id T PK, public_id T, status T, created_at, updated_at, version | UNIQUE(public_id), status з pending, active, suspended, deleting. version для умовних змін
+auth_identities | id T PK, user_id T FK users.id, provider T, namespace T, subject T, verified_at, created_at, disabled_at?, password_hash T? | UNIQUE(provider,namespace,subject), індекс (user_id,disabled_at). CHECK допустимих провайдерів і формату, хеш потрібен лише для email
+game_accounts | id T PK, user_id T FK users.id, region T, account_id, slot, is_primary=0, tracked_account_id? FK players.account_id, verified_at, created_at | UNIQUE(region,account_id), UNIQUE(user_id,slot), UNIQUE(tracked_account_id), частковий UNIQUE(user_id) для is_primary=1
+sessions | id_hash T PK, user_id T FK users.id, issued_at, last_seen_at, expires_at, revoked_at? | (user_id,revoked_at), (expires_at), expires_at більше issued_at
+auth_attempts | id_hash T PK, user_id T? FK users.id, purpose T, provider T, browser_hash T, nonce_hash T?, expires_at, used_at? | (expires_at), одноразове погашення, для link потрібен user_id
+audit_logs | id T PK, actor_id T? FK users.id, action T, target_ref T?, outcome T, created_at | (actor_id,created_at), (created_at), знеособити перед видаленням
+
+Перші три таблиці — межа 02. Сесії та спроби потрібні у 03, журнал вводити до перших привілейованих дій. Не зберігати непідтверджені ідентичності в auth_identities. Для email namespace фіксований local, subject — адреса за єдиним правилом нормалізації без провайдерних скорочень. Google — канонічний перевірений issuer і sub, WG — регіон і канонічний десятковий account_id. Не використовувати нік або Google email як ключ. Унікальність охоплює й вимкнені записи до явного звільнення.
+
+### Власність та конкурентність
+
+1. CHECK slot IN (1,2), is_primary IN (0,1), account_id > 0, region з дозволеного списку (спочатку eu). Не покладатися на типізацію вводу SQLite, перевіряти цілі числа й безпечний діапазон JS. Заповнений tracked_account_id дозволений лише для eu і дорівнює account_id. Якщо players відсутній, лишити NULL до звірки. Нові регіони потребують окремої стратегії ключів статистики.
+2. У [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) помилка операції скасовує пакет. В одному пакеті виконати перевірку й погашення спроби, перевірку власника обох ключів, створення за потреби, вибір вільного слота, прив’язку й аудит. Для WG перевіряти також канонічний ключ іншої таблиці при кожній зміні. Не використовувати replace або перезапис власника. Два паралельні запити на один ключ серіалізуються записом і UNIQUE.
+3. Нуль змінених рядків не є помилкою SQL. Запропонований захист для умовних дій — одразу після умовного запису вставляти в службову таблицю batch_guards(request_id T PK, ok INTEGER NOT NULL CHECK ok=1) результат changes() для рівно одного очікуваного рядка й прибирати запис у тому ж пакеті. Перевірити семантику changes() між statements на реальній тестовій D1 до використання. Альтернатива — тригери з RAISE(ABORT) на порушення інваріанта. Без перевіреної атомарності не випускати. Зовнішній виклик провайдера виконати до пакета.
+4. Перемикання primary у пакеті спершу знімає стару позначку, потім умовно встановлює нову лише власнику із захистом від порожнього результату. Нуль основних допустимий. Для видалення identity перевіряти інший дієвий вхід у самій операції включно з disabled_at і станом користувача. Тестувати два одночасні видалення. Від’єднання не видаляє players. Після конфлікту перечитати авторитетний стан, повтор того самого наміру не створює дубль, інший власник отримує нейтральну відмову.
+
+### ER цільового ядра
+
+```mermaid
+erDiagram
+  USERS ||--o{ AUTH_IDENTITIES : authenticates
+  USERS ||--o{ GAME_ACCOUNTS : owns
+  USERS ||--o{ SESSIONS : opens
+  USERS o|--o{ AUTH_ATTEMPTS : initiates
+  USERS o|--o{ AUDIT_LOGS : acts
+  PLAYERS o|--o| GAME_ACCOUNTS : maps
+  PLAYERS ||..o{ RECORDS : tracks
+  PLAYERS ||..o{ TANK_SNAPSHOTS : snapshots
+  PLAYERS ||..o{ MOD_BATTLES : receives
+```
+
+Пунктир показує логічні зв’язки чинних даних, відповідність фактичних рядків ще треба перевірити. Межа двох акаунтів задається слотами. Активний User мусить мати принаймні один придатний вхід.
+
+### Майбутні модулі та відкриті питання
+
+Профіль 1:1 за user_id. Для друзів унікальна впорядкована пара, для блокувань напрямлена. Для сповіщень індекс (recipient_id,read_at,created_at,id), для нагород і платежів унікальний ключ джерела події. Ролі та права через таблиці зв’язків. Деталі у [специфікації](USER_SYSTEM_ARCHITECTURE.md).
+
+OPEN QUESTION — чи дозволяти акаунти без відстеження, які регіони підтримувати та коли звільняти зовнішній ключ після видалення? UNKNOWN — підтримка обраного механізму умовних пакетів у цільовому середовищі.
