@@ -1,14 +1,12 @@
 # Передача роботи
 
-Claude Code · Phase 04 · IN_PROGRESS 2026-12-21 · codex/tankpulse-foundation · база a032a2f
+Claude Code · Phase 04 · IN_PROGRESS 2026-12-21 · codex/tankpulse-foundation · база a032a2f · останній коміт 00ea4b5
 Мета — керування ігровими акаунтами (основний, від’єднання, пауза й відновлення, автозбір), захист POST /battle для прив’язаних акаунтів окремими ключами BattleSync, приватність після від’єднання, перевірка на ізольованому staging з дозволеними реальними запитами WG. Phase 05 не починати.
 
 ## Phase 04 — план і поточна дія
-1. Аудит виконано. Знайдено — від’єднання гри повернуло б історію в публічні старі API (фільтри дивляться лише на game_accounts), тригер activate_tracker скидає ручну паузу при повторній прив’язці, is_primary ніколи не встановлюється (гра власника на staging має 0), конфлікт власника без WG-входу дає conflict замість game_owned, POST /battle приймає бої прив’язаних акаунтів без доказу й відрізняє відстежуваний акаунт від невідомого.
-2. Міграція 0004 — player_state (маркер приватності, що переживає unlink, і пауза з причиною), автоматичний primary, ключі BattleSync. Нові SQL-шляхи лише за USER_CORE, schema.sql не змінювати.
-3. Маршрути /api/auth/games/*, перевірка ключа в POST /battle, мод 0.4.0 з Authorization, UI акаунта.
-4. Тести (червоні до виправлення), Miniflare, Python 2.7, staging за порядком у TESTING.
-Наступна дія — ADR-011 і ADR-012 як PROPOSED, питання власнику, потім 0004.
+1–3. Аудит, міграція 0004, маршрути /api/auth/games/*, ключі BattleSync, мод 0.4.0 і UI виконано (коміти 7e6ed05, 067af3a, 9cb9648, 24dfa3e). Тести 87/87 і з TEST_USER_CORE=1, Python 2.7, Miniflare з гонками Phase 04 (00ea4b5), wrangler migrations apply 0001–0004 на порожній БД.
+4. Staging, 2026-12-21. Резерв before-0004.sql у локальному каталозі TankPulse/phase02-01156683 під LOCALAPPDATA, bookmark Time Travel до міграції 00000009-00000000-00005148-66684834909910e63c517259bca1e7f4. Відновлення копії збіглося з віддаленою D1, репетиція 0004 на копії чиста. 0004 застосовано до D1 01156683. Worker d43d6632 (Phase 04), потім 241e3840 (ручний poll) і **6478f2b9 з тимчасовим cron */5, автозупинка STAGE_POLL_UNTIL о 04:08 UTC**. Secret STAGE_POLL_ACCOUNTS — одна гра профілю власника.
+Наступна дія — після 04:08 UTC звірити результати cron, перерозгорнути без STAGING_POLL і STAGING_CRON (crons: []), перевірити, далі документація, ADR-011/012, Notion, push, CI.
 
 ## Phase 03 — результат
 Email, Google OIDC і WG EU вхід, прив’язка способів входу, сесії з ротацією та відкликанням, ліміти, аудит і доступ до staging через форму /_stage. Код у [auth](worker/src/auth/), [сесії](worker/src/sessions.js), [міграція 0003](worker/migrations/0003_auth.sql), [клієнт](docs/js/auth.js), [staging](staging/index.js). Рішення в ADR-009 (PROPOSED, лише staging) та ADR-010. Маршрути, команди, ручні сценарії власника й знеособлена звірка staging у [TESTING](project-docs/TESTING.md#phase-03).
