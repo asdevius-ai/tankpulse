@@ -1,4 +1,5 @@
 /* Player Center (Phase 05, concept D). Every rule is scoped to .me-view so other pages keep their own look. */
+html:has(.me-view[data-section="friends"]) { scrollbar-gutter: stable; }
 body:has(.me-view) #status { display: none; }
 body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; max-width: 1240px; margin-inline: auto; padding-bottom: 32px; }
@@ -56,6 +57,8 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-navigation nav a .ico { color: var(--faint); }
 .me-navigation nav [aria-current] { color: var(--text); border-bottom-color: var(--gold); }
 .me-navigation nav [aria-current] .ico { color: var(--gold); }
+.me-incoming-count { color: var(--gold); font-variant-numeric: tabular-nums; }
+.auth-incoming-dot:not([hidden]) { display: inline-block; width: 7px; height: 7px; margin-inline-start: 8px; border-radius: 50%; background: var(--gold); vertical-align: middle; }
 
 /* Panels and layout */
 .me-content { display: grid; gap: 16px; min-width: 0; }

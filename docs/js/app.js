@@ -1,13 +1,13 @@
-import { CONFIG } from './config.js?v=mxxihmou';
-import { rollingWn8, summarize } from './wn8.js?v=mxxihmou';
+import { CONFIG } from './config.js?v=mxxpyrvw';
+import { rollingWn8, summarize } from './wn8.js?v=mxxpyrvw';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxxihmou';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxxihmou';
-import { viewBattle } from './battle.js?v=mxxihmou';
-import { initAuth, onAccountChange, viewAuthRoute } from './auth.js?v=mxxihmou';
-import { viewProfile } from './profile.js?v=mxxihmou';
+} from './ui.js?v=mxxpyrvw';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxxpyrvw';
+import { viewBattle } from './battle.js?v=mxxpyrvw';
+import { initAuth, onAccountChange, refreshSocialSummary, viewAuthRoute } from './auth.js?v=mxxpyrvw';
+import { viewProfile } from './profile.js?v=mxxpyrvw';
 
 const app = document.getElementById('app');
 const state = {
@@ -781,6 +781,7 @@ function syncTabs(tab) {
 const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
 const tabFor = (a) => (a === 'me' ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 let profileRequest;
+let profileResume;
 
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
@@ -830,10 +831,42 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && /^#\/(me|account)(\/|$)/.test(location.hash)) route();
 });
+function resumeProfile(root) {
+  if (profileResume?.root === root) return profileResume.promise;
+  const resume = { root };
+  resume.promise = (async () => {
+    const valid = await root?.revalidate?.();
+    // Hiding the page drops the pending check, so a check never outlives the visit it was made for.
+    if (profileResume !== resume) return;
+    profileResume = null;
+    if (document.hidden || (root && !root.isConnected)) return;
+    if (!valid) {
+      // A failed check (null) keeps a page that was never hidden; a hidden one stays closed.
+      if (valid !== null || root.inert) route();
+      return;
+    }
+    root.inert = false;
+    root.style.visibility = '';
+    void root.refreshFriends?.();
+  })();
+  profileResume = resume;
+  return resume.promise;
+}
+
+window.addEventListener('focus', () => {
+  if (document.hidden) return;
+  const root = app.querySelector('.me-view[data-section="friends"]');
+  if (root?.revalidate) void resumeProfile(root);
+  else void refreshSocialSummary();
+});
 document.addEventListener('visibilitychange', async () => {
-  if (!/^#\/me(\/|$)/.test(location.hash)) return;
+  if (!/^#\/me(\/|$)/.test(location.hash)) {
+    if (!document.hidden) void refreshSocialSummary();
+    return;
+  }
   const root = app.querySelector('.me-view');
   if (document.hidden) {
+    profileResume = null;
     if (!root) return;
     root.style.visibility = 'hidden';
     root.inert = true;
@@ -841,11 +874,8 @@ document.addEventListener('visibilitychange', async () => {
     root.querySelector('dialog[open]')?.close();
     return;
   }
-  const valid = await root?.revalidate?.();
-  if (document.hidden || (root && !root.isConnected)) return;
-  if (!valid) { route(); return; }
-  root.inert = false;
-  root.style.visibility = '';
+  if (root?.dataset.section !== 'friends') void refreshSocialSummary();
+  await resumeProfile(root);
 });
 window.addEventListener('resize', () => {
   placeIndicator(document.querySelector('.tabs'));

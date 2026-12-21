@@ -1,13 +1,15 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxihmou';
-import { avatar, esc, icon, toast } from './ui.js?v=mxxihmou';
+import { CONFIG } from './config.js?v=mxxpyrvw';
+import { avatar, esc, icon, toast } from './ui.js?v=mxxpyrvw';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
 let csrf = null;
 let signedIn = false;
+let incomingRequests = 0;
+let socialRequest;
 const accountChanges = new BroadcastChannel('tankpulse-account-change');
 
 export function onAccountChange(listener) {
@@ -66,7 +68,11 @@ export async function call(path, { method = 'GET', body, withCsrf = false, signa
     throw new Error('unavailable');
   }
   const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || (res.status === 401 ? 'login_required' : 'unavailable'));
+  if (!res.ok) {
+    const error = new Error(data.error || (res.status === 401 ? 'login_required' : 'unavailable'));
+    if (error.message === 'not_pending') error.relation = data.relation;
+    throw error;
+  }
   return data;
 }
 
@@ -82,7 +88,38 @@ export async function deriveKey(email, password) {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+export function paintSocialIndicators(root = document) {
+  for (const indicator of root.querySelectorAll('[data-incoming-requests]')) {
+    indicator.hidden = incomingRequests === 0;
+    indicator.setAttribute('aria-label', `Нових запитів: ${incomingRequests}`);
+    if (indicator.dataset.incomingRequests === 'count') indicator.textContent = String(incomingRequests);
+  }
+}
+
+export function refreshSocialSummary({ afterMutation = false } = {}) {
+  if (!signedIn) return Promise.resolve(null);
+  if (socialRequest && !afterMutation) return socialRequest;
+  const request = call('/api/me/social/summary').then((summary) => {
+    if (socialRequest !== request) return null;
+    const { incoming } = summary;
+    incomingRequests = Number.isSafeInteger(incoming) && incoming > 0 ? incoming : 0;
+    paintSocialIndicators();
+    return summary;
+  }).catch((error) => {
+    if (socialRequest === request && ['login_required', 'not_found'].includes(error.message)) {
+      incomingRequests = 0;
+      paintSocialIndicators();
+    }
+    return null;
+  }).finally(() => {
+    if (socialRequest === request) socialRequest = null;
+  });
+  socialRequest = request;
+  return request;
+}
+
 async function refreshState() {
+  const previous = csrf;
   try {
     csrf = (await call('/api/auth/session')).csrf;
     signedIn = true;
@@ -94,7 +131,20 @@ async function refreshState() {
   if (link) {
     link.textContent = signedIn ? 'Акаунт' : 'Увійти';
     link.href = signedIn ? '#/me' : '#/auth/login';
+    if (signedIn) {
+      const indicator = document.createElement('span');
+      indicator.className = 'auth-incoming-dot';
+      indicator.dataset.incomingRequests = '';
+      indicator.setAttribute('role', 'img');
+      link.append(indicator);
+    }
   }
+  if (csrf !== previous || !signedIn) {
+    incomingRequests = 0;
+    socialRequest = null;
+  }
+  paintSocialIndicators();
+  void refreshSocialSummary();
 }
 
 // Keep an active session alive; reading pages alone never extends it.

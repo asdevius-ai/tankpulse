@@ -1,15 +1,17 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { call, viewAccount } from './auth.js?v=mxxihmou';
-import { CONFIG } from './config.js?v=mxxihmou';
-import { rollingWn8, summarize } from './wn8.js?v=mxxihmou';
+import { call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxpyrvw';
+import { CONFIG } from './config.js?v=mxxpyrvw';
+import { viewFriends } from './friends.js?v=mxxpyrvw';
+import { rollingWn8, summarize } from './wn8.js?v=mxxpyrvw';
 import {
   accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=mxxihmou';
+} from './ui.js?v=mxxpyrvw';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
-  ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'], ['security', 'Безпека', 'shield'],
+  ['friends', 'Друзі', 'users'], ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'],
+  ['security', 'Безпека', 'shield'],
 ];
 const SECTION_IDS = SECTIONS.map(([key]) => key);
 const GAME_SECTIONS = ['overview', 'stats', 'battles'];
@@ -514,24 +516,34 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     const { csrf: current } = await call('/api/auth/session', { signal });
     if (signal.aborted) return;
     if (csrf !== current) throw new Error('login_required');
+    // true: same session and games, false: they changed, null: could not check.
     root.revalidate = async () => {
       try {
         const [session, latest] = await Promise.all([call('/api/auth/session', { signal }), api('games', null, signal)]);
         return session.csrf === csrf && latest.games.map((g) => g.account_id).join(',') === games.map((g) => g.account_id).join(',');
-      } catch {
-        return false;
+      } catch (error) {
+        return error.message === 'login_required' ? false : null;
       }
     };
     const game = games.find((g) => String(g.account_id) === requestedGame) || games.find((g) => g.is_primary) || games[0];
     root.ctx = { profile, games, game, section };
     root.innerHTML = `<header class="me-strip me-identity rise"></header>
       <div class="me-navigation rise" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
-    `<a href="${route(key, game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span></a>`).join('')}</nav></div>
+    `<a href="${route(key, key === 'friends' ? null : game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
       <div class="me-content"></div>`;
     drawStrip(root);
+    paintSocialIndicators(root);
+    if (section !== 'friends') void refreshSocialSummary();
     const panel = root.querySelector('.me-content');
     if (section === 'games' || section === 'security') { await viewAccount(panel, section); reveal(panel); }
     else if (section === 'settings') await settings(panel, root, signal);
+    else if (section === 'friends') {
+      root.refreshFriends = () => panel.refreshFriends?.();
+      await viewFriends(panel, {
+        profile, signal, renderAvatar: avatar,
+        onSocialChange: refreshSocialSummary,
+      });
+    }
     else if (!game) {
       panel.innerHTML = `<section class="me-panel">${empty('tank', 'Прив’яжіть WG-акаунт',
         'Профіль поки без гри: статистики й історії боїв немає. Прив’язка підтверджується входом через Wargaming (EU), після неї TankPulse починає збирати бої цього акаунта.',

@@ -1,0 +1,518 @@
+import { call } from './auth.js?v=mxxpyrvw';
+import { esc, fmtDate, icon } from './ui.js?v=mxxpyrvw';
+
+const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
+const labels = {
+  accept: 'Прийняти', decline: 'Відхилити', cancel: 'Скасувати', remove: 'Видалити',
+  block: 'Заблокувати', unblock: 'Розблокувати', send: 'Надіслати запит',
+};
+const emptyLists = {
+  friends: ['Поки немає друзів', 'Поділіться кодом або знайдіть профіль'],
+  incoming: ['Немає вхідних запитів'], outgoing: ['Немає вихідних запитів'], blocks: ['Немає заблокованих профілів'],
+};
+const unavailable = 'Не вдалося виконати запит';
+const emptySearch = 'Нікого не знайдено або профіль не приймає запити';
+const errors = {
+  login_required: 'Увійдіть знову, щоб продовжити', rate_limited: 'Забагато спроб. Спробуйте пізніше',
+  profile_name_required: 'Задайте ім’я профілю в налаштуваннях', friend_limit: 'Ви досягли ліміту друзів',
+  outgoing_limit: 'Ви досягли ліміту вихідних запитів', block_limit: 'Ви досягли ліміту заблокованих профілів',
+};
+const statuses = {
+  accept: 'Додано в друзі', decline: 'Запит прибрано', cancel: 'Запит скасовано', remove: 'Видалено з друзів',
+  block: 'Профіль заблоковано', unblock: 'Профіль розблоковано',
+};
+
+function empty(title, detail = '', action = '') {
+  return `<div class="me-empty friends-state">${icon('users')}<b>${title}</b>${detail ? `<p>${detail}</p>` : ''}${action}</div>`;
+}
+
+function loading(text) {
+  return `<div class="friends-state" role="status"><span>${text}</span><div class="sk friends-skeleton" aria-hidden="true"></div></div>`;
+}
+
+function failure(title, retry = '') {
+  return `<div class="me-error friends-state"><p role="alert">${title}</p>${retry ? `<button class="btn" type="button" data-friends-retry="${retry}">Спробувати ще раз</button>` : ''}</div>`;
+}
+
+function errorMessage(error) {
+  if (error?.message === 'profile_name_required') {
+    return `<a href="#/me/settings">${errors.profile_name_required}</a>`;
+  }
+  return errors[error?.message] || unavailable;
+}
+
+const actions = {
+  none: ['send', [], ['block']], incoming: ['accept', ['decline'], ['block']], outgoing: ['cancel', [], ['block']],
+  friend: [null, [], ['remove', 'block']], blocked: ['unblock', [], []], self: [null, [], []],
+};
+// Only the printed form of a code: twelve hex characters without separators may be a real name.
+const printedCode = /^[0-9a-f]{4}([- ])[0-9a-f]{4}\1[0-9a-f]{4}$/i;
+const relationText = { self: 'Ваш профіль', friend: 'У друзях', outgoing: 'Очікує відповіді', blocked: 'Заблоковано вами' };
+const destructive = { remove: 'Видалити з друзів?', block: 'Заблокувати профіль?' };
+
+function requestFor(action, id) {
+  const request = `friend-requests/${id}`;
+  if (action === 'send') return ['friend-requests', 'POST', { to: id }];
+  if (action === 'accept' || action === 'decline') return [`${request}/${action}`, 'POST', {}];
+  if (action === 'cancel') return [request, 'DELETE'];
+  if (action === 'remove') return [`friends/${id}`, 'DELETE'];
+  if (action === 'block') return [`blocks/${id}`, 'PUT', {}];
+  return [`blocks/${id}`, 'DELETE'];
+}
+
+function cardName(person, blockedList) {
+  return blockedList ? 'Заблокований профіль' : person.name || 'Профіль без імені';
+}
+
+function renderRows(rows, view, profile, renderAvatar) {
+  return `<ul class="friends-list">${rows.map(({ person, since, requested_at }, index) => {
+    const blockedList = view === 'blocks';
+    const name = cardName(person, blockedList);
+    const label = esc(name);
+    const button = (action) => `<button class="btn${action === 'accept' || action === 'send' ? ' gold' : ''}" type="button" data-friends-action="${action}" aria-label="${labels[action]} — ${label}">${labels[action]}</button>`;
+    const [main, secondary, menu] = actions[person.relation] || actions.self;
+    const hint = main === 'send' && !profile.display_name ? `<a href="#/me/settings">${errors.profile_name_required}</a>` : '';
+    const when = since ? fmtDate(since) : requested_at ? fmtDate(requested_at) : '';
+    const note = view === 'friends' && when ? `Друзі з ${when}` : view === 'outgoing' ? 'Очікує відповіді'
+      : view === 'incoming' && when ? `Запит від ${when}` : blockedList && when ? `Заблоковано ${when}` : when || relationText[person.relation] || '';
+    const avatar = blockedList ? '<span class="ava" aria-hidden="true">?</span>' : renderAvatar(person);
+    const more = menu.length ? `<details class="friends-more"><summary class="btn" aria-label="Інші дії — ${label}">⋯</summary><div>${menu.map(button).join('')}</div></details>` : '';
+    return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${avatar}<div class="friends-identity"><b>${label}</b>${note ? `<p>${esc(note)}</p>` : ''}</div><div class="friends-actions">${hint || (main ? button(main) : '')}${secondary.map(button).join('')}${more}</div></li>`;
+  }).join('')}</ul>`;
+}
+
+function renderSearch() {
+  return `<div class="friends-find">
+    <section class="me-panel" aria-labelledby="friends-search-title">
+      <h3 id="friends-search-title">Знайти профіль</h3>
+      <form data-friends-search="name">
+        <label for="friends-name">Повне ім’я профілю</label>
+        <input id="friends-name" required minlength="2" maxlength="64" autocomplete="off" aria-describedby="friends-search-hint">
+        <p id="friends-search-hint" class="friends-muted">Пошук за точним іменем серед тих, хто його увімкнув</p>
+        <button class="btn">Шукати за іменем</button>
+      </form>
+      <form data-friends-search="code">
+        <label for="friends-code">Код друга</label>
+        <input id="friends-code" required maxlength="64" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
+        <button class="btn">Шукати за кодом</button>
+      </form>
+      <div data-friends-results></div>
+    </section>
+    <section class="me-panel" aria-label="Код друга й соціальна приватність" data-friends-settings></section>
+  </div>`;
+}
+
+function renderSettings(settings, code, rotating = false) {
+  const options = (values, selected) => values.map(([value, label]) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
+  return `<h3>Ваш код друга</h3><code data-friends-own-code>${esc(code)}</code>
+    <div class="friends-actions">
+      ${rotating ? '<p>Старий код одразу стане недійсним.</p><button class="btn danger" data-friends-rotate="confirm">Підтвердити</button><button class="btn" data-friends-rotate="back">Назад</button>'
+        : '<button class="btn" data-friends-copy>Копіювати</button><button class="btn" data-friends-rotate="ask">Новий код</button>'}
+    </div>
+    <p class="friends-muted">Коли вас можна знайти, інші бачать ваше ім’я й аватар навіть у приватному профілі</p>
+    <form data-friends-privacy aria-labelledby="friends-privacy-title">
+      <h3 id="friends-privacy-title">Соціальна приватність</h3>
+      <label for="friends-discoverability">Хто може знайти мене</label>
+      <select id="friends-discoverability" name="discoverability">${options([['hidden', 'Ніхто'], ['code', 'Лише за кодом'], ['search', 'За кодом та іменем']], settings.discoverability)}</select>
+      <label for="friends-request-policy">Хто може надсилати запити</label>
+      <select id="friends-request-policy" name="request_policy">${options([['everyone', 'Усі'], ['nobody', 'Ніхто']], settings.request_policy)}</select>
+      <button class="btn">Зберегти</button>
+    </form>`;
+}
+
+export function viewFriends(root, { profile, signal, onSocialChange, renderAvatar }) {
+  root.innerHTML = `<section class="me-panel friends-panel" aria-labelledby="friends-heading">
+    <div class="me-sec"><h2 id="friends-heading" tabindex="-1">${icon('users')}Друзі</h2><button class="btn gold" data-friends-go="find">Знайти друга</button></div>
+    <div class="me-seg friends-tabs" role="tablist" aria-label="Розділи друзів">
+      ${tabs.map(([key, title]) => `<button id="friends-tab-${key}" type="button" role="tab" aria-controls="friends-tab-panel" data-friends-tab="${key}">${title}${key === 'friends' || key === 'requests' ? ' <span hidden></span>' : ''}</button>`).join('')}
+    </div>
+    <div id="friends-tab-panel" role="tabpanel"></div>
+    <p class="friends-feedback" role="status"></p><div data-friends-alert></div>
+  </section>`;
+  const panel = root.querySelector('#friends-tab-panel');
+  const tabButtons = [...root.querySelectorAll('[data-friends-tab]')];
+  const feedback = root.querySelector('.friends-feedback');
+  const alert = root.querySelector('[data-friends-alert]');
+  const api = async (path, method = 'GET', body) => {
+    try {
+      return await call('/api/me/' + path, { method, body, signal, withCsrf: method !== 'GET' });
+    } catch (error) {
+      if (error.message === 'login_required' && live()) location.hash = '#/auth/login';
+      throw error;
+    }
+  };
+  let active = 'friends';
+  let direction = 'incoming';
+  let rows = [];
+  let summary = null;
+  let settings = null;
+  let search = null;
+  let busy = false;
+  let viewVersion = 0;
+  let summaryVersion = 0;
+
+  const live = () => !signal?.aborted && panel.isConnected;
+  const interacting = () => Boolean(panel.querySelector('[data-friends-confirm], .friends-more[open]'));
+  const section = () => active === 'requests' ? direction : active;
+  const focus = (selector) => {
+    const element = root.querySelector(selector);
+    element?.focus();
+    return document.activeElement === element;
+  };
+  const status = (text = '') => { feedback.textContent = text; };
+  const problem = (error) => { alert.innerHTML = error ? failure(errorMessage(error)) : ''; };
+
+  function updateTabs() {
+    tabButtons.forEach((button) => {
+      const key = button.dataset.friendsTab;
+      const selected = key === active;
+      button.setAttribute('aria-selected', selected);
+      button.tabIndex = selected ? 0 : -1;
+      const counter = button.querySelector('span');
+      if (!counter) return;
+      const incoming = key === 'requests';
+      const count = incoming ? summary?.incoming : summary?.friends;
+      counter.hidden = count == null || (incoming && !count);
+      counter.textContent = count ?? '';
+      if (count != null) counter.setAttribute('aria-label', `${incoming ? 'Вхідних запитів' : 'Друзів'}: ${count}`);
+    });
+    panel.setAttribute('aria-labelledby', 'friends-tab-' + active);
+    const find = root.querySelector('[data-friends-go]');
+    find.classList.toggle('gold', active === 'friends');
+    find.style.visibility = active === 'find' ? 'hidden' : '';
+  }
+
+  async function loadSummary(afterMutation = false) {
+    const version = ++summaryVersion;
+    try {
+      const value = await onSocialChange?.({ afterMutation });
+      if (!live() || !value || version !== summaryVersion) return;
+      summary = value;
+      updateTabs();
+      panel.querySelectorAll('[data-friends-direction]').forEach((button) => {
+        const key = button.dataset.friendsDirection;
+        button.textContent = `${key === 'incoming' ? 'Вхідні' : 'Вихідні'} (${summary[key]})`;
+      });
+    } catch {
+      // The list remains usable when its independent summary read fails.
+    }
+  }
+
+  function showRows(target, list, view) {
+    if (list.length) {
+      target.innerHTML = renderRows(list, view, profile, renderAvatar);
+    } else if (view === 'search') {
+      target.innerHTML = empty(emptySearch);
+    } else {
+      target.innerHTML = empty(...emptyLists[view], ...(view === 'friends' ? ['<button class="btn" data-friends-go="find">Знайти друга</button>'] : []));
+    }
+  }
+
+  async function loadList({ quiet = false, focusIndex } = {}) {
+    const view = section();
+    const version = ++viewVersion;
+    if (!quiet) {
+      panel.innerHTML = active === 'requests' ? `<div class="friends-direction" role="group" aria-label="Напрямок запитів">
+        ${[['incoming', 'Вхідні'], ['outgoing', 'Вихідні']].map(([key, label]) => `<button class="btn" data-friends-direction="${key}" aria-pressed="${key === direction}">${label}${summary ? ` (${summary[key]})` : ''}</button>`).join('')}</div><div data-friends-list></div>` : '<div data-friends-list></div>';
+    }
+    const target = panel.querySelector('[data-friends-list]');
+    if (!target) return;
+    if (!quiet) target.innerHTML = loading('Завантажуємо список…');
+    const requests = view === 'incoming' || view === 'outgoing';
+    // A background refresh never redraws a row the user is acting on.
+    const yields = () => quiet && focusIndex == null && (busy || interacting());
+    try {
+      const result = await api(requests ? `friend-requests?direction=${view}` : view);
+      if (!live() || version !== viewVersion || view !== section() || yields()) return;
+      const fresh = result[requests ? 'requests' : view];
+      if (quiet && focusIndex == null && target.querySelector('li') && JSON.stringify(fresh) === JSON.stringify(rows)) return;
+      const selectedRow = document.activeElement?.closest('[data-friends-row]');
+      const focusedIndex = selectedRow?.dataset.friendsRow;
+      const focusedId = focusedIndex != null ? rows[Number(focusedIndex)]?.person.public_id : null;
+      rows = fresh;
+      showRows(target, rows, view);
+      const nextIndex = focusIndex ?? (focusedId == null ? null : rows.findIndex(({ person }) => person.public_id === focusedId));
+      if (nextIndex != null) focus(`[data-friends-row="${nextIndex}"]`) || focus('#friends-heading');
+    } catch {
+      if (!live() || version !== viewVersion || view !== section() || yields()) return;
+      rows = [];
+      target.innerHTML = failure('Не вдалося завантажити список', 'list');
+      if (focusIndex != null) focus('[data-friends-retry="list"]');
+    }
+  }
+
+  async function loadSettings(retry = false) {
+    const target = panel.querySelector('[data-friends-settings]');
+    if (!target) return;
+    target.innerHTML = loading('Завантажуємо налаштування…');
+    try {
+      const value = await api('social/settings');
+      if (!live() || !target.isConnected) return;
+      settings = value;
+      target.innerHTML = renderSettings(settings, settings.friend_code);
+    } catch {
+      if (live() && target.isConnected) target.innerHTML = failure('Не вдалося завантажити налаштування', 'settings');
+    }
+    if (retry && live() && target.isConnected) focus('[data-friends-settings] button');
+  }
+
+  function select(key, focusTab = false) {
+    if (busy) return;
+    active = key;
+    ++viewVersion;
+    updateTabs();
+    status();
+    problem();
+    rows = [];
+    if (focusTab) focus('#friends-tab-' + active);
+    if (key === 'find') {
+      search = null;
+      panel.innerHTML = renderSearch();
+      void loadSettings();
+    } else {
+      void loadList();
+    }
+  }
+
+  // Everything that ignores clicks while busy is disabled, tabs included: nothing may look live and do nothing.
+  function setBusy(value) {
+    busy = value;
+    root.querySelectorAll('.friends-panel :is(button, input, select)')
+      .forEach((control) => { control.disabled = value; });
+  }
+
+  async function performSearch(kind, value, retry = false) {
+    const target = panel.querySelector('[data-friends-results]');
+    const reroute = kind === 'code' ? 'people/lookup' : 'people/search?' + new URLSearchParams({ q: value });
+    const csrf = kind === 'code';
+    search = { kind, value };
+    rows = [];
+    problem();
+    status();
+    target.innerHTML = loading('Шукаємо профіль…');
+    setBusy(true);
+    try {
+      const result = await api(reroute, csrf ? 'POST' : 'GET', csrf ? { code: value } : undefined);
+      if (!live()) return;
+      rows = csrf ? [{ person: result.person }] : result.people.map(person => ({ person }));
+      showRows(target, rows, 'search');
+      status(`Знайдено профілів: ${rows.length}`);
+    } catch (error) {
+      if (!live()) return;
+      if (csrf && error.message === 'not_found') {
+        showRows(target, rows, 'search');
+        status('Знайдено профілів: 0');
+      } else if (error.message === 'bad_request') {
+        target.innerHTML = failure(csrf ? 'Перевірте формат коду друга' : 'Введіть щонайменше два символи імені');
+      } else {
+        target.innerHTML = failure(errorMessage(error), 'search');
+      }
+    } finally {
+      if (live()) {
+        setBusy(false);
+        if (retry) focus('[data-friends-retry="search"]') || focus(`[data-friends-search="${kind}"] input`);
+        else focus(`[data-friends-search="${kind}"] button`);
+      }
+    }
+  }
+
+  function paintSearch(index, relation) {
+    const person = rows[index]?.person;
+    if (!person) return;
+    rows[index] = { person: { ...person, relation } };
+    showRows(panel.querySelector('[data-friends-results]'), rows, 'search');
+    focus(`[data-friends-row="${index}"]`);
+  }
+
+  async function changeRelation(action, index) {
+    const card = rows[index]?.person;
+    if (!card) return;
+    const id = encodeURIComponent(card.public_id);
+    const [path, method, body] = requestFor(action, id);
+    const fromFind = active === 'find';
+    const actionFocus = `[data-friends-row="${index}"]`;
+    let notice = '';
+    let stale = false;
+    problem();
+    status();
+    ++viewVersion;
+    setBusy(true);
+    try {
+      const result = await api(path, method, body);
+      if (!live()) return;
+      notice = action === 'send' ? (result.relation === 'friend' ? statuses.accept : 'Запит надіслано') : statuses[action];
+      if (fromFind) paintSearch(index, result.relation || 'none');
+    } catch (error) {
+      if (!live()) return;
+      stale = error.message === 'not_pending';
+      if (stale && fromFind) paintSearch(index, error.relation || 'none');
+      if (action === 'accept' && stale && error.relation === 'friend') {
+        notice = statuses.accept;
+      } else if (stale) {
+        // One neutral phrase: the reason (cancelled, declined, blocked, inactive) is never told apart.
+        notice = 'Запит уже неактуальний';
+      } else if (action === 'accept' && error.message === 'request_unavailable') {
+        alert.innerHTML = failure('Зараз не вдалося прийняти');
+      } else problem(error);
+    }
+    if (!live()) return;
+    if (!notice) {
+      setBusy(false);
+      if (destructive[action]) restoreRow(index);
+      else focus(`${actionFocus} [data-friends-action="${action}"]`) || focus(actionFocus);
+      return;
+    }
+    if (notice) status(notice);
+    // Counters refresh on their own: the section must not stay locked while they load.
+    void loadSummary(true);
+    try {
+      if (!fromFind) await loadList({ quiet: true, focusIndex: index });
+    } finally {
+      if (live()) setBusy(false);
+    }
+  }
+
+  function restoreRow(index) {
+    const row = panel.querySelector(`[data-friends-row="${index}"]`);
+    const markup = document.createElement('template');
+    markup.innerHTML = renderRows(rows, active === 'find' ? 'search' : section(), profile, renderAvatar);
+    const replacement = markup.content.querySelector(`[data-friends-row="${index}"]`);
+    if (!row || !replacement) return;
+    row.replaceWith(replacement);
+    (replacement.querySelector('summary') || replacement.querySelector('button') || replacement).focus();
+  }
+
+  async function saveSettings(form) {
+    problem();
+    status();
+    const body = Object.fromEntries(new FormData(form));
+    setBusy(true);
+    try {
+      const result = await api('social/settings', 'PATCH', body);
+      if (!live()) return;
+      settings = result;
+      status('Налаштування збережено');
+    } catch (error) {
+      if (live()) problem(error);
+    } finally {
+      if (live()) {
+        setBusy(false);
+        focus('[data-friends-privacy] button');
+      }
+    }
+  }
+
+  function showRotation(rotating) {
+    const target = panel.querySelector('[data-friends-settings]');
+    const draft = Object.fromEntries(new FormData(target.querySelector('form')));
+    target.innerHTML = renderSettings(draft, settings.friend_code, rotating);
+    focus(`[data-friends-rotate="${rotating ? 'confirm' : 'ask'}"]`);
+  }
+
+  async function rotateCode() {
+    problem();
+    status();
+    setBusy(true);
+    try {
+      const result = await api('social/friend-code/rotate', 'POST', {});
+      if (!live()) return;
+      settings.friend_code = result.friend_code;
+      status('Код оновлено');
+    } catch (error) {
+      if (live()) problem(error);
+    } finally {
+      if (live()) {
+        setBusy(false);
+        showRotation(false);
+      }
+    }
+  }
+
+  function onClick(event) {
+    const trigger = event.target.closest('button');
+    if (!trigger || busy) return;
+    const data = trigger.dataset;
+    const next = data.friendsTab || data.friendsGo;
+    if (next) {
+      if (next !== active) select(next, true);
+      return;
+    }
+    if (data.friendsDirection) {
+      if (direction === data.friendsDirection) return;
+      direction = data.friendsDirection;
+      rows = [];
+      status();
+      problem();
+      void loadList();
+      focus(`[data-friends-direction="${direction}"]`);
+      return;
+    }
+    if (data.friendsRetry === 'list') return void loadList({ focusIndex: 0 });
+    if (data.friendsRetry === 'settings') return void loadSettings(true);
+    if (data.friendsRetry === 'search' && search) return void performSearch(search.kind, search.value, true);
+    if ('friendsCopy' in data) {
+      problem();
+      status();
+      void Promise.resolve().then(() => navigator.clipboard.writeText(settings.friend_code)).then(() => {
+        if (live()) status('Код скопійовано');
+      }).catch(() => { if (live()) alert.innerHTML = failure('Не вдалося скопіювати код'); });
+      return;
+    }
+    if (data.friendsRotate === 'ask' || data.friendsRotate === 'back') return showRotation(data.friendsRotate === 'ask');
+    if (data.friendsRotate === 'confirm') return void rotateCode();
+    const action = data.friendsAction || data.friendsConfirm;
+    const row = trigger.closest('[data-friends-row]');
+    if (!row) return;
+    const index = Number(row.dataset.friendsRow);
+    if ('friendsBack' in data) return restoreRow(index);
+    if (!action) return;
+    if (destructive[action] && !data.friendsConfirm) {
+      const group = row.querySelector('.friends-actions');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', `${destructive[action]} ${cardName(rows[index].person, active === 'blocks')}`);
+      group.innerHTML = `<p>${destructive[action]}</p><button class="btn danger" data-friends-confirm="${action}">Підтвердити</button><button class="btn" data-friends-back>Назад</button>`;
+      row.querySelector('[data-friends-confirm]').focus();
+      return;
+    }
+    void changeRelation(action, index);
+  }
+
+  function onSubmit(event) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.target;
+    if (form.matches('[data-friends-privacy]')) return void saveSettings(form);
+    if (!form.dataset.friendsSearch) return;
+    const input = form.querySelector('input');
+    const value = input.value.trim();
+    // A friend code typed into the name field must not end up in a URL.
+    const kind = printedCode.test(value) ? 'code' : form.dataset.friendsSearch;
+    if (kind === 'code') input.value = '';
+    void performSearch(kind, value);
+  }
+
+  const shell = panel.parentElement;
+  shell.addEventListener('click', onClick);
+  shell.addEventListener('submit', onSubmit);
+  root.querySelector('.friends-tabs').addEventListener('keydown', (event) => {
+    const index = tabButtons.indexOf(event.target);
+    if (index < 0 || busy) return;
+    const next = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1,
+    }[event.key];
+    if (next == null) return;
+    event.preventDefault();
+    select(tabs[next][0], true);
+  });
+  const refresh = async () => {
+    if (!live() || busy) return;
+    await Promise.all([loadSummary(), active === 'find' || interacting() ? undefined : loadList({ quiet: true })]);
+  };
+  root.refreshFriends = refresh;
+  signal?.addEventListener('abort', () => {
+    if (root.refreshFriends === refresh) delete root.refreshFriends;
+  }, { once: true });
+  select('friends');
+  void loadSummary();
+}
