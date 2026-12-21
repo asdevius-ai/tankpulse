@@ -2,11 +2,50 @@
 
 ## Phase 03
 
-CONFIRMED локально — node --test tests/sessions.test.mjs створює схему в пам’яті з 0001 і 0002. Перевіряє строк дії, ротацію, блокування, CSRF, одночасний вихід і відкликання, FK та integrity_check. tests/user-races.mjs додатково перевіряє ротацію й блокування в Miniflare. Для Wrangler використати лише новий локальний каталог за інструкцією нижче. Очікуються обидві міграції та порожня черга після застосування.
+CONFIRMED локально — node --test tests/*.test.mjs, 70/70 на Node 26.15.0, також із TEST_USER_CORE=1. [auth.test.mjs](../tests/auth.test.mjs) застосовує 0001–0003 до node:sqlite і замінює Google, WG та Resend локальним fetch. Перевірено реєстрацію з одноразовим посиланням, нейтральні відповіді, вхід, відновлення з відкликанням сесій, зміну пароля, ліміти за поштою, IP і загальним бюджетом листів, Origin і CSRF, Google з PKCE, state та nonce, підміну claims і повтор callback, WG з перевіркою токена через prolongate, відкликанням токенів і ігноруванням account_id із запиту, два слоти, відмову злиття за поштою, чужі identity, повернення гри після unlink, останній вхід, свіжий вхід для прив’язки, список і відкликання сесій, вихід з усіх пристроїв, ворота staging та приватність старих маршрутів. [sessions.test.mjs](../tests/sessions.test.mjs) перевіряє ротацію, строки й CSRF. Mock-тести не доводять роботу реальних провайдерів.
 
-Для локального HTTPS потрібні USER_CORE=enabled, AUTH_SESSIONS=enabled та APP_ORIGIN без кінцевої риски. Видача лише внутрішня після перевірки особи. GET /api/auth/session повертає csrf. POST /api/auth/refresh та POST /api/auth/logout вимагають точного Origin і X-CSRF-Token. Клієнт має викликати refresh за активності користувача. Читання не подовжує сесію. Початкові строки для тестів — 30 хв без оновлення, максимум доба. Перед запуском потрібні ліміти, очищення прострочених записів та браузерні тести.
+[user-races.mjs](../tests/user-races.mjs) у Miniflare застосовує 0001–0003 і повторює гонки. Wrangler на новому порожньому --persist-to застосував 0001–0003 без залишку.
 
-Перед віддаленою 0002 окремо погодити операцію, звірити Worker, D1 та журнал, зберегти й перевірити відновлення експорту 0001 на ізольованій копії. Зіставити кількості рядків чинних таблиць і foreign_key_check до та після. Для відкату вимкнути AUTH_SESSIONS, відкликати сесії та повернути попередній код, залишивши додаткову таблицю. У разі пошкодження зупинити записи й відновити перевірену копію з урахуванням новіших записів.
+Ключ у браузері виводиться з 600000 ітерацій PBKDF2 за [ADR-009](../DECISIONS.md#adr-009). У тестах 1000 ітерацій, сервер перевіряє лише формат. Для API потрібні USER_CORE=enabled, AUTH_SESSIONS=enabled, APP_ORIGIN без кінцевої риски й AUTH_SECRET від 32 символів. Провайдери вмикаються наявністю секретів GOOGLE_CLIENT_ID і GOOGLE_CLIENT_SECRET, WG_APPLICATION_ID, RESEND_API_KEY. Листи надсилаються лише на адреси з EMAIL_ALLOWLIST або всім за EMAIL_DELIVERY=all. Початкові строки сесій — 30 хв без активності, максимум доба. Прив’язка й видалення способу входу потребують входу не старше 15 хвилин.
+
+### Маршрути
+
+Метод і шлях | Призначення
+---|---
+GET /api/auth/config | Доступні способи входу й параметри KDF
+POST /api/auth/email/register, /password/forgot | Лист з одноразовим посиланням, завжди 202
+POST /api/auth/email/inspect, /email/complete | Перевірка посилання, завершення реєстрації, прив’язки або відновлення
+POST /api/auth/login, /password/change | Вхід за паролем, зміна з поточним паролем і CSRF
+POST /api/auth/email/link | Додати пошту до профілю, сесія, CSRF, свіжий вхід
+POST /api/auth/google/start, /wg/start | Початок входу або прив’язки, cookie __Host-tankpulse-attempt на 10 хвилин
+GET /api/auth/google/callback, /wg/callback | Одноразове завершення, перехід на /#/auth/result/код
+GET /api/auth/me | Профіль, способи входу, ігри та сесії власника
+POST /api/auth/identities/remove, /sessions/revoke, /logout, /logout-all, /refresh | Керування входами й сесіями з CSRF
+
+### Staging
+
+2026-12-21 — резерв before-0002-0003.sql у локальному каталозі TankPulse/phase02-01156683 під LOCALAPPDATA збігся з after.sql Phase 02 і пройшов репетицію 0002 та 0003 на копії. На D1 01156683-d7c2-4535-845e-3bcfe35bcea2 застосовано 0002 і 0003, quick_check та foreign_key_check без помилок, кількість рядків трекера незмінна. Додано випадковий секрет AUTH_SECRET без виведення значення. Worker версії 37279f53 з USER_CORE та AUTH_SESSIONS, без cron і observability.
+
+```powershell
+$env:STAGING_D1_ID = '01156683-d7c2-4535-845e-3bcfe35bcea2'
+$env:STAGING_URL = 'https://tankpulse-phase02-staging.koshyk-connector.workers.dev'
+node staging/build.mjs
+npx wrangler deploy --dry-run --config staging/build.local/wrangler.json
+npx wrangler deploy --config staging/build.local/wrangler.json
+node tests/staging.mjs auth
+```
+
+Не використовувати --secrets-file під час deploy, секрети Cloudflare успадковуються. Для node tests/staging.mjs потрібні STAGING_SECRETS з тимчасовим JSON зі STAGE_KEY, розшифрованим з stage.dpapi через ConvertTo-SecureString, і NODE_PATH з playwright-core. Видалити тимчасовий файл після запуску. Режим auth перевіряє 404 без доступу, ворота в Chrome й Edge, Origin на POST зі сторінки, адреси початку Google і WG, живу відповідь WG auth/login, callback без cookie, нейтральну реєстрацію та приховування прив’язаних ігор. Режим final з Phase 02 очікує видимого гравця, тому після 0003 не застосовується.
+
+Відкат — вимкнути AUTH_SESSIONS або USER_CORE у build.mjs і повторно розгорнути, відкликати сесії, залишивши таблиці. У разі пошкодження D1 відновити before-0002-0003.sql на окремій копії за [планом](USER_SYSTEM_MIGRATION.md).
+
+### Реальні провайдери
+
+UNKNOWN до ручної перевірки власником — реальний вхід Google, WG і доставка Resend. Redirect URI будуються з APP_ORIGIN.
+
+- Google, Authorized redirect URI — https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/google/callback
+- WG — redirect_uri https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/wg/callback з параметром state. Якщо WG відкидає параметри запиту, callback покладається на HttpOnly cookie спроби.
+- Resend — лише відправник onboarding@resend.dev і адреса власника акаунта Resend у секреті EMAIL_ALLOWLIST.
 
 ## CONFIRMED — локально та CI
 
@@ -74,7 +113,7 @@ wrangler d1 migrations list wn8 --local --persist-to $state
 
 ### Безпечний повтор
 
-Лише за дозволу на наступний deploy. З кореня перевірити wrangler whoami, wrangler d1 list і список Workers в акаунті. Перед кожною віддаленою дією звірити повний UUID за назвою, чинний binding DB, workers.dev, відсутність routes, cron і production-секретів. Якщо є розбіжність, зупинитися. STAGING_D1_ID береться з перевіреної D1. STAGING_SECRETS вказує на приватний тимчасовий JSON лише зі STAGE_KEY. Після роботи видалити тимчасовий файл. На машині автора JSON збережений через Windows DPAPI для поточного користувача в локальному каталозі TankPulse/phase02-01156683 під LOCALAPPDATA, файл stage.dpapi. Там же синтетичні експорти baseline.sql і after.sql. На іншій машині за потреби згенерувати новий випадковий ключ і замінити тільки staging secret.
+Історичний порядок Phase 02. Після Phase 03 використовувати команди з розділу Phase 03 без --secrets-file, бо на staging уже є секрети провайдерів. Лише за дозволу на наступний deploy. З кореня перевірити wrangler whoami, wrangler d1 list і список Workers в акаунті. Перед кожною віддаленою дією звірити повний UUID за назвою, чинний binding DB, workers.dev, відсутність routes, cron і production-секретів. Якщо є розбіжність, зупинитися. STAGING_D1_ID береться з перевіреної D1. STAGING_SECRETS вказує на приватний тимчасовий JSON лише зі STAGE_KEY. Після роботи видалити тимчасовий файл. На машині автора JSON збережений через Windows DPAPI для поточного користувача в локальному каталозі TankPulse/phase02-01156683 під LOCALAPPDATA, файл stage.dpapi. Там же синтетичні експорти baseline.sql і after.sql. На іншій машині за потреби згенерувати новий випадковий ключ і замінити тільки staging secret.
 
 ```powershell
 $env:STAGING_URL = 'https://tankpulse-phase02-staging.koshyk-connector.workers.dev'

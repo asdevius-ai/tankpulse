@@ -1,9 +1,22 @@
 # Передача роботи
 
-Claude Code · Phase 03 · IN_PROGRESS · codex/tankpulse-foundation · база 58bf426 (на 1 коміт попереду origin до push)
-Мета — email, Google OIDC і WG EU вхід, прив’язка способів входу, ліміти, аудит і cookie-доступ до staging без ключа в URL. Власник додав на staging секрети GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, WG_APPLICATION_ID і RESEND_API_KEY, наявність перевірено без читання значень. Дозволено локальні й staging міграції після резерву, deploy на наявний staging, коміти та push у робочу гілку. Production, main і Phase 04 заборонені.
+Claude Code · Phase 03 · IN_REVIEW · codex/tankpulse-foundation · база 58bf426 · коміти c0b53e5, 590f4d5 і документація після них
+Мета — email, Google OIDC і WG EU вхід, прив’язка способів входу, сесії, ліміти, аудит і доступ до staging без ключа в URL. Реалізацію завершено й перевірено локально та на staging з mock-провайдерами. Реальні входи ще не перевірені, тому фаза не COMPLETED.
 
-Наступна дія — міграція 0003 (спроби, ліміти, аудит), модулі worker/src/auth, приватність старих API для прив’язаних акаунтів, тести з mock провайдерами.
+## Зроблено
+[0003](worker/migrations/0003_auth.sql) — спроби, ліміти, аудит і відкликання сесій при зміні пароля. [Модулі](worker/src/auth/) routes, providers, password, mail, guard, common. [Клієнт](docs/js/auth.js) — вхід, реєстрація, відновлення, акаунт із сесіями та способами входу. [api.js](worker/src/api.js) приховує прив’язані ігри за USER_CORE. [Staging](staging/index.js) пропускає /api/auth/ і відкриває доступ через форму /_stage з Lax cookie. Рішення в ADR-009 (KDF у браузері, PROPOSED до production) та ADR-010. Деталі, маршрути й redirect URI у [TESTING](project-docs/TESTING.md#phase-03).
+
+## Віддалений стан
+Staging D1 01156683 після перевіреного резерву before-0002-0003.sql у локальному каталозі TankPulse/phase02-01156683 отримала 0002 і 0003. Додано секрет AUTH_SECRET. Worker версії 37279f53, без cron і observability. Секрети провайдерів від власника не читалися. EMAIL_ALLOWLIST ще не задано, тому листи не надсилаються, відповіді лишаються нейтральними. Production Worker, D1, Pages і main без змін.
+
+## Перевірки
+node --test tests/*.test.mjs 70/70, також із TEST_USER_CORE=1. Miniflare user-races з 0003 пройшов. Wrangler локально застосував 0001–0003. На staging node tests/staging.mjs auth пройшов у Chrome 159 і Edge 159, включно з живою відповіддю WG auth/login. Режим final Phase 02 після 0003 не застосовується, бо прив’язаний синтетичний гравець прихований.
+
+## Ризики
+Без перевірки реальних Google, WG і Resend. WG може відкидати параметр state у redirect_uri, тоді діє лише HttpOnly cookie спроби. ADR-009 залежить від JavaScript і AUTH_SECRET. Сирі пошти синтетичних спроб у staging D1 до очищення через годину. Ліміти у D1 споживають записи квоти Free.
+
+## Наступна дія
+Власник задає EMAIL_ALLOWLIST, реєструє redirect URI Google, відкриває /_stage і перевіряє три способи входу за інструкцією у звіті. Після підтвердження позначити Phase 03 COMPLETED і зупинитися перед Phase 04.
 
 ## Остання прийнята точка
 
