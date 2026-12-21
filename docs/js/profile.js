@@ -286,6 +286,7 @@ async function statistics(panel, game, state, section, signal) {
 export async function viewProfile(root, section, requestedGame, state, signal) {
   if (!Object.hasOwn(SECTIONS, section)) section = 'overview';
   root.className = 'me-view';
+  root.dataset.section = section;
   root.innerHTML = '<div class="sk me-skeleton" role="status" aria-label="Завантаження профілю"></div>';
   try {
     const { csrf } = await call('/api/auth/session', { signal });

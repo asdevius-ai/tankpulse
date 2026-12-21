@@ -88,9 +88,22 @@ test('history paginates sorted and filtered server results; game navigation surv
 });
 
 test('legacy bookmark, responsive layouts, and API error recovery', async ({ app, seed, open }, testInfo) => {
-  const a = await open(await seed({ google: 'g-a', games: [990, 991] }));
-  addRecord(app, 990);
+  const user = await seed({ google: 'g-a', games: [990, 991] });
+  const a = await open(user);
   await app.world.poll();
+  const now = Math.floor(Date.now() / 1000);
+  for (let day = 0; day < 28; day++) {
+    if (day % 6 === 4) continue;
+    for (let battle = 0; battle < 2 + day % 4; battle++) {
+      const ts = now - day * 86400 - 2400 - battle * 540;
+      addRecord(app, 990, ts);
+      app.db.prepare(`UPDATE records SET tank_id=?, wins=?, losses=?, damage=?, frags=?, spotted=?, survived=?, xp=?
+        WHERE account_id=990 AND ts=?`).run(battle % 2 ? 33 : 1, (day + battle) % 2, 1 - (day + battle) % 2,
+        380 + (day * 79 + battle * 439) % 1900, battle % 3, (day + battle) % 4, day % 2, 420 + battle * 175, ts);
+    }
+  }
+  app.db.prepare(`UPDATE tank_snapshots SET battles=640,wins=343,losses=297,damage=581240,
+    frags=580,spotted=762,survived=231,xp=461200 WHERE account_id=990 AND tank_id=1`).run();
   age.signIn(app, RECENT_PLUS);
   await a.page.goto('/#/account');
   await expect(a.page).toHaveURL(/#\/me\/security$/);
@@ -113,6 +126,10 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
     for (const [section, title] of Object.entries(sections)) {
       await a.page.goto(`/#/me/${section}/990`);
       await expect(a.page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      if (section === 'overview' || section === 'stats') {
+        await expect(a.page.locator('.me-chart')).toHaveCount(2);
+      }
+      if (section === 'battles') await expect(a.page.locator('.me-battle').first()).toBeVisible();
       await expect(a.page.locator('.me-navigation [aria-current=page]')).toBeVisible();
       expect(await a.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await a.page.screenshot({ path: testInfo.outputPath(`${section}-${width}.jpg`), fullPage: true, animations: 'disabled' });
