@@ -1,13 +1,13 @@
-import { CONFIG } from './config.js?v=mxxpyrvw';
-import { rollingWn8, summarize } from './wn8.js?v=mxxpyrvw';
+import { CONFIG } from './config.js?v=mxxrqb65';
+import { rollingWn8, summarize } from './wn8.js?v=mxxrqb65';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxxpyrvw';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxxpyrvw';
-import { viewBattle } from './battle.js?v=mxxpyrvw';
-import { initAuth, onAccountChange, refreshSocialSummary, viewAuthRoute } from './auth.js?v=mxxpyrvw';
-import { viewProfile } from './profile.js?v=mxxpyrvw';
+} from './ui.js?v=mxxrqb65';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxxrqb65';
+import { viewBattle } from './battle.js?v=mxxrqb65';
+import { initAuth, onAccountChange, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=mxxrqb65';
+import { viewProfile } from './profile.js?v=mxxrqb65';
 
 const app = document.getElementById('app');
 const state = {
@@ -857,6 +857,7 @@ window.addEventListener('focus', () => {
   if (document.hidden) return;
   const root = app.querySelector('.me-view[data-section="friends"]');
   if (root?.revalidate) void resumeProfile(root);
+  else if (app.querySelector('.me-view')) void syncSession();
   else void refreshSocialSummary();
 });
 document.addEventListener('visibilitychange', async () => {

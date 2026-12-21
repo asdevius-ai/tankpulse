@@ -28,8 +28,9 @@ export async function issueSession(env, userId) {
   return cookie(token, lifetime);
 }
 
+// The owner is looked up by key: an IN (SELECT …) list would read every user on every request.
 export const live = `id_hash=? AND revoked_at IS NULL AND expires_at>?
-  AND last_seen_at>? AND user_id IN (SELECT id FROM users WHERE status='active')`;
+  AND last_seen_at>? AND EXISTS (SELECT 1 FROM users u WHERE u.id=sessions.user_id AND u.status='active')`;
 
 // Rotate without extending the absolute deadline. An identity is supplied only
 // after its credentials have been verified.

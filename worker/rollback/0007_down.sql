@@ -1,5 +1,7 @@
 -- Run only against an explicitly selected database after backing it up.
 -- This removes all social data. Existing tables are preserved.
+-- Roll the Worker back to a version before 0007 FIRST. The current one reads these tables in
+-- cleanup() and in profile edits, so without them sign-in and registration answer 503.
 DROP TRIGGER social_reactivation_guard;
 DROP TRIGGER block_cleanup;
 DROP TRIGGER block_immutable;

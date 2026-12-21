@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { makeD1 } from './d1-sqlite.mjs';
 import worker from '../worker/src/index.js';
 import stagingWorker from '../staging/index.js';
-import { deriveKey, fixture, googleFlow, origin, owner, registerByEmail, setup, userCount, wgFlow } from './harness.mjs';
+import { deriveKey, fixture, googleFlow, origin, owner, registerByEmail, setup, userCount, watchStatements, wgFlow } from './harness.mjs';
 
 test('email registration, one-time link, login and neutral responses', async () => {
   const t = await setup();
@@ -93,8 +93,10 @@ test('password reset revokes sessions, change needs the current password', async
   assert.equal((await t.post('/api/auth/password/forgot', { email: owner })).status, 202);
   const token = t.linkFrom(t.mail.at(-1));
   assert.equal((await (await t.post('/api/auth/email/inspect', { token })).json()).purpose, 'reset');
+  const watched = watchStatements(t);
   const reset = await t.post('/api/auth/email/complete', { token, key: await deriveKey(owner, 'second password') });
   assert.equal(reset.status, 200);
+  assert.deepEqual(watched.scans(), []);
   assert.equal(t.jar.has('__Host-tankpulse'), false);
   t.jar.set('__Host-tankpulse', first);
   assert.equal((await t.send('/api/auth/me')).status, 401);

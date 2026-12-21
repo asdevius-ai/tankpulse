@@ -1,12 +1,12 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxpyrvw';
-import { CONFIG } from './config.js?v=mxxpyrvw';
-import { viewFriends } from './friends.js?v=mxxpyrvw';
-import { rollingWn8, summarize } from './wn8.js?v=mxxpyrvw';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxrqb65';
+import { CONFIG } from './config.js?v=mxxrqb65';
+import { viewFriends } from './friends.js?v=mxxrqb65';
+import { rollingWn8, summarize } from './wn8.js?v=mxxrqb65';
 import {
   accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=mxxpyrvw';
+} from './ui.js?v=mxxrqb65';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -447,7 +447,7 @@ async function settings(panel, root, signal) {
   const { categories } = await api('privacy', null, signal);
   panel.innerHTML = `<div class="me-two">
     <form class="me-panel" data-profile><div class="me-sec"><h2>Профіль</h2></div><div class="me-form">
-      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Порожнє: показується нік основної гри</span>
+      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Порожнє: ви бачите нік основної гри, інші — «Профіль без імені»</span>
         <input name="display_name" maxlength="64" value="${esc(profile.display_name || '')}" placeholder="${esc(profile.primary_game?.nickname || '')}" autocomplete="off"><em class="me-count" data-count="display_name" data-max="32"></em></label>
       <label class="me-lab">Короткий опис<span class="small">до 280 символів, переноси дозволені, без &lt; &gt;</span>
         <textarea name="bio" maxlength="560" rows="3">${esc(profile.bio)}</textarea><em class="me-count" data-count="bio" data-max="280"></em></label>
@@ -462,7 +462,7 @@ async function settings(panel, root, signal) {
         <small>${esc((PRIVACY[category] || ['', ''])[1])}</small></div>
         <div class="me-seg" role="radiogroup" aria-label="${esc((PRIVACY[category] || [category])[0])}">${allowed.map((value) =>
     `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === level ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('')}</div></div>`).join('')}</div>
-      <p class="me-note">${icon('lock')}<span>Зараз усе бачите лише ви: публічних сторінок і списку друзів ще немає. Рівень «Друзі» зберігається й почне діяти разом із друзями. «Публічно» поки недоступне, рейтинги лишаються приватними.</span></p>
+      <p class="me-note">${icon('lock')}<span>Зараз ці розділи бачите лише ви: перегляду чужих профілів ще немає. Рівень «Друзі» зберігається й почне діяти, коли друзі зможуть відкривати профіль. «Публічно» поки недоступне, рейтинги лишаються приватними. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
   reveal(panel);
   panel.querySelectorAll('[data-count]').forEach((counter) => {
@@ -512,6 +512,8 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
   root.innerHTML = '<div class="sk me-skeleton" role="status" aria-label="Завантаження профілю"></div>';
   try {
     const { csrf } = await call('/api/auth/session', { signal });
+    if (signal.aborted) return;
+    adoptSession(csrf);
     const [{ profile }, { games }] = await Promise.all([api('profile', null, signal), api('games', null, signal)]);
     const { csrf: current } = await call('/api/auth/session', { signal });
     if (signal.aborted) return;

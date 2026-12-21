@@ -1,5 +1,5 @@
-import { call } from './auth.js?v=mxxpyrvw';
-import { esc, fmtDate, icon } from './ui.js?v=mxxpyrvw';
+import { call } from './auth.js?v=mxxrqb65';
+import { esc, fmtDate, icon } from './ui.js?v=mxxrqb65';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -45,8 +45,16 @@ const actions = {
   none: ['send', [], ['block']], incoming: ['accept', ['decline'], ['block']], outgoing: ['cancel', [], ['block']],
   friend: [null, [], ['remove', 'block']], blocked: ['unblock', [], []], self: [null, [], []],
 };
-// Only the printed form of a code: twelve hex characters without separators may be a real name.
-const printedCode = /^[0-9a-f]{4}([- ])[0-9a-f]{4}\1[0-9a-f]{4}$/i;
+// Messengers turn hyphens into dashes and add invisible characters; the API ignores only hyphens and spaces.
+const separators = /[^\p{L}\p{N}]+/gu;
+const bareCode = (value) => value.replace(separators, '');
+// Twelve hex characters with a separator anywhere are a code: it is a secret and must not be searched
+// as a name. Without a separator, or with letters only outside groups of four, it may be a real name.
+function looksLikeCode(value) {
+  const code = bareCode(value);
+  if (code === value || !/^[0-9a-f]{12}$/i.test(code)) return false;
+  return /\d/.test(code) || value.split(separators).filter(Boolean).every((group) => group.length === 4);
+}
 const relationText = { self: 'Ваш профіль', friend: 'У друзях', outgoing: 'Очікує відповіді', blocked: 'Заблоковано вами' };
 const destructive = { remove: 'Видалити з друзів?', block: 'Заблокувати профіль?' };
 
@@ -76,7 +84,7 @@ function renderRows(rows, view, profile, renderAvatar) {
     const note = view === 'friends' && when ? `Друзі з ${when}` : view === 'outgoing' ? 'Очікує відповіді'
       : view === 'incoming' && when ? `Запит від ${when}` : blockedList && when ? `Заблоковано ${when}` : when || relationText[person.relation] || '';
     const avatar = blockedList ? '<span class="ava" aria-hidden="true">?</span>' : renderAvatar(person);
-    const more = menu.length ? `<details class="friends-more"><summary class="btn" aria-label="Інші дії — ${label}">⋯</summary><div>${menu.map(button).join('')}</div></details>` : '';
+    const more = menu.length ? `<details class="friends-more" name="friends-more"><summary class="btn" aria-label="Інші дії — ${label}">⋯</summary><div>${menu.map(button).join('')}</div></details>` : '';
     return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${avatar}<div class="friends-identity"><b>${label}</b>${note ? `<p>${esc(note)}</p>` : ''}</div><div class="friends-actions">${hint || (main ? button(main) : '')}${secondary.map(button).join('')}${more}</div></li>`;
   }).join('')}</ul>`;
 }
@@ -486,14 +494,20 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const input = form.querySelector('input');
     const value = input.value.trim();
     // A friend code typed into the name field must not end up in a URL.
-    const kind = printedCode.test(value) ? 'code' : form.dataset.friendsSearch;
+    const kind = looksLikeCode(value) ? 'code' : form.dataset.friendsSearch;
     if (kind === 'code') input.value = '';
-    void performSearch(kind, value);
+    void performSearch(kind, kind === 'code' ? bareCode(value) : value);
   }
 
   const shell = panel.parentElement;
   shell.addEventListener('click', onClick);
   shell.addEventListener('submit', onSubmit);
+  shell.addEventListener('keydown', (event) => {
+    const menu = event.key === 'Escape' && event.target.closest('.friends-more[open]');
+    if (!menu) return;
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  });
   root.querySelector('.friends-tabs').addEventListener('keydown', (event) => {
     const index = tabButtons.indexOf(event.target);
     if (index < 0 || busy) return;

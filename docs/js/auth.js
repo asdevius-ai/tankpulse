@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxpyrvw';
-import { avatar, esc, icon, toast } from './ui.js?v=mxxpyrvw';
+import { CONFIG } from './config.js?v=mxxrqb65';
+import { avatar, esc, icon, toast } from './ui.js?v=mxxrqb65';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -12,7 +12,10 @@ let incomingRequests = 0;
 let socialRequest;
 const accountChanges = new BroadcastChannel('tankpulse-account-change');
 
+let accountChanged = () => {};
+
 export function onAccountChange(listener) {
+  accountChanged = listener;
   accountChanges.addEventListener('message', async () => {
     await refreshState();
     listener();
@@ -119,14 +122,20 @@ export function refreshSocialSummary({ afterMutation = false } = {}) {
 }
 
 async function refreshState() {
-  const previous = csrf;
+  let token = null;
   try {
-    csrf = (await call('/api/auth/session')).csrf;
-    signedIn = true;
-  } catch {
-    csrf = null;
-    signedIn = false;
-  }
+    token = (await call('/api/auth/session')).csrf;
+  } catch { /* Signed out or unreachable: show the signed-out state. */ }
+  adoptSession(token);
+  void refreshSocialSummary();
+}
+
+// Moves the CSRF token, the header link and the counters to one account together. Call it only when
+// the page of the previous account is no longer shown: its forms must not act for the new one.
+export function adoptSession(token) {
+  const changed = token !== csrf;
+  csrf = token;
+  signedIn = token !== null;
   const link = document.getElementById('auth-link');
   if (link) {
     link.textContent = signedIn ? 'Акаунт' : 'Увійти';
@@ -139,11 +148,29 @@ async function refreshState() {
       link.append(indicator);
     }
   }
-  if (csrf !== previous || !signedIn) {
+  if (changed || !signedIn) {
     incomingRequests = 0;
     socialRequest = null;
   }
   paintSocialIndicators();
+}
+
+// Finds a change of account that no other tab announced. The page of the previous account is redrawn in
+// the same step as the token moves. A failed check changes nothing.
+export async function syncSession() {
+  if (!signedIn) return;
+  const known = csrf;
+  let token = null;
+  try {
+    token = (await call('/api/auth/session')).csrf;
+  } catch (error) {
+    if (error.message !== 'login_required') return;
+  }
+  if (csrf !== known) return;
+  if (token !== known) {
+    adoptSession(token);
+    accountChanged();
+  }
   void refreshSocialSummary();
 }
 
@@ -152,7 +179,7 @@ let lastRefresh = Date.now();
 function keepAlive() {
   if (!signedIn || Date.now() - lastRefresh < 5 * 60_000) return;
   lastRefresh = Date.now();
-  call('/api/auth/refresh', { method: 'POST', withCsrf: true }).catch(() => refreshState());
+  call('/api/auth/refresh', { method: 'POST', withCsrf: true }).catch(syncSession);
 }
 
 export async function initAuth() {
@@ -227,6 +254,8 @@ function bindProviders(app) {
 }
 
 async function viewLogin(app) {
+  // Pages send an ended session here: the header must not keep the previous profile.
+  if (signedIn) void refreshState();
   app.innerHTML = page('Вхід', `<form>
     ${field('email', 'Пошта', 'email', 'autocomplete="username"')}
     ${field('password', 'Пароль', 'password', 'autocomplete="current-password"')}

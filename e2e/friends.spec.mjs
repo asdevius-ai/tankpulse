@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend } from './support/helpers.mjs';
+import { apiGet, apiSend, cookieFor } from './support/helpers.mjs';
 
 const route = '/#/me/friends';
 const tabs = (page) => page.locator('.friends-panel').getByRole('tab');
@@ -262,6 +262,41 @@ test('names with attribute punctuation render as plain text in social results', 
   await expect(panel.getByText(name, { exact: true })).toBeVisible();
   await expect(action(a, 'Надіслати запит', name)).toBeVisible();
   await expect(panel.locator('[data-injected]')).toHaveCount(0);
+  // Here the punctuation reaches the initials in the avatar as well.
+  const { code: second } = await player(seed, open, `"onclick= &amp;`, 'initials');
+  await search(a, second);
+  await expect(action(a, 'Надіслати запит', `"onclick= &amp;`)).toBeVisible();
+  await expect(panel.locator('.friends-person .ava')).toHaveText('"&');
+});
+
+test('the menu of a person closes with Escape and only one stays open', async ({ seed, open }) => {
+  const { page, user } = await player(seed, open, 'Aster');
+  for (const name of ['Birch', 'Cedar']) {
+    const { page: peer, user: peerUser } = await player(seed, open, name);
+    expect((await apiSend(peer, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+    expect((await apiSend(page, 'POST', `/api/me/friend-requests/${peerUser.publicId}/accept`, {})).status).toBe(200);
+  }
+  await page.reload();
+  await more(page, 'Birch').click();
+  await expect(action(page, 'Видалити', 'Birch')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Escape');
+  await expect(action(page, 'Видалити', 'Birch')).toBeHidden();
+  await expect(more(page, 'Birch')).toBeFocused();
+  await more(page, 'Birch').press('Enter');
+  await more(page, 'Cedar').press('Enter');
+  await expect(action(page, 'Видалити', 'Cedar')).toBeVisible();
+  await expect(action(page, 'Видалити', 'Birch')).toBeHidden();
+});
+
+test('profile settings say who sees the name and avatar', async ({ seed, open }) => {
+  const { page } = await player(seed, open, 'Aster');
+  await page.goto('/#/me/settings');
+  const note = page.locator('.me-note', { hasText: 'Ім’я й аватар бачать ваші друзі' });
+  await expect(note).toBeVisible();
+  await expect(page.locator('.me-view')).not.toContainText('списку друзів ще немає');
+  await note.getByRole('link', { name: 'Хто може вас знайти' }).click();
+  await expect(page.locator('.friends-panel')).toBeVisible();
 });
 
 test('the section stays usable while the counters are still loading after an action', async ({ seed, open }) => {
@@ -495,15 +530,27 @@ test('a background refresh does not close an open confirmation', async ({ seed, 
 test('a friend code typed into the name field is looked up without entering a URL', async ({ seed, open }) => {
   const { page: a } = await player(seed, open, 'Aster');
   const { code } = await player(seed, open, 'Birch');
+  const [one, two, three] = code.split('-');
   const urls = [];
-  a.on('request', (request) => urls.push(request.url()));
+  a.on('request', (request) => urls.push(decodeURIComponent(request.url()).toUpperCase()));
   await tab(a, 'Знайти').click();
-  await a.getByLabel('Повне ім’я профілю', { exact: true }).fill(code);
-  await a.getByRole('button', { name: 'Шукати за іменем' }).click();
-  await expect(action(a, 'Надіслати запит', 'Birch')).toBeVisible();
-  expect(urls.filter((url) => url.includes(code))).toEqual([]);
-  await search(a, 'Nobody Here');
-  await expect(a.locator('.friends-feedback')).toHaveText('Знайдено профілів: 0');
+  for (const typed of [code, `${one} ${two}-${three}`, `${one}-${two} ${three}`, `${one}${two}-${three}`,
+    `${one}  ${two} - ${three}`, `${one}\u2013${two}\u2014${three}`.toLowerCase(),
+    `${one}${two.slice(0, 2)}-${two.slice(2)}${three}`, `${one}_${two}.${three}.`, `${one}${two}${three}\u200b`]) {
+    const found = a.waitForResponse((response) => new URL(response.url()).pathname === '/api/me/people/lookup');
+    await a.getByLabel('Повне ім’я профілю', { exact: true }).fill(typed);
+    await a.getByRole('button', { name: 'Шукати за іменем' }).click();
+    expect((await found).status(), typed).toBe(200);
+    await expect(action(a, 'Надіслати запит', 'Birch')).toBeVisible();
+  }
+  expect(urls.filter((url) => url.includes(one) || url.includes(three))).toEqual([]);
+  // Twelve characters without any separator, or words of letters only, can be a real name.
+  for (const name of ['deadbeefcafe', 'Deadbeef Cafe']) {
+    const byName = a.waitForRequest((request) => new URL(request.url()).searchParams.get('q') === name);
+    await search(a, name);
+    await byName;
+    await expect(a.locator('.friends-feedback')).toHaveText('Знайдено профілів: 0');
+  }
 });
 
 test('rows, menus and confirmations fit small screens with long names and 44px targets', async ({ seed, open }) => {
@@ -536,4 +583,111 @@ test('rows, menus and confirmations fit small screens with long names and 44px t
     await expect(a.locator('.friends-feedback')).toHaveText('Знайдено профілів: 0');
     await expect(a.locator('.friends-feedback')).toBeInViewport({ ratio: 1 });
   }
+});
+
+// A has one friend and one incoming request, B has nothing. The page of A stays open.
+async function switchedAccount({ app, seed, open }) {
+  const { page, user } = await player(seed, open, 'Aster');
+  const { page: friend, user: friendUser } = await player(seed, open, 'Birch');
+  const { page: sender } = await player(seed, open, 'Cedar');
+  const other = await seed({ google: 'friends-Dahlia' });
+  expect((await apiSend(friend, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+  expect((await apiSend(page, 'POST', `/api/me/friend-requests/${friendUser.publicId}/accept`, {})).status).toBe(200);
+  expect((await apiSend(sender, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+  await page.reload();
+  await expect(more(page, 'Birch')).toBeVisible();
+  await expect(page.locator('#auth-link').getByLabel('Нових запитів: 1')).toBeVisible();
+  await expect(page.locator('.me-navigation').getByLabel('Нових запитів: 1')).toBeVisible();
+  // One step, as a sign-in in another tab does it: there is never a moment without a session.
+  const swap = () => page.context().addCookies([cookieFor(app, other)]);
+  return { page, other, swap };
+}
+
+for (const [trigger, notify] of [
+  ['returning to the window', (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')))],
+  ['a message from the other tab', (page) => page.evaluate(() => {
+    const channel = new BroadcastChannel('tankpulse-account-change');
+    channel.postMessage(null);
+    channel.close();
+  })],
+]) {
+  test(`an account changed in another tab replaces the previous profile after ${trigger}`, async ({ app, seed, open }) => {
+    const { page, other, swap } = await switchedAccount({ app, seed, open });
+    // The counters of the new account cannot be read: the old ones must not stay instead.
+    await page.route('**/api/me/social/summary', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+    await swap();
+    await notify(page);
+    await expect(page.locator('.friends-panel')).toContainText('Поки немає друзів');
+    await expect(page.getByText('Birch', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Профіль');
+    await expect(page.locator('[data-incoming-requests]:not([hidden])')).toHaveCount(0);
+    // The new account can act at once: its own CSRF token is in use.
+    await tab(page, 'Знайти').click();
+    await page.getByLabel('Хто може знайти мене', { exact: true }).selectOption('hidden');
+    await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
+    await expect(page.locator('.friends-feedback')).toHaveText('Налаштування збережено');
+    expect(app.db.prepare('SELECT discoverability FROM user_social_settings WHERE user_id = ?').get(other.userId).discoverability).toBe('hidden');
+  });
+}
+
+for (const [trigger, notice] of [
+  ['returning to the window', (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')))],
+  // Any key after five minutes extends the session; the old CSRF token is refused then.
+  ['a refused session refresh', async (page) => {
+    await page.evaluate(() => { const { now } = Date; Date.now = () => now() + 6 * 60_000; });
+    await page.locator('input[name="display_name"]').press('Shift');
+  }],
+]) {
+  test(`the settings of the previous profile cannot be saved for the new one after ${trigger}`, async ({ app, seed, open }) => {
+    const { page, other, swap } = await switchedAccount({ app, seed, open });
+    await page.goto('/#/me/settings');
+    const name = page.locator('input[name="display_name"]');
+    await expect(name).toHaveValue('Aster');
+    await swap();
+    await notice(page);
+    await expect(name).toHaveValue('');
+    await expect(page.locator('[data-incoming-requests]:not([hidden])')).toHaveCount(0);
+    await name.fill('Dahlia');
+    await page.getByRole('button', { name: 'Зберегти профіль' }).click();
+    await expect(page.getByText('Зміни збережено.')).toBeVisible();
+    expect(app.db.prepare('SELECT display_name FROM user_profiles WHERE user_id = ?').get(other.userId).display_name).toBe('Dahlia');
+  });
+}
+
+test('window focus keeps an unsaved form of the same profile', async ({ seed, open }) => {
+  const { page } = await player(seed, open, 'Aster');
+  await page.goto('/#/me/settings');
+  const name = page.locator('input[name="display_name"]');
+  await name.fill('Aster Two');
+  const focus = async () => {
+    const checked = page.waitForResponse('**/api/auth/session');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await (await checked).finished();
+    await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 100); }));
+    await expect(name).toHaveValue('Aster Two');
+  };
+  await focus();
+  await page.route('**/api/auth/session', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+  await focus();
+  await expect(page.locator('#auth-link')).toContainText('Акаунт');
+});
+
+test('an ended session leaves no counter of the previous profile on the sign-in page', async ({ app, seed, open }) => {
+  const { page } = await switchedAccount({ app, seed, open });
+  await page.context().clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page).toHaveURL(/#\/auth\/login$/);
+  await expect(page.locator('#auth-link')).toHaveText('Увійти');
+  await expect(page.locator('[data-incoming-requests]:not([hidden])')).toHaveCount(0);
+});
+
+test('requests can be closed after the profile name was cleared', async ({ seed, open }) => {
+  const { page } = await player(seed, open, 'Aster');
+  expect((await apiSend(page, 'PATCH', '/api/me/profile', { display_name: null })).status).toBe(200);
+  await tab(page, 'Знайти').click();
+  await expect(page.getByLabel('Хто може знайти мене', { exact: true })).toHaveValue('search');
+  await page.getByLabel('Хто може надсилати запити', { exact: true }).selectOption('nobody');
+  await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
+  await expect(page.locator('.friends-feedback')).toHaveText('Налаштування збережено');
+  expect((await apiGet(page, '/api/me/social/settings')).body.request_policy).toBe('nobody');
 });

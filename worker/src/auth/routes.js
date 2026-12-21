@@ -153,7 +153,7 @@ async function complete(req, env) {
     const results = await env.DB.batch([
       env.DB.prepare(`UPDATE auth_identities SET password_hash=? WHERE user_id=? AND provider='email'
         AND namespace='local' AND subject=? AND disabled_at IS NULL
-        AND user_id IN (SELECT id FROM users WHERE status='active')`)
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id=auth_identities.user_id AND u.status='active')`)
         .bind(passwordHash, attempt.user_id, attempt.subject),
       await auditStatement(env, req, { actor: attempt.user_id, action: 'password_reset', provider: 'email' }),
     ]);

@@ -62,6 +62,8 @@ async function lookup(req, env, s) {
 }
 
 async function search(req, env, s, url, _id, softLimit) {
+  // The only GET that spends a D1 counter: a link on another site must not use up the viewer's searches.
+  if (['cross-site', 'same-site'].includes(req.headers.get('Sec-Fetch-Site'))) fail('forbidden', 403);
   const q = url.searchParams.get('q');
   const key = q !== null && q.length <= 64 && searchKey(q);
   if (!key) fail('bad_request');
@@ -144,8 +146,9 @@ async function decisionBatch(env, req, s, { context, args, action, auditWhen, wr
   return result.results[0]?.result;
 }
 
-// Resolve the external id inside the decision. Only removing one's own block may select
-// an inactive counterpart. Unknown and self ids always have no target row.
+// Resolve the external id inside the decision. Only removing one's own block or friend may
+// select an inactive counterpart, so neither comes back if that profile is restored.
+// Unknown and self ids always have no target row.
 const PAIR_CONTEXT = `WITH input AS (
     SELECT ?1 AS actor_id, ?2 AS public_id, ?3 AS at, ?4 AS friends_max,
       ?5 AS outgoing_max, ?6 AS incoming_max, ?7 AS blocks_max, ?8 AS cooldown, ?9 AS allow_inactive
@@ -169,10 +172,13 @@ function pairArgs(s, id, allowInactive = false) {
   return [s.userId, id, now(), friends, outgoing, incoming, blocks, cooldown, Number(allowInactive)];
 }
 
+// Same set as social_active_friendships, but SQLite cannot push a column of an outer query into
+// that view and would read every edge of every user. Each half here is one index search.
 function edgeCount(user, status, direction = '') {
-  return `(SELECT count(*) FROM social_active_friendships e
-    WHERE e.user_id = ${user} AND e.status = '${status}'
-      ${direction ? `AND e.requested_by = e.${direction === 'outgoing' ? 'user_id' : 'peer_id'}` : ''})`;
+  const half = (own, peer) => `(SELECT count(*) FROM friendships e JOIN users p ON p.id = e.${peer} AND p.status = 'active'
+    WHERE e.${own} = ${user} AND e.status = '${status}'
+      ${direction ? `AND e.requested_by = e.${direction === 'outgoing' ? own : peer}` : ''})`;
+  return `(${half('user_lo', 'user_hi')} + ${half('user_hi', 'user_lo')})`;
 }
 
 const OWN_FRIENDS = edgeCount('?1', 'accepted');
@@ -298,7 +304,7 @@ function edgeAction(action) {
       FROM input JOIN actor LEFT JOIN target
     )`;
     const result = await decisionBatch(env, req, s, {
-      context, args: pairArgs(s, id, action === 'unblock'), action: `'${action}'`, auditWhen: `result = 'change'`, writes: [write],
+      context, args: pairArgs(s, id, action !== 'block'), action: `'${action}'`, auditWhen: `result = 'change'`, writes: [write],
     });
     if (!result) fail('login_required', 401);
     if (!block) return reply(204);
@@ -328,6 +334,7 @@ async function patchSettings(req, env, s) {
     || ('request_policy' in input && !['everyone', 'nobody'].includes(input.request_policy))) fail('bad_request');
   await limit(env, req, [['social:user', s.userId]]);
   const discoverability = input.discoverability ?? null;
+  // Only turning search on needs a name. Someone who cleared it later can still save the other setting.
   // Profiles from before migration 0007 have no key until the first name edit or search opt-in.
   const legacyName = discoverability === 'search'
     ? await env.DB.prepare('SELECT display_name FROM user_profiles WHERE user_id = ?').bind(s.userId).first('display_name')
@@ -335,7 +342,8 @@ async function patchSettings(req, env, s) {
   const context = `WITH input AS (SELECT ?1 AS actor_id, ?2 AS visibility, ?3 AS policy, ?4 AS name,
       ?5 AS search_key, ?6 AS at), decision AS (
     SELECT CASE WHEN input.visibility = 'search' AND settings.search_key IS NULL
-      AND (input.search_key IS NULL OR p.display_name IS NOT input.name) THEN 'profile_name_required'
+      AND (p.display_name IS NOT input.name
+        OR (input.search_key IS NULL AND settings.discoverability <> 'search')) THEN 'profile_name_required'
       ELSE 'change' END AS result
     FROM input JOIN users u ON u.id = input.actor_id AND u.status = 'active'
     JOIN user_social_settings settings ON settings.user_id = u.id ${PROFILE_JOIN}

@@ -110,6 +110,25 @@ try {
     assert.equal(await DB.prepare('SELECT count(*) AS n FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?').bind(a.userId, b.userId).first('n'), 1);
   }
   {
+    const [a, b] = await contenders('Mutual');
+    assert.equal((await send(a, b)).status, 201);
+    const both = await Promise.all([block(a, b), block(b, a)]);
+    assert.deepEqual(both, Array(2).fill({ status: 200, json: { relation: 'blocked' } }));
+    assert.equal(await link(a, b), null);
+    // Each side has its own block: lifting one of them opens nothing.
+    assert.equal((await call(a, 'DELETE', 'blocks/' + b.publicId)).status, 204);
+    assert.deepEqual(await send(b, a), { status: 409, json: { error: 'request_unavailable' } });
+    assert.deepEqual(await send(a, b), { status: 409, json: { error: 'request_unavailable' } });
+  }
+  {
+    const [a, b] = await contenders('Late');
+    const [sent, blocked] = await Promise.all([send(a, b), block(b, a)]);
+    assert.deepEqual(blocked, { status: 200, json: { relation: 'blocked' } });
+    assert.deepEqual(sent, sent.status === 201 ? { status: 201, json: { relation: 'outgoing' } }
+      : { status: 409, json: { error: 'request_unavailable' } });
+    assert.equal(await link(a, b), null);
+  }
+  {
     const [a, b] = await contenders('Remove');
     assert.equal((await send(a, b)).status, 201);
     const [accepted, removed] = await Promise.all([accept(b, a), remove(a, b)]);
@@ -181,7 +200,7 @@ try {
     assert.equal((await call(a, 'GET', 'blocks')).json.blocks.length, 200);
   }
   assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results, []);
-  console.log('Passed: crossed and duplicate sends, duplicate accepts, accept vs cancel/block/remove, cancel vs resend, repeated blocks, rotation vs lookup and all four concurrent caps');
+  console.log('Passed: crossed and duplicate sends, duplicate accepts, accept vs cancel/block/remove, cancel vs resend, repeated and mutual blocks, send vs block, rotation vs lookup and all four concurrent caps');
 } finally {
   await mf.dispose();
 }

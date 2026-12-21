@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/src/index.js';
+import { cleanup } from '../worker/src/auth/guard.js';
 import { issueSession } from '../worker/src/sessions.js';
 import { userStore } from '../worker/src/users.js';
-import { origin, setup } from './harness.mjs';
+import { readFileSync } from 'node:fs';
+import { origin, setup, watchStatements } from './harness.mjs';
 
 const unknown = '00000000-0000-4000-8000-000000000001';
 const unavailable = { error: 'request_unavailable' };
@@ -445,4 +447,178 @@ test('if the success audit fails the friend request is rolled back with it', asy
   expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 0, friends: 0 });
   t.db.exec('DROP TRIGGER test_audit_failure');
   expect(await send(t, a, b), 201, { relation: 'outgoing' });
+});
+
+test('turning search on needs a name, saving the other setting after clearing it does not', async () => {
+  const t = await setup();
+  const a = await seed(t, 'Alice');
+  assert.equal((await patch(t, a, 'social/settings', { discoverability: 'search' })).status, 200);
+  assert.equal((await patch(t, a, 'profile', { display_name: null }, false)).status, 200);
+  const both = await patch(t, a, 'social/settings', { discoverability: 'search', request_policy: 'nobody' });
+  assert.equal(both.status, 200);
+  assert.equal(both.json.request_policy, 'nobody');
+  const b = await seed(t, 'Bob');
+  expect(await search(t, b, 'Alice'), 200, { people: [] });
+  assert.equal((await patch(t, a, 'social/settings', { discoverability: 'code' })).status, 200);
+  expect(await patch(t, a, 'social/settings', { discoverability: 'search', request_policy: 'nobody' }), 409, { error: 'profile_name_required' });
+});
+
+test('a name cleared while search is being turned on does not leave a stale search key', async () => {
+  const t = await setup();
+  const a = await seed(t, 'Alice');
+  // As after migration 0007: a name without a key.
+  t.db.prepare('UPDATE user_social_settings SET search_key = NULL WHERE user_id = ?').run(a.userId);
+  const { DB } = t.env;
+  t.env.DB = { ...DB, batch: (list) => {
+    t.db.prepare('UPDATE user_profiles SET display_name = NULL WHERE user_id = ?').run(a.userId);
+    return DB.batch(list);
+  } };
+  expect(await patch(t, a, 'social/settings', { discoverability: 'search' }), 409, { error: 'profile_name_required' });
+  const row = t.db.prepare('SELECT discoverability, search_key FROM user_social_settings WHERE user_id = ?').get(a.userId);
+  assert.deepEqual({ ...row }, { discoverability: 'code', search_key: null });
+});
+
+test('an inactive friend can be removed for good', async () => {
+  const t = await setup();
+  const [a, b, c] = [await seed(t, 'Alice'), await seed(t, 'Bob'), await seed(t, 'Carol')];
+  insertFriendship(t, a, b, 'accepted');
+  insertFriendship(t, a, c, 'accepted');
+  suspend(t, b);
+  expect(await remove(t, a, 'friends/' + b.publicId), 204, null);
+  t.db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(b.userId);
+  assert.deepEqual((await read(t, a, 'friends')).json.friends.map(({ person }) => person.name), ['Carol']);
+});
+
+test('a link on another site cannot spend the search limit', async () => {
+  const t = await setup();
+  const a = await seed(t, 'Alice');
+  const visit = (site) => request(t.env, '/api/me/people/search?q=Nobody', { headers: { Cookie: a.cookie, 'Sec-Fetch-Site': site } });
+  for (const site of ['cross-site', 'same-site']) for (let i = 0; i < 31; i++) assert.equal((await visit(site)).status, 403);
+  for (const site of ['same-origin', 'none']) assert.equal((await visit(site)).status, 200);
+});
+
+test('a profile without a name accepts, declines, blocks and shares its code', async () => {
+  const t = await setup();
+  const nameless = await seed(t, 'nameless', null);
+  const [a, b] = [await seed(t, 'Alice'), await seed(t, 'Bob')];
+  expect(await send(t, a, nameless), 201, { relation: 'outgoing' });
+  expect(await send(t, b, nameless), 201, { relation: 'outgoing' });
+  expect(await action(t, nameless, a, 'accept'), 200, { relation: 'friend' });
+  expect(await action(t, nameless, b, 'decline'), 200, { relation: 'none' });
+  assert.deepEqual((await read(t, a, 'friends')).json.friends[0].person, card(nameless, null, '?', 'friend'));
+  expect(await put(t, nameless, 'blocks/' + a.publicId), 200, { relation: 'blocked' });
+  // Only the person who blocked learns it from an outdated request.
+  for (const verb of ['accept', 'decline']) {
+    expect(await action(t, nameless, a, verb), 409, { error: 'not_pending', relation: 'blocked' });
+    expect(await action(t, a, nameless, verb), 409, notPending);
+  }
+  expect(await post(t, nameless, 'social/friend-code/rotate'), 200,
+    { friend_code: (await read(t, nameless, 'social/settings')).json.friend_code });
+});
+
+test('friendship opens no reader and survives changes of the WG account', async () => {
+  const t = await setup();
+  const [a, b] = [await seed(t, 'Alice'), await seed(t, 'Bob')];
+  const store = userStore(t.env);
+  const link = () => t.env.DB.batch(store.linkGame(b.userId, { provider: 'wg', region: 'eu', accountId: 715, nickname: 'SyntheticGameOnly' }));
+  await link();
+  const readers = ['/api/players', '/api/status', '/api/aggregate?account_id=715&n=100', '/api/records?account_id=715',
+    '/api/battle?arena=1&account_id=715', '/api/me/battles?game=715', '/api/me/stats?game=715', '/api/me/lifetime?game=715',
+    '/api/me/people/' + b.publicId, '/api/me/friends/' + b.publicId];
+  const views = () => Promise.all(readers.map(async (path) => {
+    const res = await request(t.env, path, { headers: { Cookie: a.cookie } });
+    return [path, res.status, await res.text()];
+  }));
+  const before = await views();
+  assert.ok(!JSON.stringify(before).includes('SyntheticGameOnly'));
+  insertFriendship(t, a, b, 'accepted');
+  assert.deepEqual(await views(), before);
+  const friends = await read(t, a, 'friends');
+  const unlinked = await request(t.env, '/api/auth/games/unlink', { method: 'POST',
+    headers: { Cookie: b.cookie, Origin: origin, 'X-CSRF-Token': b.csrf, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ region: 'eu', account_id: 715 }) });
+  assert.ok(unlinked.ok, await unlinked.text());
+  assert.deepEqual(await read(t, a, 'friends'), friends);
+  await link();
+  assert.deepEqual(await read(t, a, 'friends'), friends);
+});
+
+test('requests, other changes and shared addresses have their own rate limits', async () => {
+  const t = await setup();
+  const users = [];
+  for (const name of ['Alice', 'Bob', 'Carol', 'Dave']) users.push(await seed(t, name));
+  const hit = (who, path, options) => call(t, who, path, options);
+  const ask = (who, ip) => hit(who, 'friend-requests', { method: 'POST', body: { to: unknown }, ip });
+  for (const who of users.slice(0, 3)) for (let i = 0; i < 20; i++) assert.equal((await ask(who, '203.0.113.50')).status, 409);
+  const limited = { error: 'rate_limited' };
+  expect(await ask(users[0], '203.0.113.51'), 429, limited); // the user, from a fresh address
+  expect(await ask(users[3], '203.0.113.50'), 429, limited); // the address, by a fresh user
+  for (let i = 0; i < 60; i++) assert.equal((await remove(t, users[0], 'friends/' + unknown)).status, 204);
+  expect(await remove(t, users[0], 'friends/' + unknown), 429, limited);
+  expect(await put(t, users[0], 'blocks/' + users[1].publicId), 429, limited);
+  const find = (who) => hit(who, 'people/search?q=Nobody', { ip: '203.0.113.60' });
+  for (const who of users.slice(0, 3)) for (let i = 0; i < 30; i++) assert.equal((await find(who)).status, 200);
+  for (let i = 0; i < 10; i++) assert.equal((await find(users[3])).status, 200);
+  expect(await find(users[3]), 429, limited);
+});
+
+test('cleanup removes only declined pairs whose cooldown has ended', async () => {
+  const t = await setup();
+  const a = await seed(t, 'Alice');
+  const time = Math.floor(Date.now() / 1000);
+  const peers = Array.from({ length: 4 }, () => fixtureUser(t));
+  insertFriendship(t, a, peers[0]);
+  insertFriendship(t, a, peers[1], 'accepted');
+  for (const [peer, until] of [[peers[2], time + 60], [peers[3], time - 1]]) {
+    const [lo, hi] = [a.userId, peer.userId].sort();
+    t.db.prepare("INSERT INTO friendships VALUES (?, ?, 'declined', ?, 1, 1, NULL, 1, ?)").run(lo, hi, a.userId, until);
+  }
+  await cleanup(t.env);
+  const left = t.db.prepare('SELECT status FROM friendships ORDER BY status').all().map((row) => row.status);
+  assert.deepEqual(left, ['accepted', 'declined', 'pending']);
+});
+
+test('friend codes, names and searches never reach the Worker log', async (ctx) => {
+  const t = await setup();
+  const lines = [];
+  for (const level of ['log', 'info', 'warn', 'error', 'debug']) ctx.mock.method(console, level, (...args) => lines.push(args.join(' ')));
+  const [a, b] = [await seed(t, 'Alice'), await seed(t, 'Bob')];
+  const code = (await read(t, b, 'social/settings')).json.friend_code;
+  await lookup(t, a, code);
+  await search(t, a, 'Bob');
+  t.db.exec("CREATE TRIGGER test_failure BEFORE INSERT ON friendships BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+  expect(await send(t, a, b), 503, { error: 'unavailable' });
+  assert.ok(lines.length > 0);
+  for (const secret of [code, code.replaceAll('-', ''), 'Bob', b.publicId, b.userId]) assert.ok(!lines.join('\n').includes(secret));
+});
+
+test('the previous Worker schema works again after a rollback with social data present', async () => {
+  const t = await setup();
+  const [a, b, c] = [await seed(t, 'Alice'), await seed(t, 'Bob'), await seed(t, 'Carol')];
+  insertFriendship(t, a, b, 'accepted');
+  expect(await put(t, a, 'blocks/' + c.publicId), 200, { relation: 'blocked' });
+  t.db.exec(readFileSync(new URL('../worker/rollback/0007_down.sql', import.meta.url), 'utf8'));
+  const store = userStore(t.env);
+  await t.env.DB.batch(store.registration({ provider: 'google', issuer: 'https://accounts.google.com', sub: 'after-rollback' }).statements);
+  assert.equal(t.db.prepare('SELECT count(*) AS n FROM users').get().n, 4);
+  assert.deepEqual(t.db.prepare('PRAGMA foreign_key_check').all(), []);
+});
+
+// The caps bound everything that is read by index.
+test('no statement of a social route reads a whole table', async () => {
+  const t = await setup();
+  const [a, b] = [await seed(t, 'Alice'), await seed(t, 'Bob')];
+  const { statements, scans } = watchStatements(t);
+  const code = (await read(t, b, 'social/settings')).json.friend_code;
+  const steps = [
+    [await patch(t, b, 'social/settings', { discoverability: 'search' }), 200], [await post(t, a, 'social/friend-code/rotate'), 200],
+    [await lookup(t, a, code), 200], [await search(t, a, 'Bob'), 200], [await send(t, a, b), 201], [await action(t, b, a, 'accept'), 200],
+    [await read(t, a, 'friends'), 200], [await remove(t, a, 'friends/' + b.publicId), 204], [await send(t, a, b), 201],
+    [await read(t, a, 'friend-requests?direction=outgoing'), 200], [await remove(t, a, 'friend-requests/' + b.publicId), 200],
+    [await send(t, a, b), 201], [await action(t, b, a, 'decline'), 200], [await put(t, b, 'blocks/' + a.publicId), 200],
+    [await read(t, b, 'blocks'), 200], [await remove(t, b, 'blocks/' + a.publicId), 204], [await read(t, a, 'social/summary'), 200],
+  ];
+  for (const [response, status] of steps) assert.equal(response.status, status, response.bytes);
+  assert.ok(statements.size > 25);
+  assert.deepEqual(scans(), []);
 });

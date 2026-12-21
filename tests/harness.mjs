@@ -95,6 +95,28 @@ export async function setup(extra = {}) {
   return { env, db: DB.raw, send, post, csrf, jar, ...p, linkFrom };
 }
 
+// Records every statement of the Worker from now on. scans() names the tables that one of them, or a
+// trigger it fires, reads as a whole: such a statement costs more with every new user.
+export function watchStatements(t) {
+  const statements = new Set();
+  const { DB } = t.env;
+  t.env.DB = { ...DB, prepare: (sql) => { statements.add(sql); return DB.prepare(sql); } };
+  const scans = () => {
+    const names = new Map(t.db.prepare('SELECT rootpage, name FROM sqlite_schema WHERE rootpage > 0').all().map((r) => [r.rootpage, r.name]));
+    const found = [];
+    for (const sql of statements) {
+      const cursors = new Map();
+      for (const { addr, opcode, p1, p2 } of t.db.prepare('EXPLAIN ' + sql).all()) {
+        if (addr === 0) cursors.clear();
+        if (opcode === 'OpenRead' || opcode === 'OpenWrite') cursors.set(p1, names.get(p2));
+        if ((opcode === 'Rewind' || opcode === 'Last') && cursors.has(p1)) found.push(`${cursors.get(p1)}: ${sql.slice(0, 60)}`);
+      }
+    }
+    return found;
+  };
+  return { statements, scans };
+}
+
 export async function registerByEmail(t, email = owner, password = 'correct horse battery') {
   assert.equal((await t.post('/api/auth/email/register', { email: ' Owner@Example.test ' })).status, 202);
   const token = t.linkFrom(t.mail.at(-1));
