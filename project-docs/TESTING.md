@@ -20,7 +20,7 @@ node --test tests/*.test.mjs
 
 На ізольованих синтетичних даних перевір перший знімок, приріст боїв, дубль мода, звірку, історію, WN8 та відображення. Порівняй HTTP статуси, поля, порядок, помилки й пагінацію до та після змін. Для міграцій звір ключі, кількості, суми, сироти, FK, унікальність, паралельні запити та відновлення копії. Додай негативні тести прав і прив’язок. Повний браузерний сценарій із провайдерами ще не перевірений.
 
-Окремий staging не підтверджений. Перед релізом перевір на окремій D1 зі своїми bindings, секретами та знеособленими даними. Production не використовуй для експериментів. Для документації перевір відносні шляхи, якорі, Mermaid, узгодженість стану, перелік staged файлів, секрети й git diff --cached --check.
+Ізольований staging описано нижче. Перед релізом перевір на окремій D1 зі своїми bindings, секретами та знеособленими даними. Production не використовуй для експериментів. Для документації перевір відносні шляхи, якорі, Mermaid, узгодженість стану, перелік staged файлів, секрети й git diff --cached --check.
 
 ## BattleSync
 
@@ -57,3 +57,46 @@ wrangler d1 execute wn8 --local --persist-to $state --file schema.sql
 wrangler d1 migrations apply wn8 --local --persist-to $state
 wrangler d1 migrations list wn8 --local --persist-to $state
 ```
+
+## Cloudflare staging за ADR-008
+
+2026-12-21 · [адреса](https://tankpulse-phase02-staging.koshyk-connector.workers.dev) · Worker і D1 tankpulse-phase02-staging · UUID D1 починається на 01156683. Звичайний браузер без окремого ключа отримає 404. Не передавати ключ у URL. Wrangler 4.176.0, Node 26.15.0. Для браузерів потрібні playwright-core та NODE_PATH з попереднього розділу.
+
+Перед створенням в акаунті було 3 Workers, 2 D1 загальним розміром 765952 байти, за поточну добу UTC на момент перевірки 261 запит, 5235 прочитаних і 58 записаних рядків. У підписках лише teams_free. Орієнтири [Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) і [D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) — 100000 запитів, 5 млн читань і 100000 записів за добу, 10 баз, 5 GB сумарно. Очікувані додаткові витрати нульові. Усі звернення до захищених ресурсів споживають квоту Worker, зокрема відхилені. Не вмикати платні послуги.
+
+### Безпечний повтор
+
+Лише за дозволу на наступний deploy. З кореня перевірити wrangler whoami, wrangler d1 list і список Workers в акаунті. Перед кожною віддаленою дією звірити повний UUID за назвою, чинний binding DB, workers.dev, відсутність routes, cron і production-секретів. Якщо є розбіжність, зупинитися. STAGING_D1_ID береться з перевіреної D1. STAGING_SECRETS вказує на приватний тимчасовий JSON лише зі STAGE_KEY. Після роботи видалити тимчасовий файл. На машині автора JSON збережений через Windows DPAPI для поточного користувача в локальному каталозі TankPulse/phase02-01156683 під LOCALAPPDATA, файл stage.dpapi. Там же синтетичні експорти baseline.sql і after.sql. На іншій машині за потреби згенерувати новий випадковий ключ і замінити тільки staging secret.
+
+```powershell
+$env:STAGING_URL = 'https://tankpulse-phase02-staging.koshyk-connector.workers.dev'
+$name = 'tankpulse-phase02-staging'
+$c = 'staging/build.local/wrangler.json'
+node staging/build.mjs
+wrangler deploy --dry-run --config $c --secrets-file $env:STAGING_SECRETS
+wrangler d1 migrations list $name --remote --config $c
+```
+
+Переглянути конфіг і dry-run. Очікуються ../index.js, лише DB, ASSETS, STAGE, STAGE_KEY, run_worker_first, порожній crons, preview_urls=false. Не використовувати worker/wrangler.toml. Для локального запуску використати окремий порожній --persist-to для d1 execute, migrations apply та wrangler dev --local --local-protocol https --config $c, задати окремий локальний STAGE_KEY у staging/build.local/.dev.vars. Наявний staging вже мігровано. Не завантажувати фікстуру повторно. За наявності нових міграцій потрібні окремий план і резерв.
+
+```powershell
+wrangler deploy --config $c --secrets-file $env:STAGING_SECRETS
+node tests/staging.mjs final
+$copy = Join-Path $env:LOCALAPPDATA 'TankPulse/phase02-01156683'
+node tests/staging-restore.mjs "$copy/baseline.sql" "$copy/after.sql"
+```
+
+Після deploy повторно звірити binding і cron у Cloudflare. Режим final розрахований на фікстуру після гонок. Він перевіряє заборону анонімного доступу, відсутність probe навіть із ключем, JSON 404, блокування /battle й admin, відкриття сторінки та відносних CSS, JS, JSON, читання синтетичного гравця через API в Chrome і Edge.
+
+### Одноразова репетиція на порожній тестовій базі
+
+1. Лише на окремій чистій staging D1 виконати wrangler d1 execute $name --remote --config $c --file worker/schema.sql та аналогічно staging/fixture.sql. Зберегти wrangler d1 export $name --remote --config $c --output baseline.sql поза Git, не публікувати тимчасове посилання. [Відновлення](USER_SYSTEM_MIGRATION.md).
+2. Для тимчасового тесту виконати node staging/build.mjs --probe, перевірити ../probe.js та решту обмежень і розгорнути під ключем. Запустити node tests/staging.mjs api і node tests/staging.mjs cookies. Звірити журнал, застосувати wrangler d1 migrations apply $name --remote --config $c один раз, повторити api.
+3. Лише за порожніх users, auth_identities, game_accounts та одного SyntheticOne встановити CONFIRM_EMPTY_CORE рівним назві staging і виконати node tests/staging.mjs races. У разі переривання звірити дані замість повторного запуску. Перевірити PRAGMA quick_check, PRAGMA foreign_key_check, слоти, власника, active та лічильники. Експортувати after.sql.
+4. Навіть після помилки зібрати звичайний entrypoint без --probe, повторно звірити цілі, розгорнути й переконатися, що POST /_probe/set дає 404. Не залишати тестові функції доступними.
+
+CONFIRMED — 9 відповідей API збіглися побайтово до і після 0001 зі статусами й типами. У гонках за identity, власника, другий слот і останній вхід успішна рівно одна операція на пару. Після заповнення слотів обидва одночасні запити на додаткову гру відхилено. Перевірені FK, друга primary, повтори, збереження паузи. Chrome й Edge 159 з блокуванням сторонніх cookie пройшли HTTPS, Secure, HttpOnly, SameSite=Lax, недоступність JS, передачу на сервер, Max-Age=0 і природне спливання. Фінальний deploy без probe пройшов final в обох браузерах.
+
+### Видалення staging
+
+Лише за окремим дозволом. Перевірити акаунт, ім’я й UUID, зберегти та перевірити резерв. У Cloudflare видалити тільки Worker tankpulse-phase02-staging, перевірити відсутність маршруту й інших bindings до цієї D1. Після повторної звірки видалити тільки однойменну тестову D1, перевірити списки ресурсів і прибрати локальний staging-ключ. Резерви зберігати до погодженого завершення відновлення. Pages і production не чіпати.

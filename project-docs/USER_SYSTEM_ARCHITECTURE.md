@@ -146,12 +146,12 @@ Public дозволяє перегляд усім, Friends Only — власни
 Категорія | Початковий доступ | Підстава
 ---|---|---
 Профіль TankPulse | Private до явного вибору | ACCEPTED
-Прив’язані ігрові акаунти | Private | PROPOSED
-Загальна статистика | Public лише за явною згодою, до згоди пропонується Private | Умова згоди ACCEPTED
+Прив’язані ігрові акаунти | Private | ACCEPTED
+Загальна статистика | Private, Public лише за явною згодою | ACCEPTED
 Детальна історія боїв | Private | ACCEPTED
-Деталі окремих боїв | Private | PROPOSED
+Деталі окремих боїв | Private | ACCEPTED
 Список друзів | Friends Only | ACCEPTED
-Досягнення | Private | PROPOSED
+Досягнення | Private | ACCEPTED
 Участь у глобальному лідерборді | Вимкнена до явного opt-in | ACCEPTED
 
 Участь у глобальному рейтингу потребує окремої згоди й дозволу Public на оприлюднені показники та саму участь. Friends Only і Private виключають публічний рядок. Згода на статистику сама по собі не вмикає рейтинг. Дозвіл на агрегат не відкриває історію, зв’язок із профілем чи деталі. У складеній відповіді перевіряти кожне поле. Сервер застосовує політику до прямих URL, списків, пошуку, статистики, порівнянь, кешу та двійкових відповідей до видачі даних. При браку доказу доступу відмовляти. [Перехід зі старого API](USER_SYSTEM_MIGRATION.md) має передувати відкриттю прив’язок.
@@ -160,14 +160,24 @@ Public дозволяє перегляд усім, Friends Only — власни
 
 У local, staging і production задавати окремі frontend URL, backend URL, дозволені origins, точні callback URL кожного провайдера, клієнти, секрети й області сесій через конфігурацію. Не будувати redirect з неперевірених заголовків. Не вшивати домени у нову логіку. При переході узгодити DNS, TLS, реєстрації callback і CORS, запланувати повторний вхід без перенесення cookie між доменами. Домен зараз не купуємо.
 
-**Обов’язково до 03.** На тестовій конфігурації відтворити фактичну пару Pages і Worker. Перевірити браузери з блокуванням сторонніх cookie, credentials, preflight, точний Origin без wildcard, CSRF, повернення Google/WG, ротацію і logout, відмову чужому origin та ізоляцію середовищ. Чинний corsHeaders дозволяє GET/OPTIONS і не налаштовує credentialed CORS. Не вважати запропонований SameSite=Lax перевіреним для cross-site fetch. Якщо безпечна сесія потребує спільного сайту чи єдиного origin, до 03 повідомити власника про потребу домену та погодити перехід.
+У 02 перевіряємо транспорт cookie й ізоляцію. У 03 перевірити одноразові callback Google/WG, походження запитів, CSRF, ротацію, відкликання, вихід і відновлення доступу. Чинний corsHeaders не відкривати для довільних origins із credentials.
 
 ### Що ще перевірити
 
-UNKNOWN — безпечна конфігурація сесій, перевірка WG callback, квоти й поведінка D1 під навантаженням. OPEN QUESTION — строки зберігання raw, політика збору після unlink і початкові значення, позначені PROPOSED. Підтримка EU, автозапуск, рівні приватності й майбутній домен погоджені.
+UNKNOWN — безпечна конфігурація сесій, перевірка WG callback, квоти й поведінка D1 під навантаженням. OPEN QUESTION — строки зберігання raw, політика збору після unlink. Підтримка EU, автозапуск, рівні приватності й майбутній домен погоджені.
 
 ## Перевірка ADR-007 у фазі 02
 
 CONFIRMED локально — [HTTPS-тест](../tests/session-origins.mjs) відтворив хости з README на loopback у Chrome і Edge 159 з обмеженням сторонніх cookie. На одному origin браузер надіслав host-only Secure HttpOnly SameSite=Lax cookie. З GitHub Pages до workers.dev після успішного OPTIONS із точним Origin та credentials браузер виконав POST без cookie. Це узгоджується з [правилами Lax](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#lax). Чужий preflight і неправильний CSRF відхилив тестовий сервер. Він імітує callback і не перевіряє провайдерів або бойову конфігурацію.
 
-PROPOSED — погодити один origin для сайту та API через [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/), перевірити маршрути й кеш на staging без купівлі домену. За збереження окремих сервісів розглянути власний спільний домен із точним CORS. До 03 залишаються реальні повернення провайдерів, ротація, logout та ізоляція середовищ. Власника попереджено.
+## ADR-008 — один origin
+
+Середовище | Frontend та API | Дані й доступ
+---|---|---
+Local | docs і локальний Worker або ізольований Wrangler dev | SQLite, Miniflare, mock WG, тимчасова D1
+Staging | [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/) і Worker tankpulse-phase02-staging | Окрема D1 з однойменною назвою, секрет STAGE_KEY і STAGE=phase02, синтетичний трекер
+Production | GitHub Pages з main/docs і чинний Worker | Конфігурація, D1 та cron без змін, ядро користувачів вимкнено
+
+CONFIRMED — [збірка](../staging/build.mjs) копіює відстежувані Git статичні файли без інсталяторів і замінює лише конфігурацію в копії. API_BASE дорівнює location.origin, браузерні WG-запити спрямовані на вимкнений локальний шлях. Перехід на власний домен потребує TLS, маршруту, дозволених origins та callback, але адреса API слідує за сторінкою. Домен не підключали.
+
+[Worker](../staging/index.js) виконується до видачі ресурсів, вимагає HTTPS та окремий заголовок X-Stage-Key. Без нього відповідь 404. Статика й API мають private, no-store. Дозволено тільки читання п’яти маршрутів трекера. Немає SPA fallback, admin, приймання /battle, зовнішнього опитування або scheduled. Тимчасовий [модуль перевірок](../staging/probe.js) додатково перевіряв Origin і POST. Фінальна збірка його не імпортує. [Результати](TESTING.md).

@@ -1,21 +1,18 @@
 # Передача роботи
 
-2026-12-21 · Codex · codex/tankpulse-foundation · база 702e5f1 · Phase 02 · ізольований staging · IN_PROGRESS
+2026-12-21 · Codex · codex/tankpulse-foundation · база 702e5f1 · реалізація 09b7883 і 86bdd06 · Phase 02 · ізольований staging · COMPLETED
 
-## Мета й виконане
-Збережено сім таблиць трекера. [Міграція](worker/migrations/0001_user_core.sql) додає users, game_accounts та auth_identities. [Сервіс](worker/src/users.js) готує пакет для перевірених даних, USER_CORE за замовчуванням вимкнено. HTTP-входу немає. Складений FK WG вимагає власну гру. Тригери захищають останній вхід і активують лише нову прив’язку. ADR-001–007 без змін.
+## Мета й результат
+Перевірено ядро користувачів зі збереженням EU-трекера. [ADR-008](DECISIONS.md) погоджує Workers Static Assets та API на одному origin і Private для невизначених категорій. Оновлено AGENTS, PROGRESS і [план](project-docs/USER_SYSTEM_ROADMAP.md). Код у staging/, [міграція](worker/migrations/0001_user_core.sql), [сервіс](worker/src/users.js), tests/staging*.mjs. Production Pages, Worker і D1 без змін. Прапорець USER_CORE вимкнений, публічних прив’язок немає.
+
+## Віддалений стан
+[Staging](https://tankpulse-phase02-staging.koshyk-connector.workers.dev) і D1 tankpulse-phase02-staging з початком UUID 01156683. Версія Worker 27b131a7, без probe, cron і приймання BattleSync. Без X-Stage-Key очікується 404. STAGE_KEY у Cloudflare та локально під DPAPI, без секретів у Git. Дві синтетичні копії поза репозиторієм. [Команди, перевірки й видалення](project-docs/TESTING.md). Не повторювати створення, завантаження фікстури, 0001 або гонки на заповненій базі.
 
 ## Перевірки
-На старті чиста гілка збігалася з локальним origin/codex/tankpulse-foundation. Node 26.15.0 до змін 48/48, після 52/52, також із TEST_USER_CORE=1. Node 22 — 52/52. tests/users.test.mjs звіряє синтетичну копію, відновлення, API та обмеження. tests/mod.test.mjs перевірено на обох схемах. Локальний Wrangler 4.176.0 на окремому тимчасовому стані застосував базу й 0001, migrations list порожній. tests/user-races.mjs пройшов чотири гонки Miniflare. [Команди](project-docs/TESTING.md).
+Node 26.15.0 — 52/52 на базовій і розширеній схемах, Miniflare — 4/4. На staging збіглися 9 відповідей API до й після міграції. Перевірено конфлікти власника, слотів, primary та identity, останній вхід, повтори, паузу, FK і quick_check. D1 заборонила integrity_check, обидва експорти успішно відновлено з повною перевіркою SQLite. На staging відновлено синтетичні records і mod_battles з експорту. Chrome й Edge перевірили UI, маршрути, передачу, видалення й спливання захищеної cookie зі сторонніми cookie, заблокованими браузером. Фінальні перевірки після вилучення probe пройшли.
 
-## Блокер і залишок
-tests/session-origins.mjs на локальному HTTPS у Chrome й Edge 159 показав відсутність Lax cookie для запиту з Pages до Worker. Власника попереджено. [Висновок за ADR-007](project-docs/USER_SYSTEM_ARCHITECTURE.md). До 03 перевірити обрану схему на staging, повернення Google/WG, ротацію, вихід, ізоляцію середовищ, реальну тестову D1 і знеособлену копію. Підтвердженого staging у Git немає. Віддалені міграції, deploy, push не виконувалися. Приватність старих маршрутів залишається умовою відкриття прив’язок.
+## Межі та ризики
+Публікація production потребує окремого погодження. [Архітектура](project-docs/USER_SYSTEM_ARCHITECTURE.md), [дані](project-docs/USER_SYSTEM_DATABASE.md), [відновлення](project-docs/USER_SYSTEM_MIGRATION.md). Ризики — спільні безкоштовні квоти, неперевірені callback провайдерів, доступність історії через старі API. Перед відкриттям прив’язок обов’язкові серверні перевірки доступу. Жодної реалізації автентифікації у 02. Перед продовженням звірити SHA з origin і статус Tests у GitHub.
 
 ## Наступна дія
-Зафіксувати погоджений ADR-008, перевірити ліміти Cloudflare, ізоляцію і вартість перед створенням staging. Production незмінний. Дозволено push робочої гілки після перевірок.
-
-## Cloudflare
-Погоджено ADR-008 і Private для невизначених категорій. Перевірено робочу гілку, workflows, Pages з main/docs, OAuth, відсутність платної підписки Workers у списку, 3 Workers, 2 D1, 765952 байти, 261 виклик, 5235 читань і 58 записів за добу UTC на момент перевірки. Створено окрему порожню tankpulse-phase02-staging D1 (початок UUID 01156683). Далі підготувати ізольовану збірку. Не повторювати створення.
-
-## Перевірено на staging
-staging/ та tests/staging*.mjs. Окремий Worker із захистом і без cron. Відновлено records і mod_battles з експорту. Міграція 0001 застосована один раз. Дев’ять відповідей збіглись до й після, гонки, пауза, FK, quick_check пройшли. integrity_check недоступний віддалено, обидва експорти успішно відновлені й перевірені локально. Chrome та Edge пройшли HTTPS і cookie. Фінальна версія 27b131a7 без probe, перевірена в обох браузерах. Ключ захищено DPAPI. Далі оновити специфікації та перевірити Git і CI.
+Лише після нової команди розпочати Phase 03 з перевірки передумов автентифікації та захисту старих маршрутів.
