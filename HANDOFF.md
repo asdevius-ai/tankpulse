@@ -2,6 +2,11 @@
 
 ## Поточна сесія
 
+Claude Code · Phase 05.5 · IN_PROGRESS, очікує фінального приймання · гілка `integration/phase05-main` (від 742d781) · інтеграційний коміт fe54a33 · мета — злити `origin/main` (1e9e2e1) перед Phase 06. Локальний `main` переведено fast-forward до origin/main. Результат, перевірки й процедури — [PHASE05_5_INTEGRATION](project-docs/PHASE05_5_INTEGRATION.md): Node 114/114, Playwright 75/75 (6 нових тестів сторінки бою), сканер чистий, worker/mod/схема/міграції/workflows без змін. Робоча гілка `codex/tankpulse-foundation` не змінювалась (742d781), push не робився.
+Наступна дія: (1) власник підтверджує F1–F3 на чинному staging (ключ воріт не проходить, процедура в документі); (2) після цього дозвіл на розгортання інтегрованої збірки на наявний staging (спершу перевірка Worker, D1 binding, версії для відкату, без міграцій); (3) фінальне приймання власником, потім fast-forward робочої гілки до fe54a33 (якщо її HEAD не змінився) і окремий дозвіл на push. Phase 05.5 не завершена, Phase 06 не починати.
+
+---
+
 Claude Code · Phase 05 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · база ca48005 · власник прийняв результат незалежного рев'ю (APPROVED WITH MINOR ISSUES).
 Зроблено в завершальній сесії: виправлено F1–F3 рев'ю (формат дельт цілих показників, посилання «Останні бої» з контекстом вибраного WG-акаунта, заливка прогрес-бару WN8 при `prefers-reduced-motion`) з трьома регресійними E2E, що червоні на старому коді. Frontend розгорнуто на staging, видалено 14 синтетичних записів, backlog зафіксовано в [PHASE05_BACKLOG](project-docs/PHASE05_BACKLOG.md), документи синхронізовано (F7). Worker, міграції, схема D1, production не змінювались.
 Перевірки: `node --test tests/*.test.mjs` 114/114, `npx playwright test` 69/69, `node e2e/scripts/scan-artifacts.mjs e2e-results` чисто. Деталі — [TESTING](project-docs/TESTING.md#phase-05--завершення), [PHASE05_REVIEW_REPORT](project-docs/PHASE05_REVIEW_REPORT.md).
@@ -15,7 +20,7 @@ Worker `tankpulse-phase02-staging` версії `df5dfd19-ed3d-4caf-a0f0-01d09d8
 
 З дозволу власника з D1 01156683 видалено 14 записів `records` з id 9–22 (акаунт 684159961, `source='api'`, `epoch_id=4`, `arena_unique_id IS NULL`). Перед цим: звірено D1 за ім'ям і id, усі 14 рядків побайтово збіглися з `seed-synthetic.sql` приготування приймання, перевірено відсутність тригерів на DELETE і зовнішніх ключів на `records`, збережено bookmark Time Travel `0000000e-0000000c-00005148-f24cf61ef1bfc36460851b5db128bafc` і SQL-експорт у `%LOCALAPPDATA%\TankPulse\phase02-01156683\phase05-cleanup` (там само `before-cleanup.sql`, `export.log` з тимчасовим підписаним посиланням Wrangler, не публікувати). Видалення обмежено точним переліком id плюс ознаками запису; D1 повернула `changes=14`. Після: `quick_check` ok, `foreign_key_check` порожній, змінилась лише `records` (19 → 5), лічильники 22 таблиць інші збігаються, `players.rec_*` не змінювались. Лишилися п'ять реальних записів (id 1, 2, 3, 5, 8). Відновлення — за bookmark або `before-cleanup.sql`.
 
-### Наступне завдання
+### Наступне завдання (виконано аудитом, див. вище)
 
 Аналіз розбіжності гілок `main` і `codex/tankpulse-foundation` перед Phase 06 (B8 у [PHASE05_BACKLOG](project-docs/PHASE05_BACKLOG.md)): робоча гілка на 47 комітів попереду `main`, у локальному `main` є 3, в `origin/main` — 7 комітів, яких немає в гілці, спільна база 11176d6. Лише аналіз, без merge і rebase. Phase 06 не починати до окремої команди й цього аналізу.
 
