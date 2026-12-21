@@ -40,6 +40,42 @@ async function ownedAccount(env, accountId) {
   return Boolean(await env.DB.prepare('SELECT 1 FROM game_accounts WHERE tracked_account_id=?').bind(accountId).first());
 }
 
+// Poll summaries name every polled account (active[], "id: message" errors) and are served by
+// /api/players and /api/status. With the user core on, linked accounts are dropped from them.
+async function ownedIds(env) {
+  if (!privateOwned(env)) return new Set();
+  const { results } = await env.DB.prepare('SELECT tracked_account_id AS id FROM game_accounts').all();
+  return new Set(results.map((r) => String(r.id)));
+}
+
+const mentions = (text, owned) => (String(text).match(/\d+/g) || []).some((n) => owned.has(n));
+
+function hidePoll(summary, owned) {
+  if (!owned.size || !summary || typeof summary !== 'object') return summary;
+  const out = { ...summary };
+  if (Array.isArray(out.active)) out.active = out.active.filter((a) => !owned.has(String(a && a.account_id)));
+  if (out.stats && Array.isArray(out.stats.errors)) {
+    out.stats = { ...out.stats, errors: out.stats.errors.filter((e) => !mentions(e, owned)) };
+  }
+  return out;
+}
+
+// Events without an account carry a poll summary as JSON; anything else naming a linked id goes.
+function hideEvents(events, owned) {
+  if (!owned.size) return events;
+  return events.flatMap((e) => {
+    if (e.account_id !== null || typeof e.detail !== 'string') return [e];
+    let detail;
+    try {
+      detail = JSON.parse(e.detail);
+    } catch {
+      return mentions(e.detail, owned) ? [] : [e];
+    }
+    if (detail && typeof detail === 'object') return [{ ...e, detail: JSON.stringify(hidePoll(detail, owned)) }];
+    return mentions(e.detail, owned) ? [] : [e];
+  });
+}
+
 async function activePlayers(env, accountId) {
   const sql =
     'SELECT account_id, nickname, last_battle_time, last_record_at, baseline_at, rec_battles, rec_single, rec_records, pending_since,' +
@@ -165,6 +201,7 @@ function pct(a, p) {
 }
 
 async function status(env) {
+  const owned = await ownedIds(env);
   const [meta, lat, ev] = await env.DB.batch([
     env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'"),
     env.DB.prepare(
@@ -177,14 +214,14 @@ async function status(env) {
   const rows = lat.results;
   const pick = (k) => rows.map((r) => r[k]).filter((v) => v != null);
   return {
-    last_poll: meta.results[0] ? JSON.parse(meta.results[0].value) : null,
+    last_poll: meta.results[0] ? hidePoll(JSON.parse(meta.results[0].value), owned) : null,
     latency_s: {
       sample: rows.length,
       battle_to_record: { median: median(pick('total')), p90: pct(pick('total'), 0.9) },
       battle_to_account_info: { median: median(pick('acct')), p90: pct(pick('acct'), 0.9) },
       account_info_to_tanks_stats: { median: median(pick('tanks')), p90: pct(pick('tanks'), 0.9) },
     },
-    events: ev.results,
+    events: hideEvents(ev.results, owned),
   };
 }
 
@@ -224,14 +261,15 @@ export async function handleRequest(req, env, ctx, { poll }) {
       const cache = { 'Cache-Control': 'public, max-age=20', ...cors };
       if (path === '/' || path === '/api') return json({ name: 'wn8-tracker', endpoints: ['/api/players', '/api/aggregate', '/api/records', '/api/battle', '/api/status'] }, 200, cors);
       if (path === '/api/players') {
-        const [players, meta, last] = await Promise.all([
+        const [players, meta, last, owned] = await Promise.all([
           activePlayers(env),
           env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first(),
           env.DB.prepare("SELECT detected_at FROM records WHERE status = 'final'" +
             (privateOwned(env) ? ' AND account_id NOT IN (SELECT tracked_account_id FROM game_accounts)' : '') +
             ' ORDER BY id DESC LIMIT 1').first(),
+          ownedIds(env),
         ]);
-        const lp = meta ? JSON.parse(meta.value) : null;
+        const lp = meta ? hidePoll(JSON.parse(meta.value), owned) : null;
         return json(
           { players, last_check: lp ? lp.at : null, last_data: last ? last.detected_at : null, last_errors: lp ? lp.stats.errors : [] },
           200,

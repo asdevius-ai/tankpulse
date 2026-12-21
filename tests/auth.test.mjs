@@ -442,6 +442,46 @@ test('legacy reads hide linked accounts only when the user core is on', async ()
   assert.equal(visible.headers.get('Cache-Control'), 'private, no-store');
 });
 
+test('poll summaries in legacy reads drop linked accounts when the user core is on', async () => {
+  const t = await setup();
+  const linked = 777000111;
+  t.state.wgAccount = linked;
+  t.state.nickname = 'LinkedPoll';
+  assert.equal(await wgFlow(t), 'registered');
+  // The cron stores one summary for every polled account; a failed poll also logs it as an event.
+  const summary = JSON.stringify({ at: 5, players: 2, stats: { subrequests: 3, wgCalls: 2, retries: 0,
+    errors: [`${linked}: /tanks/stats/: 504 SOURCE_NOT_AVAILABLE`, '1: /tanks/stats/: 504 SOURCE_NOT_AVAILABLE', 'mod match: busy'] },
+  active: [{ account_id: linked, lag_s: 30, found: 1 }, { account_id: 1, lag_s: 40, found: 1 }] });
+  const seed = (db) => {
+    db.prepare("INSERT INTO meta(key,value) VALUES ('last_poll',?)").run(summary);
+    db.prepare("INSERT INTO events(ts,account_id,kind,detail) VALUES (5,NULL,'poll_error',?)").run(summary);
+    db.prepare("INSERT INTO events(ts,account_id,kind,detail) VALUES (6,NULL,'note',?)").run(`budget hit at ${linked}`);
+  };
+  seed(t.db);
+  const read = async (env) => Promise.all(['/api/players', '/api/status'].map(async (p) => {
+    const r = await worker.fetch(new Request(origin + p), env, {});
+    assert.equal(r.status, 200);
+    return r.text();
+  }));
+  // Flags off: the same bytes as an untouched tracker that polls the same two accounts.
+  const plain = makeD1();
+  plain.raw.exec(fixture);
+  plain.raw.prepare("INSERT INTO players(account_id,nickname,active,added_at) VALUES (?, 'LinkedPoll', 1, 1)").run(linked);
+  seed(plain.raw);
+  assert.deepEqual(await read({ DB: t.env.DB }), await read({ DB: plain }));
+  const [players, status] = await read({ DB: t.env.DB, USER_CORE: 'enabled' });
+  for (const body of [players, status]) {
+    assert.equal(body.includes(String(linked)), false, body);
+    assert.equal(body.includes('LinkedPoll'), false, body);
+  }
+  // Unlinked accounts and general errors stay public.
+  assert.deepEqual(JSON.parse(players).last_errors, ['1: /tanks/stats/: 504 SOURCE_NOT_AVAILABLE', 'mod match: busy']);
+  const s = JSON.parse(status);
+  assert.deepEqual(s.last_poll.active.map((a) => a.account_id), [1]);
+  assert.deepEqual(s.events.map((e) => e.kind), ['poll_error', 'test']);
+  assert.deepEqual(JSON.parse(s.events[0].detail).active.map((a) => a.account_id), [1]);
+});
+
 test('staging gate: header or posted key, never a URL, and callbacks pass with the cookie', async () => {
   const t = await setup();
   const assets = { fetch: async () => new Response('<html>site</html>') };

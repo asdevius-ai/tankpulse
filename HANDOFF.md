@@ -1,38 +1,31 @@
 # Передача роботи
 
-Claude Code · Phase 03 · IN_REVIEW · codex/tankpulse-foundation · база 58bf426 · коміти c0b53e5, 590f4d5, 23bc9e6 і виправлення state WG після них
-Мета — email, Google OIDC і WG EU вхід, прив’язка способів входу, сесії, ліміти, аудит і доступ до staging без ключа в URL. Реалізацію завершено й перевірено локально та на staging з mock-провайдерами. Реальні входи ще не перевірені, тому фаза не COMPLETED.
+Claude Code · Phase 03 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · база 64b2d34 · коміт закриття йде одразу після 64b2d34, SHA у git log
+Наступна Phase 04 · PLANNED. Не розпочата. Нова сесія починає її за командою «Продовжуй» після звірки Git за [AGENTS](AGENTS.md).
 
-## Зроблено
-[0003](worker/migrations/0003_auth.sql) — спроби, ліміти, аудит і відкликання сесій при зміні пароля. [Модулі](worker/src/auth/) routes, providers, password, mail, guard, common. [Клієнт](docs/js/auth.js) — вхід, реєстрація, відновлення, акаунт із сесіями та способами входу. [api.js](worker/src/api.js) приховує прив’язані ігри за USER_CORE. [Staging](staging/index.js) пропускає /api/auth/ і відкриває доступ через форму /_stage з Lax cookie. Рішення в ADR-009 (KDF у браузері, PROPOSED до production) та ADR-010. Деталі, маршрути й redirect URI у [TESTING](project-docs/TESTING.md#phase-03).
+## Phase 03 — результат
+Email, Google OIDC і WG EU вхід, прив’язка способів входу, сесії з ротацією та відкликанням, ліміти, аудит і доступ до staging через форму /_stage. Код у [auth](worker/src/auth/), [сесії](worker/src/sessions.js), [міграція 0003](worker/migrations/0003_auth.sql), [клієнт](docs/js/auth.js), [staging](staging/index.js). Рішення в ADR-009 (PROPOSED, лише staging) та ADR-010. Маршрути, команди, ручні сценарії власника й знеособлена звірка staging у [TESTING](project-docs/TESTING.md#phase-03).
 
-## Віддалений стан
-Staging D1 01156683 після перевіреного резерву before-0002-0003.sql у локальному каталозі TankPulse/phase02-01156683 отримала 0002 і 0003. Додано секрет AUTH_SECRET. Worker версії fcc55870, без cron і observability. Секрети провайдерів від власника не читалися. EMAIL_ALLOWLIST ще не задано, тому листи не надсилаються, відповіді лишаються нейтральними. Production Worker, D1, Pages і main без змін.
+Під час закриття знайдено й виправлено дефект приватності. За USER_CORE підсумок опитування в /api/players (last_errors) та /api/status (last_poll.active, події poll_error без account_id) містив account_id прив’язаних акаунтів, за якими WG відкриває нік. [api.js](worker/src/api.js) тепер прибирає їх, без USER_CORE відповіді побайтово ті самі. Регресійний тест у [auth.test.mjs](tests/auth.test.mjs) падає на старому коді.
 
 ## Перевірки
-node --test tests/*.test.mjs 71/71, також із TEST_USER_CORE=1. Miniflare user-races з 0003 пройшов. Wrangler локально застосував 0001–0003. На staging node tests/staging.mjs auth пройшов у Chrome 159 і Edge 159, включно з живою відповіддю WG auth/login і проходженням воріт під час переходу з іншого origin на callback та посилання з листа. Режим final Phase 02 після 0003 не застосовується, бо прив’язаний синтетичний гравець прихований.
+node --test tests/*.test.mjs 72/72, також із TEST_USER_CORE=1. Miniflare user-races, wrangler d1 migrations apply 0001–0003 на порожньому --persist-to, BattleSync Python 2.7 три набори — успішно. Staging D1 лише читанням — один профіль власника з email, google і wg, гра в слоті 1, 0 живих сесій після logout_all, quick_check ok, foreign_key_check порожній, міграції 0001–0003. Ручні сценарії позначені як manual owner-verified, агент їх не виконував.
 
-## Ризики
-Без перевірки реальних Google, WG і Resend. State WG передається в шляху redirect_uri, реальну поведінку WG ще не перевірено. /api/players last_errors може показати ніки прив’язаних акаунтів після вмикання опитування, перевірити у Phase 04–05. ADR-009 залежить від JavaScript і AUTH_SECRET. Сирі пошти синтетичних спроб у staging D1 до очищення через годину. Ліміти у D1 споживають записи квоти Free.
+## Віддалений стан
+Staging Worker tankpulse-phase02-staging, версія aca14043 (код fcc55870 плюс секрет EMAIL_ALLOWLIST), без cron і observability. Виправлення приватності на staging не розгорнуто, бо там немає опитування й last_poll. Розгорнути за наступного погодженого оновлення staging командами з TESTING. Staging D1 01156683 містить справжні WG-акаунт, Google sub і пошту власника, не видаляти без його дозволу. Production Worker, D1, Pages і main без змін.
+
+## Ризики й технічний борг
+- ADR-009 для production не затверджено. Ризики AUTH_SECRET і схема ротації описані в [DECISIONS](DECISIONS.md#adr-009).
+- Підпис Google ID token не перевіряється, токен отримано напряму з token endpoint (ADR-010). Не передавати його іншим компонентам.
+- auth_attempts.subject тримає пошту відкритим текстом до очищення, яке запускається лише на маршрутах початку входу, без cron. На staging там є адреса власника.
+- Ліміти в D1 витрачають записи квоти Free. Сервер не перевіряє довжину пароля (ADR-009).
+- POST /battle приймає бої прив’язаних акаунтів без доказу володіння й відрізняє відстежуваний account_id від невідомого. Це Phase 04 (ADR-005).
+- Видалення WG-входу залишає гру власнику, тому історія лишається прихованою. Від’єднання самої гри з’явиться у Phase 04, і тоді треба вирішити видимість її історії на старих маршрутах.
+- UI-зауваження власника — у [backlog Phase 05](project-docs/USER_SYSTEM_ROADMAP.md#phase-05).
+- Реєстрація з пошти першою з реальною доставкою не проходилася, шлях sendMail той самий, що для link_email і reset.
 
 ## Наступна дія
-Власник задає EMAIL_ALLOWLIST, реєструє redirect URI Google, відкриває /_stage і перевіряє три способи входу за інструкцією у звіті. Після тестів перевірити SELECT provider, action, outcome, reason, count(*) FROM audit_logs GROUP BY 1,2,3,4 на staging. COMPLETED лише за ok для register або login з google і wg та mail_register з outcome ok без reason suppressed. Потім зупинитися перед Phase 04.
+Phase 04 «Ігрові акаунти» за [roadmap](project-docs/USER_SYSTEM_ROADMAP.md#phase-04) — автоматична й ручна прив’язка з доказом володіння, основний акаунт, від’єднання, автоматичний збір, пауза й відновлення кожного акаунта. Перший крок — записати план фази в цей файл, перевірити [users.js](worker/src/users.js), тригери 0001 і тести гонок. OPEN QUESTION для власника на початку фази — AGENTS забороняє опитування WG і cron на staging, тож автозбір і паузу перевіряти mock-тестами й Miniflare або отримати окремий дозвіл.
 
 ## Остання прийнята точка
-
-2026-12-21 · Codex · codex/tankpulse-foundation · база 702e5f1 · реалізація 09b7883 і 86bdd06 · Phase 02 · ізольований staging · COMPLETED
-
-## Мета й результат
-Перевірено ядро користувачів зі збереженням EU-трекера. [ADR-008](DECISIONS.md) погоджує Workers Static Assets та API на одному origin і Private для невизначених категорій. Оновлено AGENTS, PROGRESS і [план](project-docs/USER_SYSTEM_ROADMAP.md). Код у staging/, [міграція](worker/migrations/0001_user_core.sql), [сервіс](worker/src/users.js), tests/staging*.mjs. Production Pages, Worker і D1 без змін. Прапорець USER_CORE вимкнений, публічних прив’язок немає.
-
-## Віддалений стан
-[Staging](https://tankpulse-phase02-staging.koshyk-connector.workers.dev) і D1 tankpulse-phase02-staging з початком UUID 01156683. Версія Worker 27b131a7, без probe, cron і приймання BattleSync. Без X-Stage-Key очікується 404. STAGE_KEY у Cloudflare та локально під DPAPI, без секретів у Git. Дві синтетичні копії поза репозиторієм. [Команди, перевірки й видалення](project-docs/TESTING.md). Не повторювати створення, завантаження фікстури, 0001 або гонки на заповненій базі.
-
-## Перевірки
-Node 26.15.0 — 52/52 на базовій і розширеній схемах, Miniflare — 4/4. На staging збіглися 9 відповідей API до й після міграції. Перевірено конфлікти власника, слотів, primary та identity, останній вхід, повтори, паузу, FK і quick_check. D1 заборонила integrity_check, обидва експорти успішно відновлено з повною перевіркою SQLite. На staging відновлено синтетичні records і mod_battles з експорту. Chrome й Edge перевірили UI, маршрути, передачу, видалення й спливання захищеної cookie зі сторонніми cookie, заблокованими браузером. Фінальні перевірки після вилучення probe пройшли.
-
-## Межі та ризики
-Публікація production потребує окремого погодження. [Архітектура](project-docs/USER_SYSTEM_ARCHITECTURE.md), [дані](project-docs/USER_SYSTEM_DATABASE.md), [відновлення](project-docs/USER_SYSTEM_MIGRATION.md). Ризики — спільні безкоштовні квоти, неперевірені callback провайдерів, доступність історії через старі API. Перед відкриттям прив’язок обов’язкові серверні перевірки доступу. Жодної реалізації автентифікації у 02. Перед продовженням звірити SHA з origin і статус Tests у GitHub.
-
-## Перехід із 02
-Перевірку передумов розпочато у 03. Актуальний стан на початку файла.
+2026-12-21 · Claude Code · codex/tankpulse-foundation · Phase 03 · COMPLETED · реалізація 58bf426, c0b53e5, 590f4d5, 64b2d34 і коміт закриття. Попередня точка — Phase 02, 09b7883 і 86bdd06.

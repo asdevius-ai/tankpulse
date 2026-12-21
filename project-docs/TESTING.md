@@ -2,7 +2,7 @@
 
 ## Phase 03
 
-CONFIRMED локально — node --test tests/*.test.mjs, 71/71 на Node 26.15.0, також із TEST_USER_CORE=1. [auth.test.mjs](../tests/auth.test.mjs) застосовує 0001–0003 до node:sqlite і замінює Google, WG та Resend локальним fetch. Перевірено реєстрацію з одноразовим посиланням, нейтральні відповіді, вхід, відновлення з відкликанням сесій, зміну пароля, ліміти за поштою, IP і загальним бюджетом листів, Origin і CSRF, Google з PKCE, state та nonce, підміну claims і повтор callback, WG з обов’язковим state у шляху callback, перевіркою токена через prolongate, відкликанням токенів і ігноруванням account_id із запиту, відмову чужому callback без state під час живої прив’язки, два слоти, відмову злиття за поштою, чужі identity, повернення гри після unlink, останній вхід, свіжий вхід для прив’язки, список і відкликання сесій, вихід з усіх пристроїв, ворота staging та приватність старих маршрутів. [sessions.test.mjs](../tests/sessions.test.mjs) перевіряє ротацію, строки й CSRF. Mock-тести не доводять роботу реальних провайдерів.
+Phase 03 · COMPLETED 2026-12-21. CONFIRMED локально — node --test tests/*.test.mjs, 72/72 на Node 26.15.0, також із TEST_USER_CORE=1. [auth.test.mjs](../tests/auth.test.mjs) застосовує 0001–0003 до node:sqlite і замінює Google, WG та Resend локальним fetch. Перевірено реєстрацію з одноразовим посиланням, нейтральні відповіді, вхід, відновлення з відкликанням сесій, зміну пароля, ліміти за поштою, IP і загальним бюджетом листів, Origin і CSRF, Google з PKCE, state та nonce, підміну claims і повтор callback, WG з обов’язковим state у шляху callback, перевіркою токена через prolongate, відкликанням токенів і ігноруванням account_id із запиту, відмову чужому callback без state під час живої прив’язки, два слоти, відмову злиття за поштою, чужі identity, повернення гри після unlink, останній вхід, свіжий вхід для прив’язки, список і відкликання сесій, вихід з усіх пристроїв, ворота staging та приватність старих маршрутів, зокрема відсутність прив’язаних account_id у last_errors, last_poll і подіях poll_error. [sessions.test.mjs](../tests/sessions.test.mjs) перевіряє ротацію, строки й CSRF. Mock-тести не доводять роботу реальних провайдерів.
 
 [user-races.mjs](../tests/user-races.mjs) у Miniflare застосовує 0001–0003 і повторює гонки. Wrangler на новому порожньому --persist-to застосував 0001–0003 без залишку.
 
@@ -39,13 +39,29 @@ node tests/staging.mjs auth
 
 Відкат — вимкнути AUTH_SESSIONS або USER_CORE у build.mjs і повторно розгорнути, відкликати сесії, залишивши таблиці. У разі пошкодження D1 відновити before-0002-0003.sql на окремій копії за [планом](USER_SYSTEM_MIGRATION.md).
 
-### Реальні провайдери
+### Ручна перевірка власником
 
-UNKNOWN до ручної перевірки власником — реальний вхід Google, WG і доставка Resend. Redirect URI будуються з APP_ORIGIN.
+2026-12-21 · manual owner-verified · ізольований staging tankpulse-phase02-staging, Worker fcc55870 (розгорнуто за хвилину до коміту 64b2d34, який його фіксує в HANDOFF, побайтово не звірялося) і версія aca14043 після додавання секрету EMAIL_ALLOWLIST. Власник особисто пройшов сценарії нижче з реальними Google, WG EU і Resend. Це не автоматичні тести й не дії агента. Агент лише звірив знеособлений журнал аудиту й стан D1 читанням.
 
-- Google, Authorized redirect URI — https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/google/callback
-- WG — redirect_uri будується на кожну спробу як https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/wg/callback/ і випадковий state з 43 символів. Без state або з чужим state callback відхиляється. Якщо в налаштуваннях застосунку WG є поле домену чи адреси повернення, вказати https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/wg/callback/ або домен tankpulse-phase02-staging.koshyk-connector.workers.dev.
-- Resend — лише відправник onboarding@resend.dev і адреса власника акаунта Resend у секреті EMAIL_ALLOWLIST.
+- Вхід через Wargaming EU створив профіль і автоматично прив’язав гру до слота 1.
+- Google прив’язано до наявного профілю, потім реальний вхід через Google.
+- Пошту додано з доставкою листа Resend і підтвердженням, встановлено пароль.
+- Повторний вхід поштою, Google і WG відкриває той самий профіль.
+- Відновлення пароля через лист, власник перевірив старий і новий паролі.
+- Дві незалежні браузерні сесії, вихід з усіх пристроїв, після оновлення сторінок обидві сесії завершені.
+
+Налаштування провайдерів від власника — секрет EMAIL_ALLOWLIST у Cloudflare, Authorized redirect URI Google https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/google/callback. У застосунку WG типу Mobile немає полів домену чи адреси повернення, redirect_uri з state у шляху WG прийняв без реєстрації. Відправник Resend onboarding@resend.dev без власного домену.
+
+CONFIRMED читанням staging D1 01156683-d7c2-4535-845e-3bcfe35bcea2 після тестів власника, лише агрегати без пошти, ніків, subject та ip_hash.
+
+- Аудит за 406 с одного actor — wg register, google link, mail_link_email ok без reason, email link, логіни email, google і wg, mail_reset ok без reason, password_reset, ще два email-логіни, logout_all. Відмов, rate_limited і помилок провайдерів у вікні тестів немає. Дев’ять mail_register suppressed і дев’ять відмов email-логіну з синтетичними адресами належать автоматичним перевіркам до EMAIL_ALLOWLIST.
+- Відмова старого пароля після відновлення не залишила запису login denied, тож сервер цю спробу не бачив. Відмову старого пароля після reset підтверджує автоматичний тест.
+- Чотири users — профіль власника з email, google і wg та три синтетичні з Phase 02. Один профіль на всі способи входу, дублікатів email немає, WG-identity без GameAccount і GameAccount без players немає. Гра власника в слоті 1, is_primary 0, players.active 1 через тригер, базовий знімок відсутній, бо на staging немає cron.
+- Шість сесій власника відкликані, живих сесій 0. Дві останні відкликав logout_all в одну секунду. Спроби email-посилань link_email і reset використані.
+- PRAGMA quick_check ok, foreign_key_check порожній, d1_migrations 0001–0003, wrangler d1 migrations list без нових міграцій, сім тригерів на місці. Meta last_poll і подій poll_error на staging немає.
+- Реєстрація з пошти першою з реальною доставкою не проходилася, той самий шлях sendMail підтверджено листами link_email і reset, решту покривають mock-тести.
+
+Тести BattleSync на Python 2.7, Miniflare user-races і wrangler d1 migrations apply на порожньому --persist-to повторено 2026-12-21 успішно.
 
 ## CONFIRMED — локально та CI
 
