@@ -676,10 +676,18 @@ tr.me td { background: rgba(242, 194, 94, 0.07); }
 tr.me td.sticky { background: #221d12; }
 .bd-name { font-weight: 600; }
 /* WN8 left of the name in the team tables */
-.bd-pname { display: inline-flex; align-items: center; gap: 4px 8px; flex-wrap: nowrap; white-space: nowrap; }
+.bd-pname { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.bd-pmain, .bd-pextra { display: inline-flex; align-items: center; gap: 8px; }
 .bd-pw8 { flex: none; display: inline-flex; justify-content: flex-end; min-width: 50px; }
 .bd-pw8 .wn8 { font-size: 12px; padding: 1px 7px; min-width: 44px; }
 .bd-pw8 .bd-wait { opacity: 0.6; }
+@media (max-width: 560px) {
+  /* Narrow screens: no avatar, clan and platoon under the name, so the sticky column stays slim. */
+  .bd-pname .ava { display: none; }
+  .bd-pmain { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .bd-pextra { gap: 6px; }
+  .bd-pextra:empty { display: none; }
+}
 .bd-tl { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; }
 .bd-ev { display: flex; align-items: center; gap: 10px; padding: 5px 6px; font: inherit; font-size: 13.5px; color: inherit; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 6px; cursor: pointer; width: 100%; }
 .bd-ev:hover { background: rgba(255, 255, 255, 0.04); }

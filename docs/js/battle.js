@@ -1,9 +1,9 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; the browser inflates them here.
-import { CONFIG } from './config.js?v=mxwjtmfo';
-import { summarize } from './wn8.js?v=mxwjtmfo';
-import { battleMap } from './battlemap.js?v=mxwjtmfo';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwjtmfo';
+import { CONFIG } from './config.js?v=mxwjwtwe';
+import { summarize } from './wn8.js?v=mxwjwtwe';
+import { battleMap } from './battlemap.js?v=mxwjwtwe';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxwjwtwe';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const cache = new Map();
@@ -294,9 +294,10 @@ export async function viewBattle(ctx, acc, arena, view) {
       sort: (p) => p.name.toLowerCase(),
       html: (p) => {
         const nm = p.account_id ? `<a class="cell-player" href="#/overall/${p.account_id}" title="Загальна статистика гравця">${avatar(p.name, 'sm')}${esc(p.name)}</a>` : `<span class="bd-name">${esc(p.name)}</span>`;
-        const pl = p.platoon_id != null ? ` <span class="tag" title="Взвод">взвод ${platoonNo.get(p.platoon_id)}</span>` : '';
+        const pl = p.platoon_id != null ? `<span class="tag" title="Взвод">взвод ${platoonNo.get(p.platoon_id)}</span>` : '';
         const w = p.account_id ? `<span class="bd-pw8" data-acc="${esc(p.account_id)}">${pwn8Html(p.account_id)}</span>` : '<span class="bd-pw8"></span>';
-        return `<span class="bd-pname">${w}${nm}${p.clan ? ` <span class="faint small">[${esc(p.clan)}]</span>` : ''}${pl}</span>`;
+        const extra = `${p.clan ? `<span class="faint small">[${esc(p.clan)}]</span>` : ''}${pl}`;
+        return `<span class="bd-pname">${w}<span class="bd-pmain">${nm}${extra ? `<span class="bd-pextra">${extra}</span>` : ''}</span></span>`;
       },
     },
     { key: 'tank', label: 'Танк', sort: (p) => p.tank?.tier || 0, html: (p) => tankCell(p.tank) },

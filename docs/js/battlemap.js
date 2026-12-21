@@ -5,7 +5,7 @@
 // drawn with the in-game class markers; the map zooms (wheel, pinch, buttons) and pans.
 // Beside it, the battle's timeline follows the replay. A platoon mate who also runs the
 // mod sent his own record: picking him on the map switches the timeline to his.
-import { esc, icon, placeIndicator, tierRoman } from './ui.js?v=mxwjtmfo';
+import { esc, icon, placeIndicator, tierRoman } from './ui.js?v=mxwjwtwe';
 
 const VIEW = 1000; // SVG user units across the map
 const ALLY = '#5bd08a';
@@ -469,7 +469,7 @@ export function battleMap(el, n, { acc, timeline: myTimeline = [] }) {
         ? `<div class="bm-tip-mate">${icon('clock')}${pov === vid ? 'Його хронологія поруч з картою' : 'Клікни, щоб побачити його хронологію'}</div>`
         : mate.status === 'loading'
           ? '<div class="faint small">Шукаємо його запис бою…</div>'
-          : '<div class="faint small">Його хронології немає: у нього не стоїть BattleSync, або цей бій не надіслано.</div>';
+          : '<div class="faint small">Його хронології немає: сайт не відстежує цей акаунт, у нього не стоїть BattleSync, або цей бій ще не надіслано.</div>';
     const died = deathAt.get(vid) ?? (p.survived === false ? p.life_time : null);
     const killer = p.killer_vehicle_id && byVid.get(p.killer_vehicle_id);
     const fate = p.survived ? 'вижив' : died != null ? `знищено на ${mmss(died)}${killer ? ` · ${esc(nameOf(p.killer_vehicle_id))}` : ''}` : 'знищено';
