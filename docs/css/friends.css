@@ -1,55 +1,49 @@
-/* Friends uses the Player Center panel, segment, button, and focus styles. */
-.me-view .friends-panel { gap: 16px; }
-.me-view .friends-panel h2 { font-size: 22px; }
-.me-view .friends-panel h3 { font-size: 16px; }
-.me-view .friends-panel .btn, .me-view .friends-tabs button { min-height: 44px; }
-.me-view .friends-panel .btn.gold { background: var(--gold); box-shadow: none; color: #201608; }
+/* Friends is built from the shared Player Center cards, segments, rows, forms and buttons (profile.css).
+   Only what the section adds is here; its touch targets are 44px high. */
+.me-view .friends-panel :is(.btn, .me-seg button, input, select) { min-height: 44px; }
 .me-view .friends-tabs { justify-self: start; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; }
-.me-view .friends-tabs button { gap: 8px; padding-inline: 12px; }
-.me-view .friends-tabs [aria-selected="true"] { color: var(--text); background: var(--surface3); box-shadow: inset 0 -2px var(--gold); }
-.me-view .friends-tabs span { font-size: 12px; font-variant-numeric: tabular-nums; }
-.me-view #friends-tab-friends span { color: var(--muted); }
-.me-view #friends-tab-requests span { color: var(--gold); font-weight: 650; }
-.me-view .friends-person { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding-block: 12px; border-top: 1px solid var(--line); }
-.me-view .friends-person:first-child { border-top: 0; }
-.me-view .friends-person .ava { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; font-size: 14px; background: var(--surface3); box-shadow: none; color: var(--text); }
-.me-view .friends-identity { min-width: 0; overflow-wrap: anywhere; }
-.me-view .friends-muted, .me-view .friends-identity p { color: var(--muted); font-size: 13px; }
-.me-view .friends-actions, .me-view .friends-direction { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.me-view .friends-actions a, .me-view .friends-state a { color: var(--gold); text-decoration: underline; }
+.me-view .friends-tabs button { gap: 8px; }
+.me-view #friends-tab-requests .count { color: var(--gold); }
+.me-view .friends-panel .me-error p:last-child { margin-bottom: 2px; }
+.me-view .friends-panel :is(.friends-actions, .me-error) a { text-decoration: underline; }
+
+/* People */
+.me-view .rows .friends-identity { gap: 2px; overflow-wrap: anywhere; }
+.me-view .rows .friends-actions, .me-view .friends-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
 .me-view .friends-actions a { display: inline-flex; align-items: center; min-height: 44px; }
-.me-view .friends-direction { margin-bottom: 12px; }
-.me-view .friends-direction [aria-pressed="true"] { border-color: var(--gold); }
 .me-view .friends-more { position: relative; }
-.me-view .friends-more summary { display: grid; place-items: center; min-width: 44px; list-style: none; }
+.me-view .friends-more summary { min-width: 44px; list-style: none; }
 .me-view .friends-more summary::-webkit-details-marker { display: none; }
-.me-view .friends-more div { display: grid; gap: 4px; position: absolute; z-index: 1; inset-inline-end: 0; min-width: 144px; padding: 8px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surface-solid); }
-.me-view .friends-find { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
-.me-view .friends-find .me-panel { background: var(--surface-solid); }
-.me-view .friends-find form { display: grid; gap: 8px; }
-.me-view .friends-find form + form { padding-block-start: 16px; border-top: 1px solid var(--line); }
-.me-view .friends-find input, .me-view .friends-find select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: 8px; font: inherit; background: var(--surface3); color: var(--text); }
-.me-view .friends-find code { color: var(--gold); font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.me-view .friends-state { display: grid; justify-items: start; gap: 8px; padding: 16px; }
-.me-view .friends-skeleton { width: min(250px, 100%); height: 20px; }
-.me-view .friends-panel [role="tabpanel"] { min-width: 0; min-height: 136px; }
-/* Stays rendered while empty, so screen readers hear the next message. */
+.me-view .friends-more summary .ico { width: 18px; height: 18px; stroke-width: 3; }
+.me-view .friends-more[open] summary { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .2); }
+.me-view .friends-more > div { position: absolute; z-index: 1; inset-inline-end: 0; margin-top: 6px; min-width: 160px; display: grid; padding: 6px; border: 1px solid var(--line2); border-radius: 14px; background: var(--surface-solid); box-shadow: 0 24px 50px -16px rgba(0, 0, 0, .9); }
+.me-view .friends-more > div .btn { justify-content: flex-start; background: transparent; border-color: transparent; }
+.me-view .friends-more > div .btn:hover { background: var(--surface3); }
+.me-view .friends-person:has(.friends-more[open]) { position: relative; z-index: 1; }
+
+/* Search, friend code and social privacy */
+.me-view .friends-find .me-form { gap: 6px; max-width: none; }
+.me-view .friends-find form + form { padding-top: 14px; border-top: 1px solid var(--line); }
+.me-view .friends-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.me-view .friends-find select { width: 100%; }
+.me-view [data-friends-own-code] { justify-self: start; max-width: 100%; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, .22); color: var(--gold); font-size: 20px; overflow-wrap: anywhere; }
+.me-view [data-friends-results]:empty, .me-view [data-friends-alert]:empty { display: none; }
+
+/* Loading */
+.me-view .friends-loading { display: grid; gap: 10px; }
+.me-view .friends-loading .sk { height: 52px; }
+
+/* The outcome of an action stays on screen even when the section is taller than the viewport. It stays
+   rendered while empty, so screen readers hear the next message. */
 .me-view .friends-feedback:empty { position: absolute; }
-.me-view [data-friends-alert]:empty, .me-view [data-friends-results]:empty { display: none; }
-.me-view .friends-feedback { color: var(--muted); }
-/* The outcome of an action stays on screen even when the section is taller than the viewport. */
-.me-view .friends-feedback:not(:empty), .me-view [data-friends-alert]:not(:empty) { justify-self: start; max-width: 100%; position: sticky; bottom: 12px; z-index: 2; border-radius: 8px; background: var(--surface-solid); }
-.me-view .friends-feedback:not(:empty) { padding: 8px 12px; border: 1px solid var(--line2); }
-@media (max-width: 720px) {
-  .me-view .friends-panel { padding: 12px; }
-  .me-view .friends-tabs button { padding-inline: 8px; }
-  .me-view .friends-find { grid-template-columns: minmax(0, 1fr); }
-  .me-view .friends-person { grid-template-columns: auto minmax(0, 1fr); }
-  .me-view .friends-person .friends-actions { grid-column: 1 / -1; }
-  .me-view .friends-person .friends-actions > button, .me-view .friends-person .friends-more:only-child { flex: 1 1 auto; }
-  .me-view .friends-person .friends-actions > .friends-more div { position: static; margin-top: 4px; }
-  .me-view .friends-person .friends-more:only-child { flex-grow: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .me-view .friends-panel .sk, .me-view .friends-panel button { animation: none; transition: none; }
+.me-view .friends-feedback:not(:empty), .me-view [data-friends-alert]:not(:empty) { justify-self: center; max-width: 100%; position: sticky; bottom: 12px; z-index: 2; border-radius: 14px; background: var(--surface-solid); }
+.me-view .friends-feedback:not(:empty) { padding: 10px 16px; border: 1px solid var(--line2); box-shadow: 0 20px 50px -16px rgba(0, 0, 0, .9); font-size: 13.5px; pointer-events: none; }
+
+@media (max-width: 760px) {
+  .me-view .friends-tabs button { gap: 5px; padding-inline: 7px; }
+  .me-view .friends-tabs .count { padding-inline: 6px; }
+  .me-view .friends-field { grid-template-columns: minmax(0, 1fr); }
+  /* A lone menu stays beside the name; buttons and confirmations take their own line. */
+  .me-view .rows .friends-actions:not(:has(> .friends-more:only-child)) { flex: 1 0 100%; }
+  .me-view .friends-person .friends-actions > button { flex: 1 1 auto; }
 }

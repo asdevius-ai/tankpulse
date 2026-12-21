@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxuc76k';
-import { avatar, esc, icon, toast } from './ui.js?v=mxxuc76k';
+import { CONFIG } from './config.js?v=mxxvgbjd';
+import { avatar, esc, icon, toast } from './ui.js?v=mxxvgbjd';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -259,7 +259,7 @@ async function viewLogin(app) {
   app.innerHTML = page('Вхід', `<form>
     ${field('email', 'Пошта', 'email', 'autocomplete="username"')}
     ${field('password', 'Пароль', 'password', 'autocomplete="current-password"')}
-    <button type="submit">Увійти</button><p class="note"></p></form>
+    <button type="submit">Увійти</button><p class="note" role="status"></p></form>
     ${providerButtons('login')}
     ${wgNameNote()}
     <p class="muted"><a href="#/auth/register">Реєстрація поштою</a> · <a href="#/auth/forgot">Забули пароль?</a></p>`);
@@ -276,7 +276,7 @@ function viewEmailStart(app, kind) {
   const register = kind === 'register';
   app.innerHTML = page(register ? 'Реєстрація' : 'Відновлення пароля', `<form>
     ${field('email', 'Пошта', 'email', 'autocomplete="email"')}
-    <button type="submit">Надіслати посилання</button><p class="note"></p></form>`);
+    <button type="submit">Надіслати посилання</button><p class="note" role="status"></p></form>`);
   bind(app, async ({ email }, note) => {
     await call(register ? '/api/auth/email/register' : '/api/auth/password/forgot', { method: 'POST', body: { email } });
     note.textContent = 'Якщо адресу можна використати, ми надіслали лист. Посилання діє 30 хвилин.';
@@ -295,7 +295,7 @@ async function viewToken(app, token, reset) {
   const title = reset ? 'Новий пароль' : info.purpose === 'link_email' ? 'Додати пошту' : 'Завершення реєстрації';
   app.innerHTML = page(title, `<form><p>${esc(info.email)}</p>
     ${passwordFields('new-password')}
-    <button type="submit">Зберегти</button><p class="note"></p></form>`);
+    <button type="submit">Зберегти</button><p class="note" role="status"></p></form>`);
   bind(app, async ({ password }) => {
     if (password.length < 10) throw new Error('bad_request');
     const result = await call('/api/auth/email/complete', {

@@ -1,12 +1,12 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxuc76k';
-import { CONFIG } from './config.js?v=mxxuc76k';
-import { viewFriends } from './friends.js?v=mxxuc76k';
-import { rollingWn8, summarize } from './wn8.js?v=mxxuc76k';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxvgbjd';
+import { CONFIG } from './config.js?v=mxxvgbjd';
+import { viewFriends } from './friends.js?v=mxxvgbjd';
+import { rollingWn8, summarize } from './wn8.js?v=mxxvgbjd';
 import {
   accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=mxxuc76k';
+} from './ui.js?v=mxxvgbjd';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
