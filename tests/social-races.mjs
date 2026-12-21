@@ -22,7 +22,7 @@ try {
   const store = userStore(env);
 
   async function seed(name, ip = '203.0.113.1') {
-    const reg = store.registration({ provider: 'google', issuer: 'https://accounts.google.com', sub: name });
+    const reg = store.registration({ provider: 'google', issuer: 'https://accounts.google.com', sub: name.replaceAll(' ', '-') });
     await DB.batch(reg.statements);
     const cookie = (await issueSession(env, reg.userId)).split(';')[0];
     const session = await worker.fetch(new Request(origin + '/api/auth/session', { headers: { Cookie: cookie } }), env, {});

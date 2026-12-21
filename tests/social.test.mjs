@@ -397,7 +397,7 @@ test('social cards use the profile allowlist and search is bounded and stable', 
   await t.env.DB.batch(links);
   const code = (await read(t, b, 'social/settings')).json.friend_code;
   expect(await lookup(t, a, code), 200, { person: card(b, null, '?') });
-  const targets = await Promise.all(Array.from({ length: 12 }, (_, i) => seed(t, 'Exact ' + i, 'Exact Name')));
+  const targets = await Promise.all(Array.from({ length: 12 }, (_, i) => seed(t, 'Exact-' + i, 'Exact Name')));
   for (const target of targets) assert.equal((await patch(t, target, 'social/settings', { discoverability: 'search' })).status, 200);
   assert.equal((await patch(t, a, 'profile', { display_name: 'Exact Name' }, false)).status, 200);
   assert.equal((await patch(t, a, 'social/settings', { discoverability: 'search' })).status, 200);
