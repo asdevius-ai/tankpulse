@@ -237,17 +237,17 @@ async function startProvider(req, env, provider) {
 
 const result = (code, cookies = []) => redirect(`/#/auth/result/${code}`, [clearAttempt, ...cookies]);
 
-async function callback(req, env, url, provider) {
+async function callback(req, env, url, provider, pathState = null) {
   const browser = cookieValue(req, ATTEMPT);
   if (!browser || !/^[A-Za-z0-9_-]{43}$/.test(browser)) return result('expired');
   const attempt = await env.DB.prepare(`UPDATE auth_attempts SET used_at=?
     WHERE browser_hash=? AND provider=? AND used_at IS NULL AND expires_at>?
     RETURNING id_hash, purpose, user_id`).bind(now(), await sha256hex('browser:' + browser), provider, now()).first();
   if (!attempt) return result('expired');
-  // WG may drop the query of redirect_uri; the HttpOnly browser binding still applies.
-  const state = url.searchParams.get('state');
-  const stateOk = state ? await sha256hex('state:' + state) === attempt.id_hash : provider === 'wg';
-  if (!stateOk) {
+  // Both the HttpOnly browser binding and the state are required: the cookie stops login CSRF,
+  // the state stops a foreign callback from completing a live attempt (e.g. a link).
+  const state = provider === 'wg' ? pathState : url.searchParams.get('state');
+  if (!state || await sha256hex('state:' + state) !== attempt.id_hash) {
     await audit(env, req, { action: 'callback', provider, outcome: 'denied', reason: 'state' });
     return result('expired');
   }
@@ -430,7 +430,8 @@ export async function authRoute(req, env, url) {
       if (path === '/api/auth/config') return config(env);
       if (path === '/api/auth/me') return await me(req, env);
       if (path === '/api/auth/google/callback') return await callback(req, env, url, 'google');
-      if (path === '/api/auth/wg/callback') return await callback(req, env, url, 'wg');
+      const wg = /^\/api\/auth\/wg\/callback(?:\/([A-Za-z0-9_-]{43}))?$/.exec(path);
+      if (wg) return await callback(req, env, url, 'wg', wg[1] || null);
     }
     const handler = POST[path];
     if (!handler) return reply(404, { error: 'not_found' });
@@ -440,7 +441,7 @@ export async function authRoute(req, env, url) {
   } catch (e) {
     if (e instanceof AuthError) return reply(e.status, { error: e.reason });
     console.error('auth route failed', e && e.name);
-    if (path.endsWith('/callback')) return result('unavailable');
+    if (path.includes('/callback')) return result('unavailable');
     return reply(503, { error: 'unavailable' });
   }
 }

@@ -2,7 +2,7 @@
 
 ## Phase 03
 
-CONFIRMED локально — node --test tests/*.test.mjs, 70/70 на Node 26.15.0, також із TEST_USER_CORE=1. [auth.test.mjs](../tests/auth.test.mjs) застосовує 0001–0003 до node:sqlite і замінює Google, WG та Resend локальним fetch. Перевірено реєстрацію з одноразовим посиланням, нейтральні відповіді, вхід, відновлення з відкликанням сесій, зміну пароля, ліміти за поштою, IP і загальним бюджетом листів, Origin і CSRF, Google з PKCE, state та nonce, підміну claims і повтор callback, WG з перевіркою токена через prolongate, відкликанням токенів і ігноруванням account_id із запиту, два слоти, відмову злиття за поштою, чужі identity, повернення гри після unlink, останній вхід, свіжий вхід для прив’язки, список і відкликання сесій, вихід з усіх пристроїв, ворота staging та приватність старих маршрутів. [sessions.test.mjs](../tests/sessions.test.mjs) перевіряє ротацію, строки й CSRF. Mock-тести не доводять роботу реальних провайдерів.
+CONFIRMED локально — node --test tests/*.test.mjs, 71/71 на Node 26.15.0, також із TEST_USER_CORE=1. [auth.test.mjs](../tests/auth.test.mjs) застосовує 0001–0003 до node:sqlite і замінює Google, WG та Resend локальним fetch. Перевірено реєстрацію з одноразовим посиланням, нейтральні відповіді, вхід, відновлення з відкликанням сесій, зміну пароля, ліміти за поштою, IP і загальним бюджетом листів, Origin і CSRF, Google з PKCE, state та nonce, підміну claims і повтор callback, WG з обов’язковим state у шляху callback, перевіркою токена через prolongate, відкликанням токенів і ігноруванням account_id із запиту, відмову чужому callback без state під час живої прив’язки, два слоти, відмову злиття за поштою, чужі identity, повернення гри після unlink, останній вхід, свіжий вхід для прив’язки, список і відкликання сесій, вихід з усіх пристроїв, ворота staging та приватність старих маршрутів. [sessions.test.mjs](../tests/sessions.test.mjs) перевіряє ротацію, строки й CSRF. Mock-тести не доводять роботу реальних провайдерів.
 
 [user-races.mjs](../tests/user-races.mjs) у Miniflare застосовує 0001–0003 і повторює гонки. Wrangler на новому порожньому --persist-to застосував 0001–0003 без залишку.
 
@@ -24,7 +24,7 @@ POST /api/auth/identities/remove, /sessions/revoke, /logout, /logout-all, /refre
 
 ### Staging
 
-2026-12-21 — резерв before-0002-0003.sql у локальному каталозі TankPulse/phase02-01156683 під LOCALAPPDATA збігся з after.sql Phase 02 і пройшов репетицію 0002 та 0003 на копії. На D1 01156683-d7c2-4535-845e-3bcfe35bcea2 застосовано 0002 і 0003, quick_check та foreign_key_check без помилок, кількість рядків трекера незмінна. Додано випадковий секрет AUTH_SECRET без виведення значення. Worker версії 37279f53 з USER_CORE та AUTH_SESSIONS, без cron і observability.
+2026-12-21 — резерв before-0002-0003.sql у локальному каталозі TankPulse/phase02-01156683 під LOCALAPPDATA збігся з after.sql Phase 02 і пройшов репетицію 0002 та 0003 на копії. На D1 01156683-d7c2-4535-845e-3bcfe35bcea2 застосовано 0002 і 0003, quick_check та foreign_key_check без помилок, кількість рядків трекера незмінна. Додано випадковий секрет AUTH_SECRET без виведення значення. Worker версії fcc55870 з USER_CORE та AUTH_SESSIONS, без cron і observability.
 
 ```powershell
 $env:STAGING_D1_ID = '01156683-d7c2-4535-845e-3bcfe35bcea2'
@@ -35,7 +35,7 @@ npx wrangler deploy --config staging/build.local/wrangler.json
 node tests/staging.mjs auth
 ```
 
-Не використовувати --secrets-file під час deploy, секрети Cloudflare успадковуються. Для node tests/staging.mjs потрібні STAGING_SECRETS з тимчасовим JSON зі STAGE_KEY, розшифрованим з stage.dpapi через ConvertTo-SecureString, і NODE_PATH з playwright-core. Видалити тимчасовий файл після запуску. Режим auth перевіряє 404 без доступу, ворота в Chrome й Edge, Origin на POST зі сторінки, адреси початку Google і WG, живу відповідь WG auth/login, callback без cookie, нейтральну реєстрацію та приховування прив’язаних ігор. Режим final з Phase 02 очікує видимого гравця, тому після 0003 не застосовується.
+Не використовувати --secrets-file під час deploy, секрети Cloudflare успадковуються. Для node tests/staging.mjs потрібні STAGING_SECRETS з тимчасовим JSON зі STAGE_KEY, розшифрованим з stage.dpapi через ConvertTo-SecureString, і NODE_PATH з playwright-core. Видалити тимчасовий файл після запуску. Режим auth перевіряє 404 без доступу, ворота в Chrome й Edge, проходження воріт під час переходу з іншого origin на WG callback і на посилання з листа, Origin на POST зі сторінки, адреси початку Google і WG, живу відповідь WG auth/login, callback без cookie, нейтральну реєстрацію та приховування прив’язаних ігор. Режим final з Phase 02 очікує видимого гравця, тому після 0003 не застосовується.
 
 Відкат — вимкнути AUTH_SESSIONS або USER_CORE у build.mjs і повторно розгорнути, відкликати сесії, залишивши таблиці. У разі пошкодження D1 відновити before-0002-0003.sql на окремій копії за [планом](USER_SYSTEM_MIGRATION.md).
 
@@ -44,7 +44,7 @@ node tests/staging.mjs auth
 UNKNOWN до ручної перевірки власником — реальний вхід Google, WG і доставка Resend. Redirect URI будуються з APP_ORIGIN.
 
 - Google, Authorized redirect URI — https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/google/callback
-- WG — redirect_uri https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/wg/callback з параметром state. Якщо WG відкидає параметри запиту, callback покладається на HttpOnly cookie спроби.
+- WG — redirect_uri будується на кожну спробу як https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/wg/callback/ і випадковий state з 43 символів. Без state або з чужим state callback відхиляється. Якщо в налаштуваннях застосунку WG є поле домену чи адреси повернення, вказати https://tankpulse-phase02-staging.koshyk-connector.workers.dev/api/auth/wg/callback/ або домен tankpulse-phase02-staging.koshyk-connector.workers.dev.
 - Resend — лише відправник onboarding@resend.dev і адреса власника акаунта Resend у секреті EMAIL_ALLOWLIST.
 
 ## CONFIRMED — локально та CI

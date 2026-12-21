@@ -157,7 +157,7 @@ async function auth() {
   const wgBody = await wg.json();
   assert.equal(wg.status, 200, 'WG accepted the application for server-side login: ' + JSON.stringify(wgBody.error || ''));
   assert.match(new URL(wgBody.url).hostname, /(^|\.)(wargaming\.net|worldoftanks\.eu)$/);
-  const expired = await call('/api/auth/wg/callback?status=ok');
+  const expired = await call('/api/auth/wg/callback/' + 'x'.repeat(43) + '?status=ok');
   assert.equal(expired.status, 303);
   assert.equal(expired.headers.get('location'), '/#/auth/result/expired');
   assert.equal(expired.headers.get('referrer-policy'), 'no-referrer');
@@ -199,6 +199,17 @@ async function gateBrowser(channel) {
     await page.click('button[type=submit]');
     await page.waitForSelector('.note:has-text("Якщо адресу")', { timeout: 10000 });
     assert.equal(await page.evaluate(() => document.cookie.includes('tankpulse')), false);
+    // Provider returns and email links arrive as top-level navigations from another origin;
+    // the Lax gate cookie must let them through.
+    const foreign = await ctx.newPage();
+    const fake = 'x'.repeat(43);
+    await foreign.setContent(`<a id="wg" href="${origin}/api/auth/wg/callback/${fake}?status=ok">wg</a>`);
+    await Promise.all([foreign.waitForURL(origin + '/#/auth/result/expired'), foreign.click('#wg')]);
+    await foreign.waitForSelector('.note:has-text("застаріла")', { timeout: 10000 });
+    const mail = await ctx.newPage();
+    await mail.setContent(`<a id="mail" href="${origin}/#/auth/verify/${fake}">mail</a>`);
+    await mail.click('#mail');
+    await mail.waitForSelector('.note:has-text("Посилання недійсне")', { timeout: 10000 });
     assert.deepEqual(failures, []);
     console.log(channel, browser.version(), 'gate form, cookie and sign-in page OK');
   } finally {

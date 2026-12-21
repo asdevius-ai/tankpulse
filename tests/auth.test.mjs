@@ -281,12 +281,16 @@ async function wgFlow(t, purpose = 'login', query = {}) {
   assert.equal(start.status, 200);
   assert.equal(new URL((await start.json()).url).hostname, 'eu.wargaming.net');
   const cb = new URL(t.state.redirect);
-  assert.equal(cb.origin + cb.pathname, origin + '/api/auth/wg/callback');
+  assert.match(cb.pathname, /^\/api\/auth\/wg\/callback\/[A-Za-z0-9_-]{43}$/);
+  assert.equal(cb.origin, origin);
+  assert.equal(cb.search, '');
+  if (query.path !== undefined) cb.pathname = query.path;
+  delete query.path;
   const params = { status: 'ok', access_token: 'a'.repeat(40), nickname: 'Forged', account_id: String(t.state.wgAccount),
     expires_at: '1', ...query };
   for (const [k, v] of Object.entries(params)) if (v !== null) cb.searchParams.set(k, v);
   const res = await t.send(cb.pathname + cb.search);
-  return res.headers.get('Location').split('/').pop();
+  return (res.headers.get('Location') || 'not_found').split('/').pop();
 }
 
 test('WG login verifies the token with WG, links the game and revokes tokens', async () => {
@@ -306,8 +310,10 @@ test('WG login verifies the token with WG, links the game and revokes tokens', a
   t.state.prolongAccount = null;
   assert.equal(await wgFlow(t, 'login', { access_token: 'c'.repeat(40) }), 'provider_error');
   assert.equal(await wgFlow(t, 'login', { status: 'error', access_token: null }), 'cancelled');
-  // A missing state is tolerated only for WG, where the HttpOnly binding still decides.
-  assert.equal(await wgFlow(t, 'login', { state: 'x'.repeat(43) }), 'expired');
+  // The state in the path is mandatory: a forged, missing or mangled one spends the attempt.
+  assert.equal(await wgFlow(t, 'login', { path: '/api/auth/wg/callback/' + 'x'.repeat(43) }), 'expired');
+  assert.equal(await wgFlow(t, 'login', { path: '/api/auth/wg/callback' }), 'expired');
+  assert.equal(await wgFlow(t, 'login', { path: '/api/auth/wg/callback/short' }), 'not_found');
   assert.equal(userCount(t.db), 1);
   const dump = JSON.stringify(t.db.prepare('SELECT * FROM audit_logs').all()) + JSON.stringify(t.db.prepare('SELECT * FROM auth_attempts').all());
   assert.ok(!dump.includes('a'.repeat(40)) && !dump.includes('b'.repeat(40)));
@@ -343,6 +349,18 @@ test('linking keeps two WG slots, rejects foreign identities and the last login 
   const last = await t.post('/api/auth/identities/remove', { id: only.identities[0].id }, true);
   assert.equal(last.status, 409);
   assert.equal((await last.json()).error, 'last_login');
+});
+
+test('a foreign WG callback without the state cannot complete a live link attempt', async () => {
+  const t = await setup();
+  assert.equal((await googleFlow(t)).code, 'registered');
+  const start = await t.post('/api/auth/wg/start', { purpose: 'link' }, true);
+  assert.equal(start.status, 200);
+  // The attacker's own valid token, delivered to the victim's browser without the state.
+  const res = await t.send('/api/auth/wg/callback?status=ok&account_id=500&access_token=' + 'a'.repeat(40));
+  assert.equal(res.headers.get('Location'), '/#/auth/result/expired');
+  assert.equal(t.db.prepare("SELECT count(*) n FROM auth_identities WHERE provider='wg'").get().n, 0);
+  assert.equal(t.calls.filter((c) => c.endsWith('/auth/prolongate/')).length, 0);
 });
 
 test('an unlinked game is not reclaimed by a WG login of the same account', async () => {

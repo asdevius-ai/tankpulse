@@ -127,7 +127,9 @@ async function wgCall(env, path, params, method = 'POST') {
 // Asking WG for the login location also proves the application type accepts calls from
 // Workers. A server application bound to fixed IP addresses fails here.
 export async function wgStart(env, state) {
-  const redirect = `${callbackUrl(env, 'wg')}?${new URLSearchParams({ state })}`;
+  // WG has no state parameter. The state travels in the path, so neither a missing query nor
+  // WG appending its own parameters can drop it.
+  const redirect = `${callbackUrl(env, 'wg')}/${state}`;
   const data = await wgCall(env, '/auth/login/', {
     redirect_uri: redirect, nofollow: '1', expires_at: String(now() + 600), display: 'page',
   }, 'GET');
