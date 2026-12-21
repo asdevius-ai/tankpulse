@@ -1,8 +1,9 @@
 // Optional integration check. Pass a local Miniflare package directory.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
-import { makeD1 } from './d1-sqlite.mjs';
+import { makeD1, migrations } from './d1-sqlite.mjs';
+import worker from '../worker/src/index.js';
+import { poll } from '../worker/src/poll.js';
 import { userStore } from '../worker/src/users.js';
 import { issueSession, readSession, rotateSession } from '../worker/src/sessions.js';
 
@@ -12,9 +13,7 @@ const wg = (accountId) => ({ provider: 'wg', region: 'eu', accountId, nickname: 
 try {
   const DB = await mf.getD1Database('DB');
   const schema = makeD1().raw;
-  schema.exec(readFileSync(new URL('../worker/migrations/0001_user_core.sql', import.meta.url), 'utf8'));
-  schema.exec(readFileSync(new URL('../worker/migrations/0002_sessions.sql', import.meta.url), 'utf8'));
-  schema.exec(readFileSync(new URL('../worker/migrations/0003_auth.sql', import.meta.url), 'utf8'));
+  for (const { sql } of migrations()) schema.exec(sql);
   const ddl = schema.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
   await DB.batch(ddl.map(({ sql }) => DB.prepare(sql)));
   const store = userStore({ DB, USER_CORE: 'enabled' });
@@ -51,6 +50,87 @@ try {
   await DB.prepare("UPDATE users SET status='active' WHERE id=?").bind(owner).run();
   assert.equal(await readSession(rotated, env), null);
   console.log('Passed: duplicate registration, ownership, final slot, last login, rotation, suspension');
+  // Phase 04: the account routes and the poll against workerd's SQLite.
+  const origin = 'https://app.test';
+  const appEnv = { ...env, APP_ORIGIN: origin, AUTH_SECRET: 'x'.repeat(40) };
+  let jar = (await issueSession(appEnv, owner)).split(';')[0];
+  const call = async (path, payload, csrf) => {
+    const headers = { Cookie: jar, 'CF-Connecting-IP': '203.0.113.9' };
+    if (payload) Object.assign(headers, { Origin: origin, 'Content-Type': 'application/json', 'X-CSRF-Token': csrf });
+    const res = await worker.fetch(new Request(origin + path, { method: payload ? 'POST' : 'GET', headers,
+      body: payload && JSON.stringify(payload) }), appEnv, {});
+    for (const c of res.headers.getSetCookie()) if (c.startsWith('__Host-tankpulse=')) jar = c.split(';')[0];
+    return res;
+  };
+  const csrf = (await (await call('/api/auth/session')).json()).csrf;
+  const games = (await DB.prepare('SELECT account_id FROM game_accounts WHERE user_id=? ORDER BY slot')
+    .bind(owner).all()).results.map((r) => r.account_id);
+  assert.equal(games.length, 2);
+  const key = (id) => ({ region: 'eu', account_id: id });
+  const primaries = () => DB.prepare('SELECT account_id FROM game_accounts WHERE user_id=? AND is_primary=1').bind(owner).all();
+  const statuses = async (calls) => (await Promise.all(calls)).map((r) => r.status);
+
+  // Concurrent primary switches: both succeed, exactly one primary remains.
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(await statuses(games.map((id) => call('/api/auth/games/primary', key(id), csrf))), [200, 200]);
+    assert.equal((await primaries()).results.length, 1);
+  }
+  // Pause and resume at once end in one consistent state, never half-paused.
+  for (let i = 0; i < 3; i++) {
+    await statuses([call('/api/auth/games/pause', key(games[0]), csrf), call('/api/auth/games/resume', key(games[0]), csrf)]);
+    const st = await DB.prepare(`SELECT s.paused_at, s.pause_reason, p.random_battles FROM player_state s
+      JOIN players p USING (account_id) WHERE account_id=?`).bind(games[0]).first();
+    assert.equal(st.paused_at === null, st.pause_reason === null);
+  }
+  await call('/api/auth/games/resume', key(games[0]), csrf);
+
+  // Token limit holds under three parallel creates.
+  const created = await statuses([1, 2, 3].map(() => call('/api/auth/games/tokens/create', key(games[1]), csrf)));
+  assert.deepEqual(created.sort(), [201, 201, 409]);
+  assert.equal(await DB.prepare('SELECT count(*) n FROM battlesync_tokens WHERE revoked_at IS NULL').first('n'), 2);
+
+  // A revoked token writes nothing, even when the insert was prepared before the revoke.
+  const tok = await DB.prepare('SELECT id FROM battlesync_tokens LIMIT 1').first('id');
+  await call('/api/auth/games/tokens/revoke', { id: tok }, csrf);
+  const late = await DB.prepare(`INSERT INTO mod_battles(arena_unique_id,account_id,ts,received_at,summary)
+    SELECT '777', ?, 1, 1, '{}' WHERE EXISTS (SELECT 1 FROM battlesync_tokens WHERE id=? AND revoked_at IS NULL)`)
+    .bind(games[1], tok).run();
+  assert.equal(late.meta.changes, 0);
+
+  // Unlinking the primary while switching to it: one primary at the end, history kept.
+  await DB.prepare('DELETE FROM auth_identities WHERE user_id=? AND provider=\'wg\' AND wg_account_id=?').bind(owner, games[1]).run()
+    .catch(() => null);
+  await call('/api/auth/games/primary', key(games[1]), csrf);
+  const both = await statuses([call('/api/auth/games/unlink', key(games[1]), csrf), call('/api/auth/games/primary', key(games[1]), csrf)]);
+  assert.ok(both[0] === 200 || both[0] === 409, JSON.stringify(both));
+  const left = (await primaries()).results;
+  assert.equal(left.length, 1);
+  assert.equal(await DB.prepare('SELECT count(*) n FROM players').first('n'), 2);
+
+  // The poll guard: a pause that lands between the poll's read and its write rolls the
+  // write back, and workerd's error text is recognised as a guard abort (skipped, no error).
+  const target = left[0].account_id;
+  await DB.prepare('UPDATE players SET random_battles=10, active=1 WHERE account_id=?').bind(target).run();
+  await DB.prepare('UPDATE players SET active=0 WHERE account_id<>?').bind(target).run();
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    const id = url.searchParams.get('account_id');
+    if (url.pathname.endsWith('/account/info/')) {
+      return Response.json({ status: 'ok', data: { [id]: { nickname: 'P', last_battle_time: 100, updated_at: 100,
+        statistics: { random: { battles: 11 } } } } });
+    }
+    await DB.prepare("UPDATE player_state SET paused_at=1, pause_reason='manual', paused_by=? WHERE account_id=?")
+      .bind(owner, id).run();
+    return Response.json({ status: 'ok', data: { [id]: [{ tank_id: 1, random: { battles: 11, wins: 1, losses: 0,
+      damage_dealt: 1, spotted: 0, frags: 0, dropped_capture_points: 0, survived_battles: 0, xp: 1 } }] } });
+  };
+  const summary = await poll({ DB, USER_CORE: 'enabled', WG_APP_ID: 'wgid', WG_BASE: 'https://wg.test/wot' }, 200);
+  assert.equal(summary.skipped, 1, JSON.stringify(summary));
+  assert.equal(await DB.prepare('SELECT random_battles FROM players WHERE account_id=?').bind(target).first('random_battles'), 10);
+  assert.equal(await DB.prepare('SELECT count(*) n FROM write_guards').first('n'), 0);
+  assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results, []);
+  console.log('Passed: primary switch, pause/resume, token limit, revoke, unlink with switch, poll guard');
+
 } finally {
   await mf.dispose();
 }

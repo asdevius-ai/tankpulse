@@ -1,7 +1,14 @@
 # Передача роботи
 
-Claude Code · Phase 03 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · база 64b2d34 · коміт закриття йде одразу після 64b2d34, SHA у git log
-Наступна Phase 04 · PLANNED. Не розпочата. Нова сесія починає її за командою «Продовжуй» після звірки Git за [AGENTS](AGENTS.md).
+Claude Code · Phase 04 · IN_PROGRESS 2026-12-21 · codex/tankpulse-foundation · база a032a2f
+Мета — керування ігровими акаунтами (основний, від’єднання, пауза й відновлення, автозбір), захист POST /battle для прив’язаних акаунтів окремими ключами BattleSync, приватність після від’єднання, перевірка на ізольованому staging з дозволеними реальними запитами WG. Phase 05 не починати.
+
+## Phase 04 — план і поточна дія
+1. Аудит виконано. Знайдено — від’єднання гри повернуло б історію в публічні старі API (фільтри дивляться лише на game_accounts), тригер activate_tracker скидає ручну паузу при повторній прив’язці, is_primary ніколи не встановлюється (гра власника на staging має 0), конфлікт власника без WG-входу дає conflict замість game_owned, POST /battle приймає бої прив’язаних акаунтів без доказу й відрізняє відстежуваний акаунт від невідомого.
+2. Міграція 0004 — player_state (маркер приватності, що переживає unlink, і пауза з причиною), автоматичний primary, ключі BattleSync. Нові SQL-шляхи лише за USER_CORE, schema.sql не змінювати.
+3. Маршрути /api/auth/games/*, перевірка ключа в POST /battle, мод 0.4.0 з Authorization, UI акаунта.
+4. Тести (червоні до виправлення), Miniflare, Python 2.7, staging за порядком у TESTING.
+Наступна дія — ADR-011 і ADR-012 як PROPOSED, питання власнику, потім 0004.
 
 ## Phase 03 — результат
 Email, Google OIDC і WG EU вхід, прив’язка способів входу, сесії з ротацією та відкликанням, ліміти, аудит і доступ до staging через форму /_stage. Код у [auth](worker/src/auth/), [сесії](worker/src/sessions.js), [міграція 0003](worker/migrations/0003_auth.sql), [клієнт](docs/js/auth.js), [staging](staging/index.js). Рішення в ADR-009 (PROPOSED, лише staging) та ADR-010. Маршрути, команди, ручні сценарії власника й знеособлена звірка staging у [TESTING](project-docs/TESTING.md#phase-03).
