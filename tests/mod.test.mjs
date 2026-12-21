@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeD1 } from './d1-sqlite.mjs';
+import { readFileSync } from 'node:fs';
 import { handleRequest } from '../worker/src/api.js';
 import { poll } from '../worker/src/poll.js';
 import { LIMIT_HOUR, MAX_AGE, UNMATCHED_AFTER, matchPending } from '../worker/src/mod.js';
@@ -62,6 +63,9 @@ function installFetch(state) {
 
 async function setup() {
   const DB = makeD1();
+  if (process.env.TEST_USER_CORE === '1') {
+    DB.raw.exec(readFileSync(new URL('../worker/migrations/0001_user_core.sql', import.meta.url), 'utf8'));
+  }
   const env = { DB, ADMIN_TOKEN: ADMIN, WG_APP_ID: 'x', WG_BASE: 'http://wg.test/wot' };
   const state = wgState();
   installFetch(state);

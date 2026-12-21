@@ -1,41 +1,21 @@
 # Передача роботи
 
-## Метадані сесії
-2026-12-21 · Codex · codex/tankpulse-foundation · база 4afe2f4 · Phase 01 · погодження рішень · COMPLETED
+2026-12-21 · Codex · codex/tankpulse-foundation · база 2ab6a47 · Phase 02 · ядро користувачів · IN_PROGRESS
 
 ## Мета
-Передати погоджені межі 02 без змін трекера.
+Перевірити адитивну міграцію, серверні операції й сумісність на ізольованій копії. Перевірити межі сесій за ADR-007 до 03.
 
 ## Виконано
-Перевірено чисту main і різницю з origin/main (оновлення популярності). Гілку створено від origin/main 11176d6. Завершено 00 і 01, зафіксовано контракти, схему, ризики та план переходу.
-
-## У роботі
-Нічого. Phase 02 не розпочато.
-
-## Залишилось
-Фази 02–12 за [планом](project-docs/USER_SYSTEM_ROADMAP.md). При переході звір локальний HEAD з origin/codex/tankpulse-foundation.
-
-## Змінені файли
-AGENTS.md і CLAUDE.md — правила, PROGRESS.md і HANDOFF.md — стан, DECISIONS.md — ADR, project-docs/ — TESTING і USER_SYSTEM_ROADMAP, аудит, модель даних та план міграції (посилання нижче).
-
-Уточнення після аудиту охоплюють AGENTS, DECISIONS, PROGRESS, HANDOFF та чотири USER_SYSTEM_*.md. База 4afe2f4, актуальний SHA взяти з Git.
-
-## Перевірки
-Git перевірено, node --test tests/*.test.mjs — 48/48. Python 2.7 — offline, sender, core_stub пройшли. Логічно перевірено відновлення за AGENTS → PROGRESS → HANDOFF → Git → ADR та план. Інший агент і рендер Mermaid не запускались, mmdc відсутній. Перевірено відносні посилання, структуру Mermaid, diff і шаблони секретів. Live, браузер, WG-вхід та міграції не перевірялися в межах документаційної сесії.
-
-## Відомі проблеми
-Деактивація не приховує історію. Глобальна унікальність WG ID невідома.
-
-## Рішення
-[ADR-001–007 ACCEPTED](DECISIONS.md).
-
-Почати лише з EU, ключ (region,account_id), два спільні слоти. Після доказу WG автоматично активувати чинний збір з окремими паузами. BattleSync не доказ. Незалежні правила приватності на сервері до відкриття прив’язок. До 03 перевірити Pages/Workers і попередити про потребу домену. Деталі PROPOSED перевіряти окремо.
-
-## Середовище
-PowerShell, Node 26.15.0. Доступ до production не перевірявся.
+HEAD збігається з локальним origin/codex/tankpulse-foundation, дерево на старті чисте. Звірено ADR-001–007 і worker/schema.sql. players.account_id є INTEGER PRIMARY KEY, можна додати FK без перебудови. Окремий staging не оголошено. Node 26.15.0, Git 2.56.1, Wrangler у кеші. Без змін віддаленої БД.
 
 ## Наступна дія
-Після нової команди «Продовжуй» звірити запропоновані обмеження ядра з worker/schema.sql перед підготовкою тестів Phase 02.
+Підготувати перевірки обмежень і копії за project-docs/USER_SYSTEM_MIGRATION.md.
 
-## Потрібні файли
-[Архітектура](project-docs/USER_SYSTEM_ARCHITECTURE.md) · [БД](project-docs/USER_SYSTEM_DATABASE.md) · [Міграція](project-docs/USER_SYSTEM_MIGRATION.md) · [Тести](project-docs/TESTING.md).
+## Ядро
+worker/migrations/0001_user_core.sql та worker/src/users.js. Складений FK WG вимагає власну гру, тригери захищають останній вхід і активують лише нову прив’язку. USER_CORE вимкнено, маршрутів немає. До змін 48/48. Wrangler 4.176.0 на окремому тимчасовому --local --persist-to застосував schema.sql і міграцію. Далі перевірити гонки, копію, сесії та повтор за журналом.
+
+## Перевірки ядра
+tests/users.test.mjs — 4/4 після виправлення закриття копії, Node 22 — 52/52. tests/user-races.mjs — Miniflare 5, чотири гонки пройшли. Wrangler migrations list на тій самій локальній БД не показує незастосованих версій. У tests/session-origins.mjs підміна route не відтворює preflight, замінити локальним HTTPS.
+
+## Межа сесій
+tests/session-origins.mjs тепер використовує локальний HTTPS і одноразові контексти. Chrome та Edge 159 передали Lax лише в межах одного origin. CORS preflight дозволеного сайту пройшов, cookie немає, чужий Origin і хибний CSRF відхилено тестовим сервером. Власника попереджено. tests/mod.test.mjs підтримує TEST_USER_CORE=1, 52/52 на розширеній схемі. Залишилось оновити специфікації. Блокер до 03 — погодити один origin і перевірити callback та сесії на staging.
