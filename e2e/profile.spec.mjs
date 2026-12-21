@@ -12,11 +12,11 @@ test('settings save a profile and avatar, preserve text, and keep two browser pr
   await first.page.getByRole('button', { name: 'Зберегти профіль' }).click();
   await expect(first.page.getByRole('heading', { name: 'Командир & Аналітик', exact: true })).toBeVisible();
   const privacy = first.page.locator('[data-privacy]');
-  await privacy.getByLabel('Статистика').selectOption('friends');
+  await privacy.getByRole('radiogroup', { name: 'Статистика' }).getByLabel('Друзі').check();
   await privacy.getByRole('button', { name: 'Зберегти приватність' }).click();
   await expect(privacy.getByRole('status')).toHaveText('Зміни збережено.');
   await first.page.reload();
-  await expect(privacy.getByLabel('Статистика')).toHaveValue('friends');
+  await expect(privacy.getByRole('radiogroup', { name: 'Статистика' }).getByLabel('Друзі')).toBeChecked();
   await expect(first.page.getByRole('radio', { name: 'Аватар 4', exact: true })).toBeChecked();
   await first.page.getByLabel('Ім’я').fill('а'.repeat(33));
   await first.page.getByRole('button', { name: 'Зберегти профіль' }).click();
@@ -34,7 +34,7 @@ test('settings save a profile and avatar, preserve text, and keep two browser pr
   await expect(first.page.getByLabel('Ім’я')).toHaveValue('а'.repeat(33));
   await second.page.goto('/#/me/settings');
   await expect(second.page.getByLabel('Ім’я')).toHaveValue('');
-  await expect(second.page.locator('[data-privacy]').getByLabel('Статистика')).toHaveValue('private');
+  await expect(second.page.locator('[data-privacy]').getByRole('radiogroup', { name: 'Статистика' }).getByLabel('Лише я')).toBeChecked();
   await second.page.getByRole('link', { name: 'Огляд' }).click();
   await expect(second.page.getByText('Прив’яжіть WG-акаунт')).toBeVisible();
 });
@@ -58,24 +58,22 @@ test('history paginates sorted and filtered server results; game navigation surv
   await expect(a.page.locator('.me-battle')).toHaveCount(25);
   await a.page.getByRole('button', { name: 'Показати ще' }).click();
   await expect(a.page.locator('.me-battle')).toHaveCount(30);
-  await a.page.getByLabel('Сортування').selectOption('damage');
-  await a.page.getByRole('button', { name: 'Застосувати' }).click();
+  await a.page.locator('.me-bhead').getByRole('button', { name: 'Шкода' }).click();
   const first = a.page.locator('.me-battle').first();
-  await expect(first.locator('dd').first()).toHaveText(/12\s345/);
+  await expect(first.locator('.c-d')).toContainText(/12\s345/);
   await first.getByRole('button', { name: 'Деталі' }).click();
   await expect(a.page.getByRole('dialog')).toContainText('Синтетична карта');
   await a.page.keyboard.press('Escape');
   await expect(first.getByRole('button', { name: 'Деталі' })).toBeFocused();
-  await a.page.getByLabel('Результат').selectOption('loss');
-  await a.page.getByRole('button', { name: 'Застосувати' }).click();
+  await a.page.getByRole('group', { name: 'Результат' }).getByRole('button', { name: 'Поразки' }).click();
   await expect(a.page.getByText('Боїв за цими умовами немає.')).toBeVisible();
-  await a.page.getByLabel('Статистика акаунта').selectOption('991');
+  await a.page.getByRole('navigation', { name: 'Статистика акаунта' }).getByRole('link', { name: /P991/ }).click();
   await expect(a.page.locator('.me-battle')).toHaveCount(1);
   await a.page.reload();
-  await expect(a.page.getByLabel('Статистика акаунта')).toHaveValue('991');
+  await expect(a.page.getByRole('navigation', { name: 'Статистика акаунта' }).getByRole('link', { name: /P991/ })).toHaveAttribute('aria-current', 'true');
   await expect(a.page.getByText(/8\s877/)).toBeVisible();
   await a.page.goBack();
-  await expect(a.page.getByLabel('Статистика акаунта')).toHaveValue('990');
+  await expect(a.page.getByRole('navigation', { name: 'Статистика акаунта' }).getByRole('link', { name: /P990/ })).toHaveAttribute('aria-current', 'true');
   await b.page.goto('/#/me/battles/990');
   await expect(b.page.getByText('Боїв за цими умовами немає.')).toBeVisible();
   await expect(b.page.getByText(/12\s345/)).toHaveCount(0);
@@ -112,13 +110,13 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
   await a.page.goto('/#/me/overview/990');
   await expect(a.page.getByRole('alert')).toHaveText('Не вдалося завантажити профіль.');
   await a.page.getByRole('button', { name: 'Спробувати ще раз' }).click();
-  await expect(a.page.getByRole('heading', { name: 'Статистика TankPulse' })).toBeVisible();
+  await expect(a.page.getByRole('heading', { name: 'WN8 у часі' })).toBeVisible();
   for (const width of [360, 390, 768, 1024, 1440, 1920]) {
     await a.page.setViewportSize({ width, height: 900 });
     expect(await a.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   const sections = {
-    overview: 'Статистика TankPulse', stats: 'Статистика TankPulse', battles: 'Історія боїв',
+    overview: 'WN8 у часі', stats: 'WN8 у часі', battles: 'Історія боїв',
     games: 'WG-акаунти', settings: 'Приватність', security: 'Безпека',
   };
   for (const width of [1440, 390]) {
@@ -136,7 +134,6 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
     }
     await a.page.goto('/#/me/games/990');
     const game = gameCard(a.page, 'P990');
-    await game.locator('summary').click();
     await game.getByRole('button', { name: 'Створити ключ' }).click();
     const modal = a.page.getByRole('dialog', { name: 'Підтвердьте особу' });
     await expect(modal).toBeVisible();

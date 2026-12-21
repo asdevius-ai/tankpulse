@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxcz4ba';
-import { esc, toast } from './ui.js?v=mxxcz4ba';
+import { CONFIG } from './config.js?v=mxxfyeep';
+import { avatar, esc, icon, toast } from './ui.js?v=mxxfyeep';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -159,8 +159,8 @@ async function startProvider(provider, purpose) {
 
 function providerButtons(purpose) {
   const buttons = [];
-  if (config.google) buttons.push(`<button type="button" data-provider="google">Google</button>`);
-  if (config.wg) buttons.push(`<button type="button" data-provider="wg">Wargaming (EU)</button>`);
+  if (config.google) buttons.push(`<button type="button" class="btn" data-provider="google">Google</button>`);
+  if (config.wg) buttons.push(`<button type="button" class="btn" data-provider="wg">Wargaming (EU)</button>`);
   return buttons.length ? `<div class="auth-providers" data-purpose="${purpose}">${buttons.join('')}</div>` : '';
 }
 
@@ -230,43 +230,45 @@ const date = (ts) => new Date(ts * 1000).toLocaleString('uk-UA');
 const PROVIDERS = { email: 'Пошта', google: 'Google', wg: 'Wargaming' };
 
 const TRACKING = {
-  collecting: 'Збір статистики увімкнено',
-  starting: 'Збір запускається: чекаємо першого знімка WG',
-  paused: 'Збір на паузі',
-  stopped: 'Збір вимкнено на сервері',
+  collecting: ['good', 'Збір увімкнено'],
+  starting: ['warn', 'Збір запускається: чекаємо першого знімка WG'],
+  paused: ['warn', 'Збір на паузі'],
+  stopped: ['bad', 'Збір вимкнено на сервері'],
 };
 const REAUTH_CONTEXT = 'tp-reauth-context';
+const day = (ts) => new Date(ts * 1000).toLocaleDateString('uk-UA');
 
 function gameCard(g, freshToken) {
   const id = esc(String(g.account_id));
   const name = esc(g.nickname || String(g.account_id));
+  const [tone, status] = TRACKING[g.tracking] || ['', g.tracking];
   const primary = g.is_primary
-    ? '<span class="badge">Основний</span>'
-    : `<button type="button" data-game="primary" data-id="${id}">Зробити основним</button>`;
+    ? '<span class="tag gold">Основний</span>'
+    : `<button type="button" class="btn sm" data-game="primary" data-id="${id}">Зробити основним</button>`;
   const pause = g.tracking === 'paused'
-    ? `<button type="button" data-game="resume" data-id="${id}">Відновити збір</button>`
-    : `<button type="button" data-game="pause" data-id="${id}">Призупинити збір</button>`;
+    ? `<button type="button" class="btn sm" data-game="resume" data-id="${id}">${icon('play')}Відновити збір</button>`
+    : `<button type="button" class="btn sm" data-game="pause" data-id="${id}">${icon('pause')}Призупинити збір</button>`;
   const unlink = g.wg_login
-    ? `<button type="button" disabled title="Спершу видаліть WG-вхід цього акаунта">Від’єднати</button>`
-    : `<button type="button" data-game="unlink" data-id="${id}">Від’єднати</button>`;
-  const tokens = g.tokens.map((k) => `<li>Ключ від ${esc(date(k.created_at))} · ${k.last_used_at ? 'використано ' + esc(date(k.last_used_at)) : 'ще не використано'}
-    <button type="button" data-revoke-token="${esc(k.id)}">Відкликати</button></li>`).join('');
+    ? `<button type="button" class="btn sm danger-t" disabled title="Спершу видаліть WG-вхід цього акаунта">Від’єднати</button>`
+    : `<button type="button" class="btn sm danger-t" data-game="unlink" data-id="${id}">Від’єднати</button>`;
+  const tokens = g.tokens.map((k) => `<li><span>Ключ від ${esc(date(k.created_at))} · ${k.last_used_at ? 'використано ' + esc(date(k.last_used_at)) : 'ще не використано'}</span>
+    <button type="button" class="btn sm danger-t" data-revoke-token="${esc(k.id)}">Відкликати</button></li>`).join('');
   const shown = freshToken && freshToken.account_id === g.account_id
-    ? `<p class="token-once">Скопіюйте ключ зараз, його більше не буде показано:<br><code>${esc(freshToken.token)}</code><br>
-       <button type="button" data-copy-token>Копіювати</button> <button type="button" data-dismiss-token>Приховати</button><span role="status"></span><br>
-       Додайте в config.json мода: <code>"account_tokens": {"${id}": "…"}</code></p>` : '';
+    ? `<div class="token-once"><span>Скопіюйте ключ зараз, його більше не буде показано:</span><code>${esc(freshToken.token)}</code>
+       <span class="g-actions"><button type="button" class="btn sm" data-copy-token>Копіювати</button><button type="button" class="btn sm ghost" data-dismiss-token>Приховати</button></span><span role="status"></span>
+       <span>Додайте в config.json мода: <code>"account_tokens": {"${id}": "…"}</code></span></div>` : '';
   const canIssue = g.tokens.length < 2;
   const usage = Math.max(0, ...g.tokens.map((key) => key.last_used_at || 0));
-  return `<li class="game"><div><b>${name}</b> · ${esc(g.region.toUpperCase())} · слот ${g.slot} ${primary}</div>
-    <div class="muted">${esc(TRACKING[g.tracking] || g.tracking)}${g.wg_login ? ' · також спосіб входу' : ''}</div>
-    ${g.pause_reason ? `<div class="muted">Причина паузи: ${g.pause_reason === 'manual' ? 'за вибором власника' : 'збір призупинено'}</div>` : ''}
-    ${g.last_battle_time ? `<div class="muted">Останній бій за даними WG: ${esc(date(g.last_battle_time))}</div>` : ''}
-    <div class="game-actions">${pause}${unlink}</div>
-    <details${shown ? ' open' : ''}><summary>BattleSync (${g.tokens.length}/2 ключі)</summary>
-      <p class="muted">${usage ? 'Останнє використання ключа: ' + esc(date(usage)) : g.tokens.length ? 'Мод ще не використав чинні ключі.' : 'Чинного ключа немає.'}</p>
-      <ul>${tokens}</ul>${shown}
-      <button type="button" data-game="token" data-id="${id}"${canIssue ? '' : ' disabled title="Не більше двох ключів"'}>Створити ключ</button>
-    </details></li>`;
+  return `<li class="game gcard${g.tracking === 'paused' ? ' paused' : ''}"><header><div class="g-id">${avatar(g.nickname || String(g.account_id), 'sm')}<div><b>${name}</b>
+      <span class="muted small">${esc(g.region.toUpperCase())} · слот ${g.slot}${g.last_battle_time ? ' · останній бій ' + esc(day(g.last_battle_time)) : ''}</span></div></div>${primary}</header>
+    <div class="g-status"><span class="tag ${tone}"><i class="dot-s"></i>${esc(status)}</span>${g.wg_login ? '<span class="tag">також спосіб входу</span>' : ''}</div>
+    ${g.pause_reason ? `<p class="muted small">Причина паузи: ${g.pause_reason === 'manual' ? 'за вибором власника' : 'збір призупинено'}</p>` : ''}
+    <div class="g-actions">${pause}${unlink}</div>
+    <div class="g-keys"><h4>${icon('puzzle')}Ключі BattleSync <span class="count">${g.tokens.length}/2</span></h4>
+      <p class="muted small">${usage ? 'Останнє використання ключа: ' + esc(date(usage)) : g.tokens.length ? 'Мод ще не використав чинні ключі.' : 'Чинного ключа немає.'}</p>
+      <ul class="keylist">${tokens}</ul>${shown}
+      <button type="button" class="btn sm" data-game="token" data-id="${id}"${canIssue ? '' : ' disabled title="Не більше двох ключів"'}>${icon('plus')}Створити ключ</button>
+    </div></li>`;
 }
 
 function gamesSection(me, freshToken) {
@@ -274,12 +276,13 @@ function gamesSection(me, freshToken) {
     const g = me.games.find((x) => x.slot === slot);
     if (g) return gameCard(g, freshToken);
     const add = config.wg
-      ? '<button type="button" data-provider="wg">Додати WG-акаунт</button>'
+      ? '<button type="button" class="btn gold sm" data-provider="wg">Додати WG-акаунт</button>'
       : '<span class="muted">Прив’язка WG недоступна.</span>';
-    return `<li class="game empty"><span class="muted">Слот ${slot} вільний</span><span class="auth-providers" data-purpose="link">${add}</span></li>`;
+    return `<li class="game gcard free empty">${icon('link')}<div><b>Слот ${slot} вільний</b><span class="muted small">Прив’яжіть другий акаунт через вхід Wargaming.</span></div><span class="auth-providers" data-purpose="link">${add}</span></li>`;
   }).join('');
-  return `<section><ul class="games">${slots}</ul>
-    <p class="muted">Прив’язка підтверджується входом через Wargaming і додає також WG-вхід. Від’єднання зберігає історію приватною і зупиняє збір.</p></section>`;
+  return `<section class="me-panel"><div class="me-sec"><h2>WG-акаунти</h2><span class="count">${me.games.length}/2</span></div>
+    <ul class="games">${slots}</ul>
+    <p class="muted small">Прив’язка підтверджується входом через Wargaming і додає також WG-вхід. Від’єднання зберігає історію приватною і зупиняє збір.</p></section>`;
 }
 
 const CONFIRM = {
@@ -342,7 +345,7 @@ function reauthDialog(app, me, action, resume) {
 let returnedAction;
 export async function viewAccount(app, section, freshToken = null) {
   let me;
-  app.innerHTML = page('Акаунт', '<p class="muted">Завантаження…</p>');
+  app.innerHTML = '<section class="me-panel"><p class="muted" role="status">Завантаження…</p></section>';
   try {
     me = await call('/api/auth/me');
   } catch (err) {
@@ -351,30 +354,33 @@ export async function viewAccount(app, section, freshToken = null) {
       location.hash = '#/auth/login';
       return;
     }
-    app.innerHTML = page('Акаунт', `<p class="note">${esc(message(err.message))}</p>
-      <button type="button" data-action="retry">Спробувати ще раз</button>`);
+    app.innerHTML = `<section class="me-panel"><p class="note">${esc(message(err.message))}</p>
+      <button type="button" class="btn" data-action="retry">Спробувати ще раз</button></section>`;
     app.querySelector('[data-action="retry"]').addEventListener('click', () => viewAccount(app, section));
     return;
   }
   if (!app.isConnected) return;
-  const identities = me.identities.map((i) => `<li><b>${esc(PROVIDERS[i.provider])}</b> ${i.label === PROVIDERS[i.provider] ? '' : esc(i.label)}
-    ${me.identities.length > 1 ? `<button type="button" data-remove="${esc(i.id)}">Видалити</button>` : ''}</li>`).join('');
-  const sessions = me.sessions.map((s) => `<li>${s.current ? '<b>Цей пристрій</b>' : 'Інший пристрій'} · вхід ${esc(date(s.issued_at))}
-    · активність ${esc(date(s.last_seen_at))} <button type="button" data-revoke="${esc(s.family)}">Завершити</button></li>`).join('');
+  const identities = me.identities.map((i) => `<li><div><b>${esc(PROVIDERS[i.provider])}</b>${i.label === PROVIDERS[i.provider] ? '' : `<span class="muted small">${esc(i.label)}</span>`}</div>
+    ${me.identities.length > 1 ? `<button type="button" class="btn sm danger-t" data-remove="${esc(i.id)}">Видалити</button>` : ''}</li>`).join('');
+  const sessions = me.sessions.map((s) => `<li><div><span><b>${s.current ? 'Цей пристрій' : 'Інший пристрій'}</b>${s.current ? ' <span class="tag good">поточна</span>' : ''}</span>
+    <span class="muted small">вхід ${esc(date(s.issued_at))} · активність ${esc(date(s.last_seen_at))}</span></div>
+    <button type="button" class="btn sm" data-revoke="${esc(s.family)}">Завершити</button></li>`).join('');
   const hasEmail = me.identities.some((i) => i.provider === 'email');
-  app.innerHTML = section === 'games' ? page('WG-акаунти', gamesSection(me, freshToken)) : page('Безпека', `
-    <section><h2>Способи входу</h2><ul>${identities}</ul>
-      ${me.recent ? '' : '<p class="muted">Чутливі дії потребують підтвердження особи.</p>'}
+  app.innerHTML = section === 'games' ? gamesSection(me, freshToken) : `
+    <section class="me-panel"><div class="me-sec"><h2>Безпека</h2></div>
+      <div class="reauth ${me.recent ? 'ok' : 'old'}">${icon(me.recent ? 'check' : 'lock')}<div><b>${me.recent ? 'Особу підтверджено нещодавно' : 'Підтвердження особи застаріло'}</b>
+        <span class="muted small">${me.recent ? 'Чутливі дії доступні 15 хвилин після входу чи підтвердження.' : 'Чутливі дії (ключі BattleSync, від’єднання, способи входу) попросять підтвердити особу.'}</span></div></div></section>
+    <section class="me-panel"><div class="me-sec"><h2>Способи входу</h2></div><ul class="rows">${identities}</ul>
       ${providerButtons('link')}
-      ${hasEmail ? '' : `<form data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
-        <button type="submit">Надіслати підтвердження</button><p class="note"></p></form>`}</section>
-    ${hasEmail ? `<section><h2>Зміна пароля</h2><form data-form="password">
+      ${hasEmail ? '' : `<form class="auth-form" data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
+        <button type="submit" class="btn gold">Надіслати підтвердження</button><p class="note"></p></form>`}</section>
+    ${hasEmail ? `<section class="me-panel"><div class="me-sec"><h2>Зміна пароля</h2></div><form class="auth-form" data-form="password">
       ${field('current', 'Поточний пароль', 'password', 'autocomplete="current-password"')}
       ${passwordFields('new-password')}
-      <button type="submit">Змінити</button><p class="note"></p></form></section>` : ''}
-    <section><h2>Сесії</h2><ul>${sessions}</ul>
-      <button type="button" data-action="logout">Вийти</button>
-      <button type="button" data-action="logout-all">Вийти з усіх пристроїв</button></section>`);
+      <button type="submit" class="btn gold">Змінити</button><p class="note"></p></form></section>` : ''}
+    <section class="me-panel"><div class="me-sec"><h2>Сесії</h2></div><ul class="rows">${sessions}</ul>
+      <div class="row-btns"><button type="button" class="btn" data-action="logout">Вийти</button>
+      <button type="button" class="btn danger" data-action="logout-all">Вийти з усіх пристроїв</button></div></section>`;
   let rechecked = false;
   const actionButtons = new Map();
   const protect = (action, execute, confirmation, recent = true) => {

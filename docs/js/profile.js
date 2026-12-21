@@ -1,88 +1,306 @@
-import { call, viewAccount } from './auth.js?v=mxxcz4ba';
-import { CONFIG } from './config.js?v=mxxcz4ba';
-import { summarize } from './wn8.js?v=mxxcz4ba';
-import { esc, fmt0, fmt2, fmtDate, fmtPct, fmtTimeFull, pct, per, tankHtml, wn8Html, wn8Ring } from './ui.js?v=mxxcz4ba';
+// Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
+// are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
+import { call, viewAccount } from './auth.js?v=mxxfyeep';
+import { CONFIG } from './config.js?v=mxxfyeep';
+import { rollingWn8, summarize } from './wn8.js?v=mxxfyeep';
+import {
+  accentFor, ago, bandInfo, esc, fmt0, fmt2, fmtDate, fmtPct, icon, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
+} from './ui.js?v=mxxfyeep';
 
-const SECTIONS = {
-  overview: 'Огляд', stats: 'Статистика', battles: 'Історія боїв',
-  games: 'WG-акаунти', settings: 'Налаштування', security: 'Безпека',
-};
+const SECTIONS = [
+  ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
+  ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'], ['security', 'Безпека', 'shield'],
+];
+const SECTION_IDS = SECTIONS.map(([key]) => key);
+const GAME_SECTIONS = ['overview', 'stats', 'battles'];
 const PRIVACY = {
-  profile: 'Профіль', games: 'Ігрові акаунти', stats: 'Статистика', battles: 'Історія боїв',
-  battle_details: 'Деталі боїв', friends: 'Друзі', achievements: 'Досягнення', leaderboard: 'Рейтинги',
+  profile: ['Профіль', 'Ім’я, опис, аватар'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'WN8, вінрейт, шкода'],
+  battles: ['Історія боїв', 'Список боїв'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів'],
+  achievements: ['Досягнення', 'Нагороди й рекорди'], leaderboard: ['Рейтинги', 'Участь у таблицях'],
 };
-const TRACKING = { collecting: 'Збір увімкнено', starting: 'Збір запускається', paused: 'Збір на паузі', stopped: 'Збір вимкнено' };
-const AVATARS = Array.from('✦✧◆◇▲△■□●○✚✜✶✷⬟⬢');
+const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Публічно' };
+const TRACKING = {
+  collecting: ['good', 'Збір увімкнено'], starting: ['warn', 'Збір запускається'], paused: ['warn', 'Збір на паузі'], stopped: ['bad', 'Збір вимкнено'],
+};
+// Sixteen built-in avatars (kind "builtin", id 1..16): flat emblems on a hue-derived gradient. No uploads in Phase 05.
+const EMBLEMS = [
+  '<path d="M4 18h16l-2 3H6z"/><path d="M7 18v-5h8l2 5"/><path d="M11 13v-3h3M14 11.5h6"/>', '<path d="M12 3l8 4v6c0 4-3 7-8 8-5-1-8-4-8-8V7z"/>',
+  '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>', '<path d="M12 3l2.5 6H21l-5 4 2 7-6-4-6 4 2-7-5-4h6.5z"/>',
+  '<path d="M3 17l5-9 4 6 3-4 6 7z"/>', '<path d="M5 20V8l7-5 7 5v12"/><path d="M9 20v-6h6v6"/>', '<path d="M4 12h16M12 4v16"/><circle cx="12" cy="12" r="7"/>',
+  '<path d="M6 4v16M6 5h12l-3 4 3 4H6"/>', '<path d="M12 3c4 4 6 7 6 10a6 6 0 0 1-12 0c0-3 2-6 6-10z"/>', '<path d="M3 12l9-8 9 8-9 8z"/>',
+  '<path d="M4 8l8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4"/>', '<circle cx="9" cy="9" r="4"/><circle cx="16" cy="16" r="4"/>',
+  '<path d="M4 20L12 4l8 16-8-4z"/>', '<path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18"/>', '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 12h6"/>',
+  '<path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/>',
+];
+const HUES = [32, 210, 150, 8, 265, 190, 340, 85, 20, 230, 120, 300, 50, 170, 0, 250];
 const DAY = 86400;
-const chartDate = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const dayShort = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const dayShortLocal = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
+const timeShort = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit' });
+const dayLong = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', day: 'numeric', month: 'short' });
 const route = (section, game) => `#/me/${section}${game ? '/' + game : ''}`;
-const option = (value, label, active) => `<option value="${esc(value)}"${String(active) === String(value) ? ' selected' : ''}>${esc(label)}</option>`;
 const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + new URLSearchParams(params) : ''), { signal });
 const save = (path, body) => call('/api/me/' + path, { method: 'PATCH', body, withCsrf: true });
+const option = (value, label, active) => `<option value="${esc(value)}"${String(active) === String(value) ? ' selected' : ''}>${esc(label)}</option>`;
+const segment = (name, label, items, active) => `<div class="me-seg" role="group" aria-label="${esc(label)}">${items.map(([value, text]) =>
+  `<button type="button" data-${name}="${esc(value)}" class="${String(active) === String(value) ? 'on' : ''}" aria-pressed="${String(active) === String(value)}">${esc(text)}</button>`).join('')}</div>`;
 
-function avatar(profile) {
+// ----------------------------------------------------------------- shared blocks
+
+function avatar(profile, size = '') {
   const { kind, id } = profile.avatar;
-  return `<span class="me-avatar" data-avatar="${kind === 'builtin' ? Number(id) : 0}" aria-hidden="true">${esc(kind === 'builtin' ? AVATARS[id - 1] : profile.initials)}</span>`;
+  if (kind === 'builtin' && EMBLEMS[id - 1]) {
+    return `<span class="ava ${size}" style="--h:${HUES[id - 1]}" data-avatar="${Number(id)}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${EMBLEMS[id - 1]}</svg></span>`;
+  }
+  let hue = 0;
+  for (const ch of profile.name || '?') hue = (hue * 31 + ch.codePointAt(0)) % 360;
+  return `<span class="ava ${size}" style="--h:${hue}" data-avatar="0" aria-hidden="true">${esc(profile.initials || '?')}</span>`;
 }
 
-function metrics(current, expected, previous, compact = false) {
-  const s = summarize(current, expected);
-  const p = previous && summarize(previous, expected);
-  const values = [
-    ['WN8', (r) => r.wn8, (v) => wn8Html(v)],
-    ['Бої', (r) => r.battles, fmt0],
-    ['Вінрейт', (r) => pct(r.wins, r.battles), fmtPct],
-    ['Середня шкода', (r) => per(r.damage, r.battles), fmt0],
-    ['Фраги за бій', (r) => per(r.frags, r.battles), fmt2],
-    ['Засвіти за бій', (r) => per(r.spotted, r.battles), fmt2],
-    ['Виживання', (r) => pct(r.survived, r.battles), fmtPct],
-    ['Середній досвід', (r) => per(r.xp, r.battles), fmt0],
-  ];
-  return `<dl class="me-metrics${compact ? ' me-metrics-compact' : ''}">${(compact ? values.slice(0, 3) : values).map(([label, get, format]) => {
-    const v = get(s), before = p ? get(p) : null;
-    const change = v == null || before == null ? null : v - before;
-    return `<div><dt>${label}</dt><dd>${format(v)}</dd>${change == null ? '' :
-      `<small class="muted" title="Зміна до попереднього періоду">${change > 0 ? '+' : ''}${fmt2(change)}</small>`}</div>`;
-  }).join('')}</dl>`;
+const trackTag = (game) => {
+  const [tone, text] = TRACKING[game.tracking] || ['', game.tracking];
+  return `<span class="tag ${tone}"><i class="dot-s"></i>${esc(text)}</span>`;
+};
+const syncTag = (game) => (game.tokens.length
+  ? `<span class="tag good">${icon('puzzle')}BattleSync: ключ є</span>`
+  : `<span class="tag warn">${icon('puzzle')}BattleSync: немає ключа</span>`);
+const collectNote = (game) => {
+  if (game.tracking === 'paused') return `Збір на паузі${game.paused_at ? ' з ' + fmtDate(game.paused_at) : ''}. Бої, зіграні під час паузи, не записуються.`;
+  if (game.tracking === 'starting') return 'Чекаємо першого знімка Wargaming. Далі нові бої записуватимуться автоматично.';
+  return `Нові бої записуються автоматично.${game.last_battle_time ? ' Останній бій у WG: ' + ago(game.last_battle_time) + '.' : ''}`;
+};
+const syncNote = (game) => {
+  if (!game.tokens.length) return 'Ключа немає: мод BattleSync не може надсилати бої цього акаунта.';
+  const used = Math.max(0, ...game.tokens.map((key) => key.last_used_at || 0));
+  return used ? `Ключ востаннє використано ${ago(used)}.` : 'Ключ створено, ще не використовувався.';
+};
+const empty = (name, title, text, action = '') => `<div class="me-empty">${icon(name)}<b>${esc(title)}</b><p>${esc(text)}</p>${action}</div>`;
+
+function drawStrip(root) {
+  const { profile, games, game, section } = root.ctx;
+  const pills = games.length > 1
+    ? `<nav class="me-pills" aria-label="Статистика акаунта">${games.map((g) =>
+      `<a href="${route(section, g.account_id)}"${game && g.account_id === game.account_id ? ' aria-current="true"' : ''}>${esc(g.nickname)}${g.is_primary ? ' ★' : ''}</a>`).join('')}</nav>` : '';
+  const primary = profile.primary_game;
+  root.querySelector('.me-identity').innerHTML = `${avatar(profile)}
+    <div class="me-id"><h1>${esc(profile.name || 'Профіль')}</h1><p>${profile.bio ? esc(profile.bio) : 'Опис не заповнено.'}</p>
+      <div class="me-meta"><span>${icon('calendar')}З нами з ${fmtDate(profile.created_at)}</span>${primary ? `<span>${icon('tank')}${esc(primary.nickname)} · EU</span>` : ''}</div></div>
+    <div class="me-side">${pills}${game ? `<div class="me-tags">${trackTag(game)}${syncTag(game)}</div>` : ''}</div>`;
 }
 
-function charts(rows, expected, from, to) {
-  if (!rows?.length) return '';
+// -------------------------------------------------------------------- statistics
+
+const KPI = [
+  ['Бої', (r) => r.battles, fmt0, 0, ''],
+  ['Вінрейт', (r) => pct(r.wins, r.battles), fmtPct, 1, ' п.п.'],
+  ['Сер. шкода', (r) => per(r.damage, r.battles), fmt0, 0, ''],
+  ['Фраги / бій', (r) => per(r.frags, r.battles), fmt2, 2, ''],
+  ['Засвіти / бій', (r) => per(r.spotted, r.battles), fmt2, 2, ''],
+  ['Виживання', (r) => pct(r.survived, r.battles), fmtPct, 1, ' п.п.'],
+  ['WN8 за період', (r) => r.wn8, (v) => wn8Html(v, '', 'sm'), 0, ''],
+  ['Сер. досвід', (r) => per(r.xp, r.battles), fmt0, 0, ''],
+];
+const number = [new Intl.NumberFormat('uk-UA'), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })];
+
+function delta(current, previous, digits, unit) {
+  if (current == null || previous == null) return '';
+  const change = current - previous;
+  if (Math.abs(change) < 10 ** -digits / 2) return `<span class="dl flat">±0${unit}</span>`;
+  return `<span class="dl ${change > 0 ? 'up' : 'down'}">${change > 0 ? '▲' : '▼'} ${number[digits].format(Math.abs(change))}${unit}</span>
+    <span>до попер. періоду</span>`;
+}
+
+function kpis(current, expected, previous) {
+  const now = summarize(current, expected);
+  const before = previous && summarize(previous, expected);
+  return `<div class="me-kpis">${KPI.map(([label, get, format, digits, unit]) => `<div class="me-kpi"><div class="k">${label}</div>
+    <div class="v">${format(get(now))}</div><div class="d">${before ? delta(get(now), get(before), digits, unit) : '<span>за період</span>'}</div></div>`).join('')}</div>`;
+}
+
+function dailySeries(rows, expected) {
   const groups = Map.groupBy(rows, (row) => row.day);
-  const series = [...groups].map(([day, tanks]) => ({ day, ...summarize(tanks, expected) }));
-  const firstDay = Math.floor(from / DAY) * DAY;
-  const lastDay = Math.floor((to - 1) / DAY) * DAY;
-  const span = (lastDay - firstDay) / DAY + 1;
-  return [
-    ['WN8 за день', 'wn8', '#e6bf78'],
-    ['Бої за день', 'battles', '#909caf'],
-  ].map(([label, key, color]) => {
-    const values = series.filter((day) => Number.isFinite(day[key]));
-    if (!values.length) return '';
-    const max = Math.max(1, ...values.map((day) => day[key]));
-    return `<section class="me-panel"><h2>${label}</h2><svg class="me-chart" viewBox="0 0 ${span} 100" preserveAspectRatio="none" role="img"
-      aria-label="${esc(values.map((d) => `${chartDate.format(d.day * 1000)}: ${fmt0(d[key])}`).join(', '))}">
-      ${values.map((d) => {
-        const height = 100 * d[key] / max;
-        return `<rect x="${(d.day - firstDay) / DAY}" y="${100 - height}" width=".75" height="${height}" fill="${color}">
-          <title>${chartDate.format(d.day * 1000)} · ${fmt0(d[key])}</title></rect>`;
-      }).join('')}</svg>
-      <div class="me-chart-axis muted"><span>${chartDate.format(firstDay * 1000)}</span><span>${chartDate.format(lastDay * 1000)}</span></div></section>`;
-  }).join('');
+  return [...groups].sort((a, b) => a[0] - b[0]).map(([day, tanks]) => {
+    const s = summarize(tanks, expected);
+    return { day, t: day * 1000 + DAY * 500, wn8: s.wn8, battles: s.battles, wr: pct(s.wins, s.battles), dmg: per(s.damage, s.battles) };
+  });
 }
 
-function battleRows(items, state) {
-  return items.map((b) => {
-    const result = b.battles > 1 ? `${fmt0(b.battles)} боїв разом` : b.wins ? 'Перемога' : b.losses ? 'Поразка' : 'Нічия';
-    const stats = [['Шкода', b.damage], ['Фраги', b.frags], ['Засвіти', b.spotted], ['Досвід', b.xp]];
-    return `<article class="me-battle">
-      <div><time>${fmtTimeFull(b.ts)}</time><strong>${tankHtml(state.veh, b.tank_id, false)}</strong></div>
-      <div>${result} ${wn8Html(summarize([b], state.ev).wn8)}</div>
-      <dl>${stats.map(([label, value]) => `<div><dt>${label}</dt><dd>${fmt0(value)}</dd></div>`).join('')}</dl>
-      <div class="muted">${b.source === 'mod' ? 'BattleSync' : 'WG API'}${b.verified ? '' : ' · очікує перевірки'}
-      ${b.arena ? `<button type="button" class="me-detail" data-arena="${esc(b.arena)}">Деталі</button>` : ''}</div>
-    </article>`;
+// Rolling WN8 over about 100 battles, computed from the per-day aggregates (the API has no per-battle series for a period).
+function rollingSeries(rows, expected) {
+  const sorted = rows.slice().sort((a, b) => a.day - b.day).map((row) => ({ ...row, ts: row.day + DAY / 2 }));
+  const latest = new Map();
+  for (const point of rollingWn8(sorted, expected, 100)) {
+    if (point.battles >= 100 && point.wn8 != null) latest.set(Math.floor(point.ts / DAY), { t: point.ts * 1000, wn8: point.wn8 });
+  }
+  return [...latest.values()];
+}
+
+function drawCharts(panel, rows, expected, from, to) {
+  const chart = panel.querySelector('[data-chart]');
+  const daily = panel.querySelector('[data-daily]');
+  if (!chart) return;
+  if (rows === null) {
+    chart.innerHTML = '<p class="muted">Для графіків виберіть коротший період або один танк.</p>';
+    daily.innerHTML = '';
+    return;
+  }
+  const series = dailySeries(rows, expected);
+  renderWn8Chart(chart, series, rollingSeries(rows, expected), 'Ковзний WN8, ≈100 боїв', null, null, { height: 164 });
+  const first = Math.floor(from / DAY) * DAY, last = Math.floor((to - 1) / DAY) * DAY;
+  const counts = new Map(series.map((s) => [s.day, s.battles]));
+  const days = Array.from({ length: (last - first) / DAY + 1 }, (_, i) => ({ day: first + i * DAY, count: counts.get(first + i * DAY) ?? 0 }));
+  const max = Math.max(1, ...days.map((d) => d.count));
+  daily.innerHTML = `<div class="me-daily" role="img" aria-label="${esc(days.map((d) => `${dayShort.format(d.day * 1000)}: ${d.count}`).join(', '))}">
+    ${days.map((d) => `<i style="height:${100 * d.count / max}%" title="${esc(dayShort.format(d.day * 1000))}: ${d.count}"></i>`).join('')}</div>
+    <div class="me-daily-axis"><span>${dayShort.format(first * 1000)}</span><span>${dayShort.format(last * 1000)}</span></div>`;
+}
+
+function recentRows(items, state) {
+  return items.map((b) => `<a class="me-rb-row" href="${route('battles')}">
+    <span class="me-rb-t">${dayShortLocal.format(b.ts * 1000)} ${timeShort.format(b.ts * 1000)}</span>${tankHtml(state.veh, b.tank_id, false)}
+    <span class="me-rb-r">${resultHtml(b)}</span><span class="num"><span class="sr-only">Шкода </span>${fmt0(b.damage)}</span>
+    ${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</a>`).join('');
+}
+
+function resultHtml(b) {
+  if (b.battles > 1) return `<span class="res multi">${fmt0(b.battles)} боїв разом · ${fmt0(b.wins)}П / ${fmt0(b.losses)}Н</span>`;
+  if (b.wins) return '<span class="res win">Перемога</span>';
+  return b.losses ? '<span class="res loss">Поразка</span>' : '<span class="res draw">Нічия</span>';
+}
+
+function tankRows(rows, state, key, ascending) {
+  const sort = {
+    battles: (r) => r.battles, wn8: (r) => summarize([r], state.ev).wn8 ?? -1, wr: (r) => pct(r.wins, r.battles),
+    dmg: (r) => per(r.damage, r.battles), frags: (r) => per(r.frags, r.battles), surv: (r) => pct(r.survived, r.battles),
+  }[key];
+  return rows.slice().sort((a, b) => (ascending ? 1 : -1) * (sort(a) - sort(b))).map((r) => `<tr><th scope="row">${tankHtml(state.veh, r.tank_id, false)}</th>
+    <td class="num">${fmt0(r.battles)}</td><td class="num">${wn8Html(summarize([r], state.ev).wn8, '', 'sm')}</td><td class="num">${fmtPct(pct(r.wins, r.battles))}</td>
+    <td class="num">${fmt0(per(r.damage, r.battles))}</td><td class="num">${fmt2(per(r.frags, r.battles))}</td><td class="num">${fmtPct(pct(r.survived, r.battles))}</td></tr>`).join('');
+}
+
+async function statistics(panel, game, state, section, signal) {
+  const overview = section === 'overview';
+  const id = game.account_id;
+  const [recent, lifetime] = overview ? await Promise.all([
+    api('stats', { game: id }, signal),
+    api('lifetime', { game: id }, signal),
+  ]) : [];
+  const base = overview ? null : await api('stats', { game: id, from: 0 }, signal);
+  const ui = { range: 30, tank: '', sortKey: 'battles', ascending: false };
+  const rangeSegment = () => segment('range', 'Період', [[7, '7 днів'], [30, '30 днів'], [90, '90 днів']], ui.range);
+  let hero = '';
+  if (overview) {
+    const recentWn8 = summarize(recent.tanks, state.ev).wn8;
+    const band = bandInfo(recentWn8);
+    const life = summarize(lifetime.tanks, state.ev);
+    hero = `<section class="me-panel me-hero">${wn8Ring(recentWn8, 'Recent WN8')}
+      <div class="me-hero-txt"><div class="me-eyebrow">Останні 100 боїв · ${fmt0(recent.battles)}</div>
+        ${band?.next ? `<div class="bar" style="--c:${accentFor(recentWn8)}"><i style="--w:${(band.progress * 100).toFixed(0)}%"></i></div>
+          <p class="muted small">до «${esc(band.next.label)}» ще ${fmt0(band.toNext)}</p>` : ''}
+        ${lifetime.tanks.length ? `<div class="me-life"><div><span>WN8 за весь час (WG)</span><b>${wn8Html(life.wn8, '', 'sm')}</b></div>
+          <div><span>Бої (WG)</span><b>${fmt0(life.battles)}</b></div><div><span>Вінрейт (WG)</span><b>${fmtPct(pct(life.wins, life.battles))}</b></div></div>`
+    : '<p class="muted small">Знімок Wargaming ще недоступний.</p>'}
+        <p class="muted small">Recent WN8 і показники поруч — з історії, яку записав TankPulse. «Весь час» — публічні дані Wargaming${CONFIG.WG_APP_ID ? `, як на сторінці <a href="#/overall/${id}">«Загальна статистика»</a>` : ''}.</p></div></section>`;
+  }
+  panel.innerHTML = `${overview ? `<div class="me-grid">${hero}<section class="me-panel"><div class="me-sec"><h2>Динаміка показників</h2><span data-range-box></span></div>
+      <div data-kpis aria-live="polite"></div></section></div>` : `<section class="me-panel"><div class="me-sec"><h2>Показники</h2><div class="me-filters"><span data-range-box></span>
+      <label class="me-field">Танк <select name="tank">${option('', 'Усі танки')}${base.tanks.map((t) => option(t.tank_id, state.veh[t.tank_id]?.n || `Танк #${t.tank_id}`)).join('')}</select></label></div></div>
+      <div data-kpis aria-live="polite"></div></section>`}
+    <section class="me-panel"><div class="me-sec"><h2>WN8 у часі</h2><span class="muted small" data-period-label></span></div>
+      <div class="me-chart me-chart-wrap" data-chart></div></section>
+    <section class="me-panel me-chart"><div class="me-sec"><h2>Бої за день</h2></div><div data-daily></div></section>
+    ${overview ? `<div class="me-two"><section class="me-panel"><div class="me-sec"><h2>Останні бої</h2><a class="link-b" href="${route('battles', id)}">Уся історія ${icon('next')}</a></div>
+        <div class="me-rb"><div class="me-rb-row me-rb-head" aria-hidden="true"><span>Дата</span><span>Танк</span><span>Результат</span><span>Шкода</span><span>WN8</span></div><div data-latest></div></div></section>
+      <div class="me-stack"><section class="me-panel"><div class="me-sec"><h2>Найчастіші танки</h2><a class="link-b" href="${route('stats', id)}">Усі ${icon('next')}</a></div><div class="me-tl" data-top></div></section>
+        <section class="me-panel me-status"><div class="me-sec"><h2>Збір статистики</h2></div>
+          <div class="me-status-row">${trackTag(game)}<span class="muted small">${esc(collectNote(game))}</span></div>
+          <div class="me-status-row">${syncTag(game)}<span class="muted small">${esc(syncNote(game))}</span></div>
+          <a class="btn sm" href="${route('games', id)}">Керувати акаунтами</a></section></div></div>` : `<section class="me-panel"><div class="me-sec"><h2>По танках</h2></div><div data-tanks></div></section>`}`;
+  let request = 0;
+  const drawRange = () => { panel.querySelector('[data-range-box]').innerHTML = rangeSegment(); };
+  async function load() {
+    const run = ++request;
+    const to = Math.floor(Date.now() / 1000) + 1, duration = ui.range * DAY, from = to - duration;
+    const filter = ui.tank ? { game: id, tank: ui.tank } : { game: id };
+    const kpiBox = panel.querySelector('[data-kpis]');
+    kpiBox.textContent = 'Завантаження…';
+    try {
+      const [current, previous] = await Promise.all([
+        api('stats', { ...filter, from, to, daily: 1 }, signal),
+        api('stats', { ...filter, from: from - duration, to: from }, signal),
+      ]);
+      if (run !== request || signal.aborted) return;
+      panel.querySelector('[data-period-label]').textContent = `${ui.range} днів${ui.tank ? ' · ' + (state.veh[ui.tank]?.n || '') : ''}`;
+      if (!current.battles) {
+        kpiBox.innerHTML = empty('search', 'За цей період боїв немає', 'Виберіть довший період або інший танк.');
+        panel.querySelector('[data-chart]').innerHTML = '';
+        panel.querySelector('[data-daily]').innerHTML = '';
+        const tanksBox = panel.querySelector('[data-tanks]');
+        if (tanksBox) tanksBox.innerHTML = '';
+        const top = panel.querySelector('[data-top]');
+        if (top) top.innerHTML = '<p class="muted small">Боїв за цей період немає.</p>';
+        return;
+      }
+      kpiBox.innerHTML = kpis(current.tanks, state.ev, previous.battles ? previous.tanks : null);
+      drawCharts(panel, current.daily, state.ev, from, to);
+      const tanks = current.tanks.slice().sort((a, b) => b.battles - a.battles);
+      const top = panel.querySelector('[data-top]');
+      if (top) top.innerHTML = tanks.slice(0, 6).map((r) => `<div class="me-tl-row">${tankHtml(state.veh, r.tank_id, false)}
+        <span class="muted small num">${fmt0(r.battles)} боїв</span>${wn8Html(summarize([r], state.ev).wn8, '', 'sm')}</div>`).join('');
+      const tanksBox = panel.querySelector('[data-tanks]');
+      if (tanksBox) {
+        const head = (key, label) => `<th scope="col" class="num"${ui.sortKey === key ? ` aria-sort="${ui.ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${key}">${label}${ui.sortKey === key ? (ui.ascending ? ' ▲' : ' ▼') : ''}</button></th>`;
+        tanksBox.innerHTML = `<div class="me-table" tabindex="0" role="region" aria-label="Статистика за танками"><table><thead><tr><th scope="col">Танк</th>
+          ${head('battles', 'Бої')}${head('wn8', 'WN8')}${head('wr', 'Вінрейт')}${head('dmg', 'Шкода')}${head('frags', 'Фраги')}${head('surv', 'Вижив.')}</tr></thead>
+          <tbody>${tankRows(tanks, state, ui.sortKey, ui.ascending)}</tbody></table></div>`;
+        tanksBox.querySelectorAll('[data-sort]').forEach((button) => button.addEventListener('click', () => {
+          const key = button.dataset.sort;
+          ui.ascending = ui.sortKey === key ? !ui.ascending : false;
+          ui.sortKey = key;
+          load();
+        }));
+      }
+    } catch (error) {
+      if (run !== request || signal.aborted) return;
+      if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
+      kpiBox.textContent = 'Не вдалося завантажити статистику. Спробуйте ще раз.';
+    }
+  }
+  panel.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-range]');
+    if (!button || !panel.contains(button)) return;
+    ui.range = Number(button.dataset.range);
+    drawRange();
+    load();
+  });
+  panel.querySelector('select[name=tank]')?.addEventListener('change', (event) => { ui.tank = event.target.value; load(); });
+  drawRange();
+  const latest = panel.querySelector('[data-latest]');
+  await Promise.all([load(), latest && api('battles', { game: id, limit: 8 }, signal).then(({ items }) => {
+    latest.innerHTML = recentRows(items, state) || empty('list', 'Боїв немає', 'Записаних боїв ще немає.');
+  }).catch(() => { latest.textContent = 'Не вдалося завантажити останні бої.'; })]);
+}
+
+// ---------------------------------------------------------------------- history
+
+function battleRows(items, state, lastDay, sorted) {
+  let previous = lastDay;
+  const html = items.map((b) => {
+    const day = Math.floor(b.ts / DAY);
+    const separator = sorted && day !== previous ? `<div class="me-daysep">${esc(dayLong.format(b.ts * 1000))}</div>` : '';
+    previous = day;
+    const verified = b.verified;
+    const source = b.source === 'mod'
+      ? `<span class="tag ${verified ? '' : 'warn'}" title="${verified ? 'Дані мода підтверджені Wargaming' : 'Бій від мода ще не підтверджено Wargaming'}">${icon('puzzle')}BattleSync${verified ? '' : ' · перевіряється'}</span>`
+      : '<span class="tag">WG API</span>';
+    return `${separator}<article class="me-battle"><div class="c-t">${timeShort.format(b.ts * 1000)}</div><div class="c-k">${tankHtml(state.veh, b.tank_id, false)}</div>
+      <div class="c-r">${resultHtml(b)}</div>
+      <div class="c-d num"><span class="l">Шкода</span>${fmt0(b.damage)}</div><div class="c-f num"><span class="l">Фраги</span>${fmt0(b.frags)}</div>
+      <div class="c-s num"><span class="l">Засвіти</span>${fmt0(b.spotted)}</div><div class="c-x num"><span class="l">Досвід</span>${fmt0(b.xp)}</div>
+      <div class="c-w num">${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</div><div class="c-src">${source}</div>
+      <div class="c-det">${b.arena ? `<button type="button" class="link-b me-detail" data-arena="${esc(b.arena)}">Деталі ${icon('next')}</button>` : '<span class="faint small">—</span>'}</div></article>`;
   }).join('');
+  return { html, lastDay: previous };
 }
 
 function bindDetails(container, game, signal) {
@@ -118,26 +336,130 @@ function bindDetails(container, game, signal) {
   });
 }
 
-async function settings(panel, profile, signal) {
+async function history(panel, game, state, signal) {
+  const { tanks } = await api('battles/tanks', { game }, signal);
+  const filters = { tank: '', days: '', result: 'all', source: 'all', sort: 'recent' };
+  panel.innerHTML = `<section class="me-panel"><div class="me-sec"><h2>Історія боїв</h2><span class="muted small" data-total></span></div>
+    <div class="me-filters"><label class="me-field">Танк <select name="tank">${option('', 'Усі танки')}${tanks.map((id) => option(id, state.veh[id]?.n || `Танк #${id}`)).join('')}</select></label>
+      <span data-segments></span></div>
+    <p class="me-status-line" role="status"></p><div data-list></div>
+    <div class="me-more"><button type="button" class="btn" data-more hidden>Показати ще</button></div></section>`;
+  const segments = panel.querySelector('[data-segments]');
+  const status = panel.querySelector('[role=status]');
+  const list = panel.querySelector('[data-list]');
+  const more = panel.querySelector('[data-more]');
+  const total = panel.querySelector('[data-total]');
+  let next = null, params, request = 0, loaded = 0, lastDay = null, body = null;
+  const dirty = () => filters.tank || filters.days || filters.result !== 'all' || filters.source !== 'all';
+  const drawSegments = () => {
+    segments.innerHTML = `${segment('days', 'Період', [['', 'Увесь час'], [7, '7 днів'], [30, '30 днів'], [90, '90 днів']], filters.days)}
+      ${segment('result', 'Результат', [['all', 'Усі'], ['win', 'Перемоги'], ['loss', 'Поразки'], ['draw', 'Нічиї']], filters.result)}
+      ${segment('source', 'Джерело', [['all', 'Усі джерела'], ['api', 'WG API'], ['mod', 'BattleSync']], filters.source)}`;
+  };
+  const head = () => {
+    const recent = filters.sort === 'recent' || filters.sort === 'oldest';
+    return `<div class="me-bhead"><div><button type="button" data-sort="time" aria-pressed="${recent}" class="${recent ? 'sorted' : ''}">Час${recent ? (filters.sort === 'oldest' ? ' ▲' : ' ▼') : ''}</button></div>
+      <div>Танк</div><div>Результат</div><div class="num"><button type="button" data-sort="damage" aria-pressed="${filters.sort === 'damage'}" class="${filters.sort === 'damage' ? 'sorted' : ''}">Шкода${filters.sort === 'damage' ? ' ▼' : ''}</button></div>
+      <div class="num">Фраги</div><div class="num">Засвіти</div><div class="num">Досвід</div><div class="num">WN8</div><div>Джерело</div><div>Деталі</div></div>`;
+  };
+  async function load(append) {
+    const id = ++request;
+    if (!append) {
+      params = { game, limit: 25, result: filters.result, source: filters.source, sort: filters.sort };
+      if (filters.days) params.from = Math.floor(Date.now() / 1000) - Number(filters.days) * DAY;
+      if (filters.tank) params.tank = filters.tank;
+      loaded = 0; lastDay = null; next = null;
+      list.replaceChildren();
+      body = null;
+    }
+    more.hidden = true;
+    status.textContent = 'Завантаження…';
+    try {
+      const page = await api('battles', append ? { ...params, cursor: next } : params, signal);
+      if (id !== request || signal.aborted) return;
+      if (!body && page.items.length) {
+        list.innerHTML = `<div class="me-blist">${head()}<div data-body></div></div>`;
+        body = list.querySelector('[data-body]');
+        list.querySelectorAll('[data-sort]').forEach((button) => button.addEventListener('click', () => {
+          filters.sort = button.dataset.sort === 'damage' ? 'damage' : filters.sort === 'recent' ? 'oldest' : 'recent';
+          load(false);
+        }));
+      }
+      const rendered = battleRows(page.items, state, lastDay, filters.sort !== 'damage');
+      lastDay = rendered.lastDay;
+      if (body) body.insertAdjacentHTML('beforeend', rendered.html);
+      loaded += page.items.length;
+      bindDetails(list, game, signal);
+      total.textContent = loaded ? `показано ${loaded}` : '';
+      status.textContent = '';
+      if (!loaded) {
+        list.innerHTML = dirty()
+          ? empty('search', 'Боїв за цими умовами немає.', 'Змініть або скиньте фільтри.', '<button type="button" class="btn" data-reset>Скинути фільтри</button>')
+          : empty('list', 'Боїв за цими умовами немає.', 'Записаних боїв ще немає. Нові з’являться тут автоматично.');
+        list.querySelector('[data-reset]')?.addEventListener('click', () => {
+          Object.assign(filters, { tank: '', days: '', result: 'all', source: 'all' });
+          panel.querySelector('select[name=tank]').value = '';
+          drawSegments();
+          load(false);
+        });
+      }
+      next = page.next;
+      more.hidden = !next;
+    } catch (error) {
+      if (id !== request || signal.aborted) return;
+      if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
+      if (error.message === 'not_found') list.replaceChildren();
+      status.textContent = 'Не вдалося завантажити історію. Спробуйте ще раз.';
+      more.hidden = !append;
+    }
+  }
+  segments.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-days], button[data-result], button[data-source]');
+    if (!button) return;
+    for (const key of ['days', 'result', 'source']) if (key in button.dataset) filters[key] = button.dataset[key];
+    drawSegments();
+    load(false);
+  });
+  panel.querySelector('select[name=tank]').addEventListener('change', (event) => { filters.tank = event.target.value; load(false); });
+  more.addEventListener('click', () => load(true));
+  drawSegments();
+  await load(false);
+}
+
+// --------------------------------------------------------------------- settings
+
+async function settings(panel, root, signal) {
+  const { profile } = root.ctx;
   const { categories } = await api('privacy', null, signal);
-  panel.innerHTML = `<div class="me-columns">
-    <form class="me-panel me-form" data-profile><h2>Профіль</h2>
-      <label>Ім’я <input name="display_name" maxlength="64" value="${esc(profile.display_name || '')}"></label>
-      <label>Короткий опис <textarea name="bio" maxlength="560" rows="3">${esc(profile.bio)}</textarea></label>
-      <fieldset><legend>Аватар</legend><div class="me-avatar-list">
-        ${['Ініціали', ...AVATARS].map((label, id) => `<label class="me-avatar-option">
-          <input type="radio" name="avatar" value="${id}" aria-label="${id ? 'Аватар ' + id : label}" ${(profile.avatar.id || 0) === id ? 'checked' : ''}>
-          <span class="me-avatar" data-avatar="${id}">${label}</span></label>`).join('')}
-      </div></fieldset><button type="submit">Зберегти профіль</button><p role="status"></p></form>
-    <form class="me-panel me-form" data-privacy><h2>Приватність</h2>
-      <p class="muted">Функціонал друзів буде доступний у наступній фазі. Наразі ці налаштування не відкривають приватні дані іншим користувачам.</p>
-      ${categories.map(({ category, allowed, level }) => `<label>${esc(PRIVACY[category] || category)}
-        <select name="${esc(category)}">${allowed.map((value) => option(value, value === 'friends' ? 'Друзі' : 'Приватно', level)).join('')}</select></label>`).join('')}
-      <button type="submit">Зберегти приватність</button><p role="status"></p></form></div>`;
+  panel.innerHTML = `<div class="me-two">
+    <form class="me-panel" data-profile><div class="me-sec"><h2>Профіль</h2></div><div class="me-form">
+      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Порожнє: показується нік основної гри</span>
+        <input name="display_name" maxlength="64" value="${esc(profile.display_name || '')}" placeholder="${esc(profile.primary_game?.nickname || '')}" autocomplete="off"><em class="me-count" data-count="display_name" data-max="32"></em></label>
+      <label class="me-lab">Короткий опис<span class="small">до 280 символів, переноси дозволені, без &lt; &gt;</span>
+        <textarea name="bio" maxlength="560" rows="3">${esc(profile.bio)}</textarea><em class="me-count" data-count="bio" data-max="280"></em></label>
+      <fieldset class="me-avatars"><legend>Аватар <span class="small muted">ініціали або вбудований, власні зображення пізніше</span></legend><div class="me-avatar-list">
+        ${['Ініціали', ...EMBLEMS].map((label, id) => `<label class="me-avatar-option"><input type="radio" name="avatar" value="${id}"
+          aria-label="${id ? 'Аватар ' + id : label}" ${(profile.avatar.id || 0) === id ? 'checked' : ''}>
+          ${avatar({ ...profile, avatar: id ? { kind: 'builtin', id } : { kind: 'initials' } }, 'sm')}</label>`).join('')}
+      </div></fieldset>
+      <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти профіль</button><span class="me-status-line" role="status"></span></div></div></form>
+    <form class="me-panel" data-privacy><div class="me-sec"><h2>Приватність</h2></div>
+      <div class="me-priv">${categories.map(({ category, allowed, level }) => `<div class="me-priv-row"><div><b>${esc((PRIVACY[category] || [category])[0])}</b>
+        <small>${esc((PRIVACY[category] || ['', ''])[1])}</small></div>
+        <div class="me-seg" role="radiogroup" aria-label="${esc((PRIVACY[category] || [category])[0])}">${allowed.map((value) =>
+    `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === level ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('')}</div></div>`).join('')}</div>
+      <p class="me-note">${icon('lock')}<span>Зараз усе бачите лише ви: публічних сторінок і списку друзів ще немає. Рівень «Друзі» зберігається й почне діяти разом із друзями. «Публічно» поки недоступне, рейтинги лишаються приватними.</span></p>
+      <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
+  panel.querySelectorAll('[data-count]').forEach((counter) => {
+    const input = panel.querySelector(`[name=${counter.dataset.count}]`);
+    const update = () => { counter.textContent = `${Array.from(input.value).length}/${counter.dataset.max}`; };
+    input.addEventListener('input', update);
+    update();
+  });
   for (const form of panel.querySelectorAll('form')) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const button = form.querySelector('button'), status = form.querySelector('[role=status]');
+      const button = form.querySelector('button[type=submit]'), status = form.querySelector('[role=status]');
       button.disabled = true;
       const data = Object.fromEntries(new FormData(form));
       const editing = form.hasAttribute('data-profile');
@@ -151,7 +473,10 @@ async function settings(panel, profile, signal) {
           data.avatar = id ? { kind: 'builtin', id } : { kind: 'initials' };
         }
         const updated = await save(editing ? 'profile' : 'privacy', data);
-        if (editing && panel.isConnected) identity(panel.closest('.me-view'), updated.profile);
+        if (editing && panel.isConnected) {
+          root.ctx.profile = updated.profile;
+          drawStrip(root);
+        }
         status.textContent = 'Зміни збережено.';
       } catch (error) {
         status.textContent = ['invalid_display_name', 'invalid_bio'].includes(error.message)
@@ -163,128 +488,10 @@ async function settings(panel, profile, signal) {
   }
 }
 
-function identity(root, profile) {
-  root.querySelector('.me-identity').innerHTML = `${avatar(profile)}<div>
-    <h1>${esc(profile.name || 'Профіль')}</h1>${profile.bio ? `<p>${esc(profile.bio)}</p>` : ''}
-    <div class="muted">З нами з ${fmtDate(profile.created_at)}${profile.primary_game ? ` · Основний: ${esc(profile.primary_game.nickname)}` : ''}</div></div>`;
-}
-
-async function history(panel, game, state, signal) {
-  const { tanks } = await api('battles/tanks', { game }, signal);
-  panel.innerHTML = `<section class="me-panel"><h2>Історія боїв</h2><form class="me-filters">
-    <label>Танк <select name="tank">${option('', 'Усі танки')}${tanks.map((id) => option(id, state.veh[id]?.n || `Танк #${id}`)).join('')}</select></label>
-    <label>Період <select name="days">${option('', 'Увесь час')}${[7, 30, 90].map((n) => option(n, n + ' днів')).join('')}</select></label>
-    <label>Результат <select name="result">${[['all','Усі'],['win','Перемога'],['loss','Поразка'],['draw','Нічия']].map(([v, t]) => option(v, t)).join('')}</select></label>
-    <label>Сортування <select name="sort">${[['recent','Нові спочатку'],['oldest','Старі спочатку'],['damage','За сумою шкоди']].map(([v, t]) => option(v, t)).join('')}</select></label>
-    <button type="submit">Застосувати</button></form><p role="status"></p><div class="me-battles"></div><button type="button" data-more hidden>Показати ще</button></section>`;
-  const form = panel.querySelector('form'), output = panel.querySelector('.me-battles');
-  const status = panel.querySelector('[role=status]'), more = panel.querySelector('[data-more]');
-  let next = null, params, request = 0;
-  async function load(append) {
-    const id = ++request;
-    if (!append) {
-      const { days, tank, result, sort } = Object.fromEntries(new FormData(form));
-      params = { game, limit: 25, result, sort };
-      if (days) params.from = Math.floor(Date.now() / 1000) - Number(days) * DAY;
-      if (tank) params.tank = tank;
-      output.replaceChildren();
-    }
-    more.hidden = true;
-    status.textContent = 'Завантаження…';
-    try {
-      const page = await api('battles', append ? { ...params, cursor: next } : params, signal);
-      if (id !== request || signal.aborted) return;
-      output.insertAdjacentHTML('beforeend', battleRows(page.items, state));
-      bindDetails(output, game, signal);
-      status.textContent = output.children.length ? '' : 'Боїв за цими умовами немає.';
-      next = page.next;
-      more.hidden = !next;
-    } catch (error) {
-      if (id !== request || signal.aborted) return;
-      if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
-      if (error.message === 'not_found') output.replaceChildren();
-      status.textContent = 'Не вдалося завантажити історію. Спробуйте ще раз.';
-      more.hidden = !append;
-    }
-  }
-  form.addEventListener('submit', (event) => { event.preventDefault(); load(false); });
-  more.addEventListener('click', () => load(true));
-  await load(false);
-}
-
-async function statistics(panel, game, state, section, signal) {
-  const overview = section === 'overview';
-  const id = game.account_id;
-  const [recent, lifetime] = overview ? await Promise.all([
-    api('stats', { game: id }, signal),
-    api('lifetime', { game: id }, signal),
-  ]) : [];
-  const base = overview ? null : await api('stats', { game: id, from: 0 }, signal);
-  panel.innerHTML = `${overview ? `<div class="me-columns"><section class="me-panel me-recent">${wn8Ring(summarize(recent.tanks, state.ev).wn8, 'Recent WN8')}
-    <div><h2>Бої у вибірці TankPulse · ${fmt0(recent.battles)}</h2><p class="muted">${esc(TRACKING[game.tracking] || '')}
-    · BattleSync: ${game.tokens.length ? `${game.tokens.length} чинних ключів` : 'без ключа'}</p>
-    <a href="${route('games', id)}">Керувати акаунтами</a></div></section>
-    <section class="me-panel"><h2>Wargaming за весь час</h2>
-    ${lifetime.tanks.length ? metrics(lifetime.tanks, state.ev, null, true) : '<p class="muted">Знімок Wargaming ще недоступний.</p>'}
-    <p class="muted">Останній доступний знімок WG підсумовує всі випадкові бої. TankPulse показує історію за доступний період збору.</p>
-    ${CONFIG.WG_APP_ID ? `<a href="#/overall/${id}">Переглянути статистику Wargaming</a>` : ''}</section></div>` : ''}
-    <section class="me-panel"><h2>Статистика TankPulse</h2><form class="me-filters">
-      <label>Період <select name="days">${[7, 30, 90].map((n) => option(n, n + ' днів', 30)).join('')}</select></label>
-      ${base ? `<label>Танк <select name="tank">${option('', 'Усі танки')}${base.tanks.map((t) => option(t.tank_id, state.veh[t.tank_id]?.n || t.tank_id)).join('')}</select></label>` : ''}
-      <button type="submit">Застосувати</button></form><div class="me-period" aria-live="polite"></div></section>
-    <div class="me-trends"></div>${overview ? `<section class="me-panel"><h2>Останні бої</h2><div class="me-latest"></div>
-      <a href="${route('battles', id)}">Уся історія</a></section>` : ''}`;
-  const form = panel.querySelector('form'), output = panel.querySelector('.me-period'), trend = panel.querySelector('.me-trends');
-  let request = 0;
-  async function load() {
-    const run = ++request;
-    const { days, tank } = Object.fromEntries(new FormData(form));
-    const to = Math.floor(Date.now() / 1000) + 1, duration = Number(days) * DAY, from = to - duration;
-    const filter = tank ? { game: id, tank } : { game: id };
-    output.textContent = 'Завантаження…';
-    trend.replaceChildren();
-    try {
-      const [current, previous] = await Promise.all([
-        api('stats', { ...filter, from, to, daily: 1 }, signal),
-        api('stats', { ...filter, from: from - duration, to: from }, signal),
-      ]);
-      if (run !== request || signal.aborted) return;
-      output.innerHTML = current.battles ? metrics(current.tanks, state.ev, previous.battles ? previous.tanks : null) : 'За цей період боїв немає.';
-      trend.innerHTML = current.daily === null ? '<p class="muted">Для графіків виберіть коротший період або один танк.</p>' : charts(current.daily, state.ev, from, to);
-      if (!current.tanks.length) return;
-      const table = document.createElement('section');
-      table.className = 'me-panel';
-      output.append(table);
-      const tanks = current.tanks.slice().sort((a, b) => b.battles - a.battles);
-      const tableRows = (rows) => rows.map((r) => `<tr><th scope="row">${tankHtml(state.veh, r.tank_id, false)}</th>
-        <td>${fmt0(r.battles)}</td><td>${wn8Html(summarize([r], state.ev).wn8)}</td><td>${fmtPct(pct(r.wins, r.battles))}</td>
-        <td>${fmt0(per(r.damage, r.battles))}</td></tr>`).join('');
-      table.innerHTML = `<h2>${overview ? 'Найчастіші танки' : 'Статистика за танками'}</h2>
-        ${overview ? '' : '<label>Сортування <select><option value="battles">Бої</option><option value="damage">Середня шкода</option><option value="wn8">WN8</option></select></label>'}
-        <div class="me-table" tabindex="0" role="region" aria-label="Статистика за танками"><table>
-        <thead><tr><th>Танк</th><th>Бої</th><th>WN8</th><th>Вінрейт</th><th>Сер. шкода</th></tr></thead>
-        <tbody>${tableRows(overview ? tanks.slice(0, 5) : tanks)}</tbody></table></div>`;
-      table.querySelector('select')?.addEventListener('change', (event) => {
-        const key = event.target.value;
-        const score = (r) => key === 'wn8' ? summarize([r], state.ev).wn8 ?? -1 : key === 'damage' ? per(r.damage, r.battles) : r.battles;
-        table.querySelector('tbody').innerHTML = tableRows(tanks.slice().sort((a, b) => score(b) - score(a)));
-      });
-    } catch (error) {
-      if (run !== request || signal.aborted) return;
-      if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
-      output.textContent = 'Не вдалося завантажити статистику. Спробуйте ще раз.';
-    }
-  }
-  form.addEventListener('submit', (event) => { event.preventDefault(); load(); });
-  const latest = panel.querySelector('.me-latest');
-  await Promise.all([load(), latest && api('battles', { game: id, limit: 5 }, signal).then(({ items }) => {
-    latest.innerHTML = battleRows(items, state) || '<p class="muted">Записаних боїв ще немає.</p>';
-    bindDetails(latest, id, signal);
-  }).catch(() => { latest.textContent = 'Не вдалося завантажити останні бої.'; })]);
-}
+// ------------------------------------------------------------------------ view
 
 export async function viewProfile(root, section, requestedGame, state, signal) {
-  if (!Object.hasOwn(SECTIONS, section)) section = 'overview';
+  if (!SECTION_IDS.includes(section)) section = 'overview';
   root.className = 'me-view';
   root.dataset.section = section;
   root.innerHTML = '<div class="sk me-skeleton" role="status" aria-label="Завантаження профілю"></div>';
@@ -303,23 +510,26 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
       }
     };
     const game = games.find((g) => String(g.account_id) === requestedGame) || games.find((g) => g.is_primary) || games[0];
-    root.innerHTML = `<header class="me-identity"></header>
-      <div class="me-navigation"><nav aria-label="Розділи профілю">${Object.entries(SECTIONS).map(([key, title]) =>
-        `<a href="${route(key, game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${title}</a>`).join('')}</nav>
-        ${games.length > 1 && ['overview', 'stats', 'battles'].includes(section) ? `<label>Статистика акаунта <select class="me-game">${games.map((g) => option(g.account_id, g.nickname, game.account_id)).join('')}</select></label>` : ''}</div>
+    root.ctx = { profile, games, game, section };
+    root.innerHTML = `<header class="me-strip me-identity"></header>
+      <div class="me-navigation"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
+    `<a href="${route(key, game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span></a>`).join('')}</nav></div>
       <div class="me-content"></div>`;
-    identity(root, profile);
-    root.querySelector('.me-game')?.addEventListener('change', (e) => { location.hash = route(section, e.target.value); });
+    drawStrip(root);
     const panel = root.querySelector('.me-content');
     if (section === 'games' || section === 'security') await viewAccount(panel, section);
-    else if (section === 'settings') await settings(panel, profile, signal);
-    else if (!game) panel.innerHTML = '<section class="me-panel"><p>Прив’яжіть WG-акаунт, щоб переглядати статистику й історію боїв.</p><a href="#/me/games">Перейти до WG-акаунтів</a></section>';
-    else if (section === 'battles') await history(panel, game.account_id, state, signal);
+    else if (section === 'settings') await settings(panel, root, signal);
+    else if (!game) {
+      panel.innerHTML = `<section class="me-panel">${empty('tank', 'Прив’яжіть WG-акаунт',
+        'Профіль поки без гри: статистики й історії боїв немає. Прив’язка підтверджується входом через Wargaming (EU), після неї TankPulse починає збирати бої цього акаунта.',
+        `<a class="btn gold" href="#/me/games">${icon('link')}Перейти до WG-акаунтів</a>`)}</section>`;
+    } else if (section === 'battles') await history(panel, game.account_id, state, signal);
     else await statistics(panel, game, state, section, signal);
   } catch (error) {
     if (signal.aborted) return;
     if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
-    root.innerHTML = '<p role="alert">Не вдалося завантажити профіль.</p><button type="button">Спробувати ще раз</button>';
+    root.innerHTML = `<div class="me-error">${icon('alert')}<div><b role="alert">Не вдалося завантажити профіль.</b>
+      <p>Сервер не відповів. Ваші дані не постраждали, спробуйте ще раз.</p><button type="button" class="btn sm">${icon('refresh')}Спробувати ще раз</button></div></div>`;
     root.querySelector('button').onclick = () => viewProfile(root, section, requestedGame, state, signal);
   }
 }

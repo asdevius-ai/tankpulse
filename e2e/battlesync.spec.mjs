@@ -10,7 +10,6 @@ const UNTRACKED = 4242;
 
 async function createKey(page, nickname) {
   const card = gameCard(page, nickname);
-  await card.locator('summary').click();
   await card.getByRole('button', { name: 'Створити ключ' }).click();
   const code = card.locator('.token-once code').first();
   await expect(code).toHaveText(/^bs1_[A-Za-z0-9_-]{43}$/);
@@ -34,14 +33,12 @@ test('a key is created, shown once, limited to two and revoked', async ({ app, s
   // Two live keys: the button is disabled and the API refuses a third.
   await a.page.reload();
   const card = gameCard(a.page, 'P950');
-  await card.locator('summary').click();
   await expect(card.getByRole('button', { name: 'Створити ключ' })).toBeDisabled();
   const third = await apiPost(a.page, '/api/auth/games/tokens/create', key(950));
   expect([third.status, third.body.error]).toEqual([409, 'token_limit']);
   // Revoke one from the page (the confirmation wording warns about the mod).
   await card.getByRole('button', { name: 'Відкликати' }).first().click();
   expect(a.context.dialogs.at(-1)).toContain('Мод із цим ключем більше не зможе надсилати бої');
-  await card.locator('summary').click(); // the page is drawn again with the list closed
   await expect(card.getByRole('button', { name: 'Відкликати' })).toHaveCount(1);
   expect(count(app, 'SELECT count(*) n FROM battlesync_tokens WHERE revoked_at IS NULL')).toBe(1);
   await expect(card.getByRole('button', { name: 'Створити ключ' })).toBeEnabled();
@@ -73,7 +70,6 @@ test('POST /battle: no key, wrong key, foreign key and revoked key are refused a
   // Revoked: refused at once.
   const card = gameCard(a.page, 'P951'); // still open after the key was created
   await card.getByRole('button', { name: 'Відкликати' }).click();
-  await card.locator('summary').click();
   await expect(card.getByRole('button', { name: 'Відкликати' })).toHaveCount(0);
   expect((await sendBattle(request, battleBody(951, 5), mine)).status).toBe(401);
 });
@@ -121,7 +117,7 @@ test('unlinking removes the keys, keeps the history, and an old key never return
   await a.page.getByRole('button', { name: 'Додати WG-акаунт' }).first().click();
   await a.page.waitForURL(/#\/auth\/result\//);
   await a.page.goto('/#/me/games');
-  await expect(gameCard(a.page, 'P954').locator('summary')).toContainText('(0/2 ключі)');
+  await expect(gameCard(a.page, 'P954').locator('.g-keys h4')).toContainText('0/2');
   expect((await sendBattle(request, battleBody(954, 22), token)).status).toBe(401);
   expect(count(app, 'SELECT count(*) n FROM battlesync_tokens')).toBe(0);
 });

@@ -17,12 +17,12 @@ test('manual pause stops one game only, resume takes a new baseline and recovers
   expect(records(app, 900)).toBe(1);
 
   await a.page.goto('/#/me/games');
-  await expect(gameCard(a.page, 'P900').getByText('Збір статистики увімкнено')).toBeVisible();
+  await expect(gameCard(a.page, 'P900').getByText('Збір увімкнено')).toBeVisible();
   await gameCard(a.page, 'P900').getByRole('button', { name: 'Призупинити збір' }).click();
   await expect(toast(a.page)).toHaveText('Збір призупинено.');
   expect(a.context.dialogs.at(-1)).toContain('не потраплять в історію');
   await expect(gameCard(a.page, 'P900').getByText('Збір на паузі')).toBeVisible();
-  await expect(gameCard(a.page, 'P901').getByText('Збір статистики увімкнено')).toBeVisible();
+  await expect(gameCard(a.page, 'P901').getByText('Збір увімкнено')).toBeVisible();
   expect(state(app, 900)).toMatchObject({ pause_reason: 'manual' });
   expect(state(app, 901)).toMatchObject({ paused_at: null });
 
