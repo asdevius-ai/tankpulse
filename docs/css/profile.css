@@ -332,3 +332,46 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .me-view .rows li { flex-wrap: wrap; }
   .r-badge { width: 44px; height: 44px; }
 }
+
+/* Parts shared by the sections from Phase 06 on (reference: DESIGN_05_4.md). Entrances here fill backwards
+   only: a filled transform would put the next row above an open menu. */
+/* On the root of a section: touch targets are 44px high. */
+.me-view .me-touch :is(.btn, .me-seg button, input, select) { min-height: 44px; }
+/* Tabs inside a section: .me-seg.me-tabs, one line that scrolls sideways. */
+.me-view .me-tabs { justify-self: start; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+.me-view .me-tabs button { gap: 8px; }
+/* A row of a list: avatar or .r-ico, .me-who with the name and a note, .me-acts with buttons. */
+.me-view .me-who { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.me-view .rows .me-acts, .me-view .me-acts { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
+.me-view .me-acts a { display: inline-flex; align-items: center; min-height: 44px; }
+/* Rarely used actions: <details class="me-menu">. */
+.me-view .me-menu { position: relative; }
+.me-view .me-menu summary { min-width: 44px; list-style: none; }
+.me-view .me-menu summary::-webkit-details-marker { display: none; }
+.me-view .me-menu summary .ico { width: 18px; height: 18px; stroke-width: 3; }
+.me-view .me-menu[open] summary { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .2); }
+.me-view .me-menu > div { position: absolute; z-index: 1; inset-inline-end: 0; margin-top: 6px; min-width: 160px; display: grid; padding: 6px; border: 1px solid var(--line2); border-radius: 14px; background: var(--surface-solid); box-shadow: 0 24px 50px -16px rgba(0, 0, 0, .9); }
+.me-view .me-menu > div .btn { min-height: 46px; justify-content: flex-start; background: transparent; border-color: transparent; }
+.me-view .me-menu > div .btn:hover { background: var(--surface3); }
+.me-view .rows li:has(.me-menu[open]) { position: relative; z-index: 1; }
+.me-view .me-menu[open] > div { animation: drop .2s var(--ease) backwards; }
+/* An input with its button. */
+.me-view .me-join { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+/* Loading: a fast answer comes before the skeleton is seen. */
+.me-view .me-loading { display: grid; gap: 10px; }
+.me-view .me-loading .sk { height: 52px; animation: fade .25s ease .12s backwards; }
+/* The outcome of an action stays on screen even when the section is taller than the viewport. It stays
+   rendered while empty, so screen readers hear the next message. */
+.me-view .me-feedback:empty { position: absolute; }
+.me-view .me-alert:empty { display: none; }
+.me-view .me-feedback:not(:empty), .me-view .me-alert:not(:empty) { justify-self: center; max-width: 100%; position: sticky; bottom: 12px; z-index: 2; border-radius: 14px; background: var(--surface-solid); }
+.me-view .me-feedback:not(:empty) { padding: 10px 16px; border: 1px solid var(--line2); box-shadow: 0 20px 50px -16px rgba(0, 0, 0, .9); font-size: 13.5px; pointer-events: none; animation: toast-in .35s var(--ease) backwards; }
+.me-view .me-alert:not(:empty) { animation: toast-in .35s var(--ease) backwards; }
+@media (max-width: 760px) {
+  .me-view .me-tabs button { gap: 5px; padding-inline: 7px; }
+  .me-view .me-tabs .count { padding-inline: 6px; }
+  .me-view .me-join { grid-template-columns: minmax(0, 1fr); }
+  /* A lone menu stays beside the name; buttons and confirmations take their own line. */
+  .me-view .rows .me-acts:not(:has(> .me-menu:only-child)) { flex: 1 0 100%; }
+  .me-view .rows .me-acts > button { flex: 1 1 auto; }
+}

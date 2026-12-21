@@ -1,5 +1,5 @@
-import { call } from './auth.js?v=mxxvn82m';
-import { esc, fmtDate, icon, reduced } from './ui.js?v=mxxvn82m';
+import { call } from './auth.js?v=mxxw9uky';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=mxxw9uky';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -24,21 +24,12 @@ const statuses = {
   block: 'Профіль заблоковано', unblock: 'Профіль розблоковано',
 };
 
-// Motion is started by the change that causes it and plays once. Markup carries no animation of its own,
-// so a node that is only redrawn (a background refresh, a cancelled confirmation) stays still.
-const ease = 'cubic-bezier(.22, 1, .36, 1)';
-const appear = [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }];
-const pop = [{ transform: 'scale(.4)' }, { transform: 'none' }];
-function play(element, frames, duration = 280, delay = 0) {
-  if (element && !reduced()) element.animate(frames, { duration, delay, easing: ease, fill: 'backwards' });
-}
-
 function empty(title, detail = '', action = '') {
   return `<div class="me-empty">${icon('users')}<b>${title}</b>${detail ? `<p>${detail}</p>` : ''}${action}</div>`;
 }
 
 function loading(text) {
-  return `<div class="friends-loading" role="status"><span class="sr-only">${text}</span>${'<div class="sk" aria-hidden="true"></div>'.repeat(3)}</div>`;
+  return `<div class="me-loading" role="status"><span class="sr-only">${text}</span>${'<div class="sk" aria-hidden="true"></div>'.repeat(3)}</div>`;
 }
 
 function failure(title, retry = '') {
@@ -96,8 +87,8 @@ function renderRows(rows, view, profile, renderAvatar) {
     const note = view === 'friends' && when ? `Друзі з ${when}` : view === 'outgoing' ? 'Очікує відповіді'
       : view === 'incoming' && when ? `Запит від ${when}` : blockedList && when ? `Заблоковано ${when}` : when || relationText[person.relation] || '';
     const avatar = blockedList ? `<span class="r-ico" aria-hidden="true">${icon('user')}</span>` : renderAvatar(person);
-    const more = menu.length ? `<details class="friends-more" name="friends-more"><summary class="btn sm" aria-label="Інші дії — ${label}">${icon('dots')}</summary><div>${menu.map(button).join('')}</div></details>` : '';
-    return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${avatar}<div class="friends-identity"><b>${label}</b>${note ? `<p class="muted small">${esc(note)}</p>` : ''}</div><div class="friends-actions">${hint || (main ? button(main) : '')}${secondary.map(button).join('')}${more}</div></li>`;
+    const more = menu.length ? `<details class="me-menu" name="friends-more"><summary class="btn sm" aria-label="Інші дії — ${label}">${icon('dots')}</summary><div>${menu.map(button).join('')}</div></details>` : '';
+    return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${avatar}<div class="me-who"><b>${label}</b>${note ? `<p class="muted small">${esc(note)}</p>` : ''}</div><div class="me-acts">${hint || (main ? button(main) : '')}${secondary.map(button).join('')}${more}</div></li>`;
   }).join('')}</ul>`;
 }
 
@@ -114,13 +105,13 @@ function renderSearch() {
       <div class="me-sec"><h2 id="friends-search-title">Знайти профіль</h2></div>
       <form class="me-form" data-friends-search="name">
         <label class="me-lab" for="friends-name">Повне ім’я профілю</label>
-        <div class="friends-field"><input id="friends-name" required minlength="2" maxlength="64" autocomplete="off" aria-describedby="friends-search-hint">
+        <div class="me-join"><input id="friends-name" required minlength="2" maxlength="64" autocomplete="off" aria-describedby="friends-search-hint">
           <button class="btn">Шукати за іменем</button></div>
         <p id="friends-search-hint" class="muted small">Пошук за точним іменем серед тих, хто його увімкнув</p>
       </form>
       <form class="me-form" data-friends-search="code">
         <label class="me-lab" for="friends-code">Код друга</label>
-        <div class="friends-field"><input id="friends-code" required maxlength="64" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
+        <div class="me-join"><input id="friends-code" required maxlength="64" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
           <button class="btn">Шукати за кодом</button></div>
       </form>
       <div data-friends-results></div>
@@ -131,7 +122,7 @@ function renderSearch() {
 
 function renderCode(code, rotating = false) {
   return `<div class="me-sec"><h2>Ваш код друга</h2></div><code data-friends-own-code>${esc(code)}</code>
-    <div class="friends-actions">
+    <div class="me-acts">
       ${rotating ? '<p>Старий код одразу стане недійсним.</p><button class="btn danger" data-friends-rotate="confirm">Підтвердити</button><button class="btn" data-friends-rotate="back">Назад</button>'
         : `<button class="btn" data-friends-copy>${icon('copy')}Копіювати</button><button class="btn" data-friends-rotate="ask">${icon('refresh')}Новий код</button>`}
     </div>
@@ -152,13 +143,13 @@ function renderSettings(settings) {
 }
 
 export function viewFriends(root, { profile, signal, onSocialChange, renderAvatar, reveal }) {
-  root.innerHTML = `<section class="me-stack friends-panel" aria-labelledby="friends-heading">
+  root.innerHTML = `<section class="me-stack me-touch friends-panel" aria-labelledby="friends-heading">
     <div class="me-panel"><div class="me-sec"><h2 id="friends-heading" tabindex="-1">Друзі</h2><button class="btn gold" data-friends-go="find">${icon('search')}Знайти друга</button></div>
-      <div class="me-seg friends-tabs" role="tablist" aria-label="Розділи друзів">
+      <div class="me-seg me-tabs" role="tablist" aria-label="Розділи друзів">
         ${tabs.map(([key, title]) => `<button id="friends-tab-${key}" type="button" role="tab" aria-controls="friends-tab-panel" data-friends-tab="${key}">${title}${key === 'friends' || key === 'requests' ? ' <span class="count" hidden></span>' : ''}</button>`).join('')}
       </div></div>
     <div id="friends-tab-panel" class="me-stack" role="tabpanel"></div>
-    <p class="friends-feedback" role="status"></p><div data-friends-alert></div>
+    <p class="me-feedback friends-feedback" role="status"></p><div class="me-alert" data-friends-alert></div>
   </section>`;
   const shell = root.querySelector('.friends-panel');
   const panel = root.querySelector('#friends-tab-panel');
@@ -188,7 +179,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   let summaryVersion = 0;
 
   const live = () => !signal?.aborted && panel.isConnected;
-  const interacting = () => Boolean(panel.querySelector('[data-friends-confirm], .friends-more[open]'));
+  const interacting = () => Boolean(panel.querySelector('[data-friends-confirm], .me-menu[open]'));
   const section = () => active === 'requests' ? direction : active;
   const focus = (selector) => {
     const element = root.querySelector(selector);
@@ -262,7 +253,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     ghost.inert = true;
     ghost.setAttribute('aria-hidden', 'true');
     ghost.style.top = `${top}px`;
-    ghost.append(row.querySelector('.ava, .r-ico'), row.querySelector('.friends-identity'));
+    ghost.append(row.querySelector('.ava, .r-ico'), row.querySelector('.me-who'));
     panel.append(ghost);
     const drop = () => ghost.remove();
     ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(24px)' }], { duration: 240, easing: ease, fill: 'forwards' })
@@ -429,7 +420,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (!person) return;
     rows[index] = { person: { ...person, relation } };
     showRows(panel.querySelector('[data-friends-results]'), rows, 'search');
-    play(panel.querySelector(`[data-friends-row="${index}"] .friends-actions`), appear);
+    play(panel.querySelector(`[data-friends-row="${index}"] .me-acts`), appear);
     focus(`[data-friends-row="${index}"]`);
   }
 
@@ -488,7 +479,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const replacement = markup.content.querySelector(`[data-friends-row="${index}"]`);
     if (!row || !replacement) return;
     row.replaceWith(replacement);
-    play(replacement.querySelector('.friends-actions'), appear, 200);
+    play(replacement.querySelector('.me-acts'), appear, 200);
     (replacement.querySelector('summary') || replacement.querySelector('button') || replacement).focus();
   }
 
@@ -514,7 +505,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
 
   function showRotation(rotating) {
     panel.querySelector('[data-friends-code]').innerHTML = renderCode(settings.friend_code, rotating);
-    play(panel.querySelector('[data-friends-code] .friends-actions'), appear, 200);
+    play(panel.querySelector('[data-friends-code] .me-acts'), appear, 200);
     focus(`[data-friends-rotate="${rotating ? 'confirm' : 'ask'}"]`);
   }
 
@@ -600,7 +591,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     // The second click of a double click may land on what has just taken the place of the first target.
     if (!action || event.detail > 1) return;
     if (destructive[action] && !data.friendsConfirm) {
-      const group = row.querySelector('.friends-actions');
+      const group = row.querySelector('.me-acts');
       group.setAttribute('role', 'group');
       group.setAttribute('aria-label', `${destructive[action]} ${cardName(rows[index].person, active === 'blocks')}`);
       group.innerHTML = `<p>${destructive[action]}</p><button class="btn sm danger" data-friends-confirm="${action}">Підтвердити</button><button class="btn sm" data-friends-back>Назад</button>`;
@@ -628,12 +619,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   shell.addEventListener('click', onClick);
   shell.addEventListener('submit', onSubmit);
   shell.addEventListener('keydown', (event) => {
-    const menu = event.key === 'Escape' && event.target.closest('.friends-more[open]');
+    const menu = event.key === 'Escape' && event.target.closest('.me-menu[open]');
     if (!menu) return;
     menu.open = false;
     menu.querySelector('summary').focus();
   });
-  root.querySelector('.friends-tabs').addEventListener('keydown', (event) => {
+  root.querySelector('.me-tabs').addEventListener('keydown', (event) => {
     const index = tabButtons.indexOf(event.target);
     if (index < 0 || busy) return;
     const next = {

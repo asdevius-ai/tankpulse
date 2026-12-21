@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=mxxvn82m';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=mxxw9uky';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -116,6 +116,17 @@ const CLS_GLYPH = {
 
 const FMT = { 0: fmt0, 1: fmt1, 2: fmt2, p: fmtPct, b: fmtBattles };
 export const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// --------------------------------------------------------- motion --------
+
+// Motion is started by the change that causes it and plays once. Markup carries no animation of its own,
+// so a node that is only redrawn (a background refresh, a cancelled confirmation) stays still.
+export const ease = 'cubic-bezier(.22, 1, .36, 1)';
+export const appear = [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }];
+export const pop = [{ transform: 'scale(.4)' }, { transform: 'none' }];
+export function play(element, frames, duration = 280, delay = 0) {
+  if (element && !reduced()) element.animate(frames, { duration, delay, easing: ease, fill: 'backwards' });
+}
 
 /** Number that animates from 0 when countUp() runs over its container. */
 export const num = (v, f = '0') => (v == null || !Number.isFinite(v) ? '—' : `<span data-cv="${v}" data-cf="${f}">${FMT[f](v)}</span>`);
