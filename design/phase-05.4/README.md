@@ -1,6 +1,6 @@
 # Phase 05.4 — прототипи візуальної концепції профілю
 
-Це **макети**, не робочий frontend. Вони лежать поза `docs/` (Cloudflare Pages), не підключені до Worker, D1, staging чи production, не роблять мережевих запитів і не містять реальних даних. Усі цифри — **синтетичні** (позначено плашкою «СИНТЕТИЧНІ ДАНІ» у кожному прототипі). Робочий frontend (`docs/`) цією фазою не змінено.
+Автономні HTML-макети використовують синтетичні дані й працюють офлайн. Робочий профіль має власну реалізацію в `docs/` з приватним API.
 
 Опис концепцій, порівняння та рекомендація: [project-docs/DESIGN_05_4.md](../../project-docs/DESIGN_05_4.md).
 
@@ -10,10 +10,11 @@
 
 | Файл | Концепція |
 |---|---|
-| `index.html` | Огляд трьох концепцій, знімки, матриця станів |
+| `index.html` | Огляд концепцій і матриця станів |
 | `a.html` | A — Player Dashboard |
 | `b.html` | B — Player Hub |
 | `c.html` | C — Analytics Pro |
+| [d.html](d.html) | D — TankPulse Player Center, погоджена концепція |
 
 Станом і акаунтом керує рядок «ПРОТОТИП» зверху (селектор «Стан»), або параметрами URL:
 
@@ -49,11 +50,13 @@ design/phase-05.4/
 
 ```powershell
 node design/phase-05.4/tools/gen-data.mjs
-node design/phase-05.4/tools/capture-prototypes.mjs
+node design/phase-05.4/tools/capture-prototypes.mjs d
 node design/phase-05.4/tools/capture-audit.mjs
 ```
 
 `capture-audit.mjs` запускає **локальний** ізольований HTTPS-fixture з E2E-інфраструктури (синтетичні користувачі, мок провайдерів, production заблоковано). Віддалених викликів немає.
+
+Git зберігає desktop і mobile знімки огляду для A–D. Решта знімків генерується локально у `shots/`.
 
 ## Обмеження макетів
 

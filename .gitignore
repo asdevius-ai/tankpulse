@@ -16,3 +16,6 @@ mod/dist/
 e2e-results/
 test-results/
 playwright-report/
+/design/phase-05.4/shots/*/*
+!/design/phase-05.4/shots/[abcd]/overview.jpg
+!/design/phase-05.4/shots/[abcd]/overview-mobile.jpg

@@ -26,7 +26,8 @@
   <main>
     <header>
       <h1>Персональний центр гравця TankPulse</h1>
-      <p class="lead">Три прототипи на однакових синтетичних даних. Це макети поза робочим frontend: нічого не підключено до Worker, D1 чи Wargaming, усі числа вигадані (WN8 порахований справжньою формулою з вигаданих боїв). Кнопки діють лише в пам’яті сторінки. У кожному прототипі зверху є перемикач «Стан» для 10 сценаріїв. Відкривається подвійним кліком, без сервера.</p>
+      <p><a class="btn gold" href="d.html">Відкрити погоджений прототип D</a></p>
+      <p class="lead">Прототипи A–D використовують однакові синтетичні дані. Скористайтеся перемикачем «Стан», щоб відкрити один із десяти сценаріїв. Кнопки діють у межах відкритої сторінки. Сервер для перегляду не потрібен.</p>
     </header>
     <section class="cards">
       <article class="cc"><h3>A · Player Dashboard</h3><p>Статистика й динаміка на першому плані: смуга ідентичності, вкладки-підкреслення, KPI з порівнянням із попереднім періодом, графік WN8.</p>
@@ -41,7 +42,7 @@
     </section>
     <section>
       <h2>Стани інтерфейсу</h2>
-      <table><thead><tr><th>Стан</th><th>A</th><th>B</th><th>C</th></tr></thead><tbody id="st"></tbody></table>
+      <table><thead><tr><th>Стан</th><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead><tbody id="st"></tbody></table>
     </section>
   </main>
   <script src="shared/data.js"></script>
@@ -49,7 +50,7 @@
     const S = { two: ['Два акаунти, активний збір', 'overview'], one: ['Один акаунт', 'overview'], new: ['Новий користувач без WG-акаунта', 'overview'], nohistory: ['Акаунт без історії боїв', 'overview'],
       paused: ['Збір на паузі', 'overview'], nokey: ['BattleSync без ключа', 'games'], empty: ['Порожній результат фільтра', 'battles'], error: ['Помилка завантаження', 'overview'],
       loading: ['Завантаження', 'overview'], reauth: ['Прострочена повторна автентифікація', 'security'] };
-    document.getElementById('st').innerHTML = Object.entries(S).map(([k, [t, v]]) => `<tr><td>${t}</td>${['a', 'b', 'c'].map((c) => `<td><a href="${c}.html?state=${k}#/${v}">відкрити</a><a href="shots/${c}/states/${k}.jpg">знімок</a></td>`).join('')}</tr>`).join('');
+    document.getElementById('st').innerHTML = Object.entries(S).map(([k, [t, v]]) => `<tr><td>${t}</td>${['a', 'b', 'c', 'd'].map((c) => `<td><a href="${c}.html?state=${k}#/${v}">відкрити</a></td>`).join('')}</tr>`).join('');
   </script>
 </body>
 </html>

@@ -324,7 +324,7 @@
   // -------------------------------------------------------------- prototype bar
   TP.bar = (key, title) => {
     const opts = Object.entries(TP.STATES).map(([k, v]) => `<option value="${k}" ${k === TP.state ? 'selected' : ''}>${v}</option>`).join('');
-    const links = ['a', 'b', 'c'].map((k) => `<a href="${k}.html${location.search}" class="${k === key ? 'on' : ''}">${k.toUpperCase()}</a>`).join('');
+    const links = ['a', 'b', 'c', 'd'].map((k) => `<a href="${k}.html${location.search}" class="${k === key ? 'on' : ''}">${k.toUpperCase()}</a>`).join('');
     const bar = document.createElement('div');
     bar.className = 'protobar';
     bar.innerHTML = `<span class="pb-t"><b>ПРОТОТИП ${key.toUpperCase()}</b> ${title}</span>${TP.syn()}<span class="pb-sp"></span>

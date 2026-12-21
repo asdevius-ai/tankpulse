@@ -2,6 +2,7 @@
 (function () {
   const { $, $$, esc, icon: ic } = TP;
   const app = $('#app');
+  const playerCenter = document.body.classList.contains('player-center');
   const VIEWS = [
     ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
     ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'], ['security', 'Безпека', 'shield'],
@@ -13,6 +14,7 @@
     ['battles', 'Бої', (k) => TP.n0(k.battles), 'battles', 0, ''], ['target', 'Вінрейт', (k) => TP.pct(k.wr), 'wr', 1, ' п.п.'],
     ['flame', 'Сер. шкода', (k) => TP.n0(k.dmg), 'dmg', 0, ''], ['cross', 'Фраги / бій', (k) => TP.n2(k.frags), 'frags', 2, ''],
     ['eye', 'Засвіти / бій', (k) => TP.n2(k.spots), 'spots', 2, ''], ['heart', 'Виживання', (k) => TP.pct(k.surv), 'surv', 1, ' п.п.'],
+    ...(playerCenter ? [['chart', 'WN8 за період', (k) => TP.wn8(k.wn8), 'wn8', 0, '']] : []),
     ['star', 'Сер. досвід', (k) => TP.n0(k.xp), 'xp', 0, ''],
   ];
   const kpiGrid = (p, all) => `<div class="kpis">${KPI.map(([i, l, f, key, dg, unit]) => `<div class="kpi"><div class="k">${ic(i)}${l}</div><div class="v">${f(p.cur)}</div>
@@ -28,20 +30,35 @@
         <div class="s-meta muted small"><span>${ic('calendar')}З нами з ${TP.date(p.created_at)}</span>${g ? `<span>${ic('tank')}${esc(g.nickname)} · EU</span>` : ''}</div></div>
       <div class="s-side">${sw}${g ? `<div class="s-tags">${TP.trackTag(g)}${TP.bsTag(g)}</div>` : ''}</div></section>`;
   }
-  const subnav = () => `<nav class="subnav" aria-label="Розділи профілю">${VIEWS.map(([k, l, i]) => `<a href="#/${k}" class="${view() === k ? 'on' : ''}">${ic(i)}<span>${l}</span></a>`).join('')}</nav>`;
+  const subnav = () => `<nav class="subnav" aria-label="Розділи профілю">${VIEWS.map(([k, l, i]) => `<a href="#/${k}" class="${view() === k ? 'on' : ''}" ${view() === k ? 'aria-current="page"' : ''}>${ic(i)}<span>${l}</span></a>`).join('')}</nav>`;
 
   function banners(g) {
     if (!g) return '';
     let b = '';
     if (g.tracking === 'paused') b += `<div class="banner">${ic('pause')}<div><b>Збір на паузі.</b> ${TP.collectNote(g)}</div><button class="btn sm" data-act="resume" data-id="${g.account_id}">${ic('play')}Відновити збір</button></div>`;
     if (g.tracking === 'starting') b += `<div class="banner">${ic('clock')}<div><b>Збір запускається.</b> ${TP.collectNote(g)}</div></div>`;
-    if (!g.tokens.length && g.tracking !== 'starting') b += `<div class="banner">${ic('puzzle')}<div><b>BattleSync без ключа.</b> Без ключа деталі боїв (карта, таймлайн) не надходять. Статистика через Wargaming API збирається й так.</div><a class="btn sm" href="#/games">Створити ключ</a></div>`;
+    if (!g.tokens.length && g.tracking !== 'starting' && (!playerCenter || view() === 'overview')) b += `<div class="banner">${ic('puzzle')}<div><b>BattleSync без ключа.</b> Без ключа деталі боїв (карта, таймлайн) не надходять. Статистика через Wargaming API збирається й так.</div><a class="btn sm" href="#/games">Створити ключ</a></div>`;
     if (TP.flags.reauth) b += `<div class="banner">${ic('lock')}<div><b>Потрібне повторне підтвердження.</b> Для чутливих дій підтвердьте особу, виходити з профілю не потрібно.</div><button class="btn sm gold" data-act="reauth">Підтвердити</button></div>`;
     return b ? `<div class="banners">${b}</div>` : '';
   }
 
   function recentRows(st, n) {
-    return TP.rowsFor(st).slice(0, n).map((b) => `<a class="rb" href="#/battles"><span class="rb-t muted">${TP.dshort(b.ts)} ${TP.time(b.ts)}</span>${TP.tank(b.tank_id)}<span class="rb-r">${TP.result(b)}</span><span class="num">${TP.n0(b.damage)}</span>${TP.wn8(b.wn8, 'sm')}</a>`).join('');
+    return TP.rowsFor(st).slice(0, n).map((b) => `<a class="rb" href="#/battles"><span class="rb-t muted">${TP.dshort(b.ts)} ${TP.time(b.ts)}</span>${TP.tank(b.tank_id)}<span class="rb-r">${TP.result(b)}</span><span class="num"><span class="sr-only">Шкода </span>${TP.n0(b.damage)}</span>${TP.wn8(b.wn8, 'sm')}</a>`).join('');
+  }
+
+  function dailyBattles(st) {
+    const from = Math.floor(window.SYN.now / 86400) * 86400 - (ui.range - 1) * 86400;
+    const counts = new Map(st.daily.map((day) => [day.day, day.battles]));
+    const days = Array.from({ length: ui.range }, (_, i) => {
+      const day = from + i * 86400;
+      return { day, count: counts.get(day) ?? 0 };
+    });
+    const maximum = Math.max(...days.map(({ count }) => count), 1);
+    return `<section class="panel daily"><div class="sec-h"><h2>Бої за день</h2></div>
+      <div class="daily-bars" role="img" aria-label="${days.map(({ day, count }) => `${TP.dshort(day)}: ${count}`).join(', ')}">
+        ${days.map(({ day, count }) => `<i style="height:${100 * count / maximum}%" title="${TP.dshort(day)}: ${count}"></i>`).join('')}
+      </div>
+      <div class="daily-axis muted small"><span>${TP.dshort(from)}</span><span>${TP.dshort(window.SYN.now)}</span></div></section>`;
   }
 
   function overview(g, st) {
@@ -49,16 +66,16 @@
     const next = TP.nextBand(st.recent.wn8);
     return `<div class="grid-o">
       <section class="panel hero"><div class="hero-ring">${TP.ring(st.recent.wn8, 'Recent WN8')}</div>
-        <div class="hero-txt"><div class="eyebrow">Recent WN8 · останні 100 боїв</div>
-          <h2>${TP.band(st.recent.wn8) ? TP.band(st.recent.wn8).label : 'Недостатньо даних'}</h2>
+        <div class="hero-txt"><div class="eyebrow">${playerCenter ? 'Останні 100 боїв' : 'Recent WN8 · останні 100 боїв'}</div>
+          ${playerCenter ? '' : `<h2>${TP.band(st.recent.wn8)?.label || 'Недостатньо даних'}</h2>`}
           ${next ? `<div class="bar" style="--c:${TP.accent(st.recent.wn8)}"><i style="width:${(next.progress * 100).toFixed(0)}%"></i></div><p class="muted small">до «${next.label}» ще ${TP.n0(next.toNext)}</p>` : ''}
           <div class="life"><div><span>WN8 за весь час (WG)</span><b>${TP.wn8(st.lifetime.wn8)}</b></div><div><span>Бої (WG)</span><b>${TP.n0(st.lifetime.battles)}</b></div><div><span>Вінрейт (WG)</span><b>${TP.pct(st.lifetime.wr)}</b></div></div>
           <p class="faint small">Recent WN8 і показники нижче — з історії, яку записав TankPulse (${TP.n0(st.recorded.battles)} боїв з ${TP.date(g.baseline_at)}). «Весь час» — публічні дані Wargaming, як на сторінці «Загальна статистика».</p></div></section>
       <section class="panel kpi-panel"><div class="sec-h"><h2>Динаміка показників</h2>${rangeSeg()}</div>${kpiGrid(p)}</section></div>
-      <section class="panel"><div class="sec-h"><h2>WN8 у часі</h2><span class="muted small">${ui.range} днів</span></div>${TP.chart(g, ui.range)}</section>
+      <section class="panel"><div class="sec-h"><h2>WN8 у часі</h2><span class="muted small">${ui.range} днів</span></div>${TP.chart(g, ui.range, playerCenter ? { h: 164 } : {})}</section>${playerCenter ? dailyBattles(st) : ''}
       <div class="two">
         <section class="panel"><div class="sec-h"><h2>Останні бої</h2><a href="#/battles" class="link-b">Уся історія ${ic('next')}</a></div>
-          <div class="rb-list">${recentRows(st, 8) || TP.empty('list', 'Боїв немає', 'За вибраними умовами боїв не знайдено.')}</div></section>
+          <div class="rb-list">${playerCenter ? '<div class="rb rb-head" aria-hidden="true"><span>Дата</span><span>Танк</span><span>Результат</span><span>Шкода</span><span>WN8</span></div>' : ''}${recentRows(st, 8) || TP.empty('list', 'Боїв немає', 'За вибраними умовами боїв не знайдено.')}</div></section>
         <div class="stack">
           <section class="panel"><div class="sec-h"><h2>Найчастіші танки</h2><a href="#/stats" class="link-b">Усі ${ic('next')}</a></div>
             <div class="tl">${st.tanks.slice(0, 6).map((t) => `<div class="tl-r">${TP.tank(t.tank_id)}<span class="muted small num">${TP.n0(t.battles)} боїв</span>${TP.wn8(t.wn8, 'sm')}</div>`).join('')}</div></section>
@@ -76,7 +93,7 @@
     return `<section class="panel"><div class="sec-h"><h2>Показники</h2><div class="filters">${rangeSeg()}
       <label class="sel-w"><span class="muted small">Танк</span><select class="sel" id="tank-f"><option value="">Усі танки</option>${st.tanks.map((t) => `<option value="${t.tank_id}" ${String(t.tank_id) === ui.tank ? 'selected' : ''}>${esc(TP.tankName(t.tank_id))}</option>`).join('')}</select></label></div></div>
       ${sel ? `<div class="sel-tank"><div>${TP.tank(sel.tank_id)} <span class="muted small">за весь записаний час</span></div><div class="kpis k4"><div class="kpi"><div class="k">Бої</div><div class="v">${TP.n0(sel.battles)}</div></div><div class="kpi"><div class="k">WN8</div><div class="v">${TP.wn8(sel.wn8)}</div></div><div class="kpi"><div class="k">Вінрейт</div><div class="v">${TP.pct((100 * sel.wins) / sel.battles)}</div></div><div class="kpi"><div class="k">Сер. шкода</div><div class="v">${TP.n0(sel.damage / sel.battles)}</div></div></div><button class="btn sm ghost" data-act="tank-clear">Скинути фільтр танка</button></div>` : kpiGrid(p, false)}</section>
-      <section class="panel"><div class="sec-h"><h2>WN8 у часі</h2><span class="muted small">для всіх танків</span></div>${TP.chart(g, ui.range)}</section>
+      <section class="panel"><div class="sec-h"><h2>WN8 у часі</h2><span class="muted small">для всіх танків</span></div>${TP.chart(g, ui.range, playerCenter ? { h: 164 } : {})}</section>${playerCenter ? dailyBattles(st) : ''}
       <section class="panel"><div class="sec-h"><h2>По танках <span class="count">${rows.length}</span></h2><span class="muted small">натисніть на заголовок, щоб відсортувати</span></div>
         <div class="tw"><table><thead><tr><th>Танк</th>${col('battles', 'Бої', 'num')}${col('wn8', 'WN8', 'num')}${col('wr', 'Вінрейт', 'num')}${col('dmg', 'Шкода', 'num')}${col('frags_pb', 'Фраги', 'num')}${col('surv', 'Вижив.', 'num')}</tr></thead><tbody>
         ${rows.map((t) => `<tr class="${String(t.tank_id) === ui.tank ? 'me' : ''}"><td>${TP.tank(t.tank_id)}</td><td class="num">${TP.n0(t.battles)}</td><td class="num">${TP.wn8(t.wn8, 'sm')}</td><td class="num">${TP.pct((100 * t.wins) / t.battles)}</td><td class="num">${TP.n0(t.damage / t.battles)}</td><td class="num">${TP.n2(t.frags / t.battles)}</td><td class="num">${TP.pct((100 * t.survived) / t.battles)}</td></tr>`).join('')}</tbody></table></div></section>`;
@@ -144,7 +161,8 @@
   };
   // derived sort keys of the tank table
   TP.stats = ((orig) => (g) => { const s = orig(g); if (s && !s._d) { s.tanks.forEach((t) => { t.wr = (100 * t.wins) / t.battles; t.dmg = t.damage / t.battles; t.frags_pb = t.frags / t.battles; t.surv = (100 * t.survived) / t.battles; }); s._d = 1; } return s; })(TP.stats);
-  TP.bar('a', 'Player Dashboard · статистика й динаміка на першому плані');
+  if (playerCenter) TP.bar('d', 'TankPulse Player Center');
+  else TP.bar('a', 'Player Dashboard · статистика й динаміка на першому плані');
   TP.run({ render });
   window.addEventListener('hashchange', render);
   render();
