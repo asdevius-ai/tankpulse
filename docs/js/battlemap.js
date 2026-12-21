@@ -4,7 +4,7 @@
 // boundingBox, which the minimap image (img/maps/<map>.webp) covers exactly. Tanks are
 // drawn with the in-game class markers; the map zooms (wheel, pinch, buttons) and pans.
 // Beside it, the battle's timeline follows the replay.
-import { esc, icon, tierRoman } from './ui.js?v=mxxh8jg5';
+import { esc, icon, tierRoman } from './ui.js?v=mxxhqqqy';
 
 const VIEW = 1000; // SVG user units across the map
 const ALLY = '#5bd08a';

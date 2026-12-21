@@ -255,6 +255,8 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 }
 @media (prefers-reduced-motion: reduce) {
   .me-view *, .me-view *::before, .me-view *::after { animation: none !important; transition: none !important; }
+  /* Without the animation the fill keeps its base width of 0, so it is set to its final value here. */
+  .me-view .bar i { width: var(--w); }
 }
 
 /* Single-column grids must not grow to their widest child (tables and charts scroll inside their own box). */

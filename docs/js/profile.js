@@ -1,11 +1,11 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { call, viewAccount } from './auth.js?v=mxxh8jg5';
-import { CONFIG } from './config.js?v=mxxh8jg5';
-import { rollingWn8, summarize } from './wn8.js?v=mxxh8jg5';
+import { call, viewAccount } from './auth.js?v=mxxhqqqy';
+import { CONFIG } from './config.js?v=mxxhqqqy';
+import { rollingWn8, summarize } from './wn8.js?v=mxxhqqqy';
 import {
   accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=mxxh8jg5';
+} from './ui.js?v=mxxhqqqy';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -108,7 +108,7 @@ const KPI = [
   ['WN8 за період', (r) => r.wn8, (v) => wn8Html(v, '', 'sm'), 0, ''],
   ['Сер. досвід', (r) => per(r.xp, r.battles), fmt0, 0, '', '0'],
 ];
-const number = [new Intl.NumberFormat('uk-UA'), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })];
+const number = [new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 0 }),new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })];
 
 function delta(current, previous, digits, unit) {
   if (current == null || previous == null) return '';
@@ -163,8 +163,8 @@ function drawCharts(panel, rows, expected, from, to) {
     <div class="me-daily-axis"><span>${dayShort.format(first * 1000)}</span><span>${dayShort.format(last * 1000)}</span></div>`;
 }
 
-function recentRows(items, state) {
-  return items.map((b, i) => `<a class="me-rb-row" ${idx(i)} href="${route('battles')}">
+function recentRows(items, state, game) {
+  return items.map((b, i) => `<a class="me-rb-row" ${idx(i)} href="${route('battles', game)}">
     <span class="me-rb-t">${dayShortLocal.format(b.ts * 1000)} ${timeShort.format(b.ts * 1000)}</span>${tankHtml(state.veh, b.tank_id, false)}
     <span class="me-rb-r">${resultHtml(b)}</span><span class="num"><span class="sr-only">Шкода </span>${fmt0(b.damage)}</span>
     ${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</a>`).join('');
@@ -288,7 +288,7 @@ async function statistics(panel, game, state, section, signal) {
   drawRange();
   const latest = panel.querySelector('[data-latest]');
   await Promise.all([load(), latest && api('battles', { game: id, limit: 8 }, signal).then(({ items }) => {
-    latest.innerHTML = recentRows(items, state) || empty('list', 'Боїв немає', 'Записаних боїв ще немає.');
+    latest.innerHTML = recentRows(items, state, id) || empty('list', 'Боїв немає', 'Записаних боїв ще немає.');
   }).catch(() => { latest.textContent = 'Не вдалося завантажити останні бої.'; })]);
 }
 

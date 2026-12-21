@@ -142,3 +142,62 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
     await expect(modal).toHaveCount(0);
   }
 });
+
+// Review follow-up (Phase 05): deltas of whole-number metrics have no fractions, fractional ones keep them.
+test('period deltas round whole-number metrics and keep fractions where they matter', async ({ app, seed, open }) => {
+  const a = await open(await seed({ google: 'g-delta', games: [990] }));
+  const now = Math.floor(Date.now() / 1000);
+  for (let i = 0; i < 4; i++) {
+    const current = now - 3600 - i * 60;
+    addRecord(app, 990, current);
+    app.db.prepare('UPDATE records SET damage=?, frags=? WHERE account_id=990 AND ts=?').run(i === 0 ? 503 : 500, i === 0 ? 1 : 0, current);
+    const previous = now - 45 * 86400 - i * 60;
+    addRecord(app, 990, previous);
+    app.db.prepare('UPDATE records SET damage=1750, xp=? WHERE account_id=990 AND ts=?').run(i === 0 ? 301 : 300, previous);
+  }
+  await a.page.goto('/#/me/stats/990');
+  const delta = (label) => a.page.locator('.me-kpi', { hasText: label }).locator('.dl');
+  // Average damage 500.75 against 1750: the change is -1249.25, shown as a whole number.
+  await expect(delta('Сер. шкода')).toHaveText(/^▼ 1\s249$/);
+  // Average experience 100 against 300.25: -200.25, whole number as well.
+  await expect(delta('Сер. досвід')).toHaveText(/^▼ 200$/);
+  // WN8 changes by thousands of points, never with a decimal comma.
+  await expect(delta('WN8 за період')).toHaveText(/^[▲▼] [\d\s]+$/);
+  // Frags per battle keep two decimals: 0.25 against 0.
+  await expect(delta('Фраги / бій')).toHaveText('▲ 0,25');
+  await expect(delta('Бої')).toHaveText('±0');
+});
+
+test('recent battles link to the history of the selected, non-primary game', async ({ app, seed, open }) => {
+  const a = await open(await seed({ google: 'g-recent', games: [990, 991] }));
+  for (let i = 0; i < 3; i++) addRecord(app, 990, Math.floor(Date.now() / 1000) - 900 - i * 60);
+  for (let i = 0; i < 2; i++) addRecord(app, 991, Math.floor(Date.now() / 1000) - 1900 - i * 60);
+  await a.page.goto('/#/me/overview/991');
+  const row = a.page.locator('.me-rb-row:not(.me-rb-head)').first();
+  await expect(row).toHaveAttribute('href', '#/me/battles/991');
+  await row.click();
+  await expect(a.page).toHaveURL(/#\/me\/battles\/991$/);
+  await expect(a.page.getByRole('navigation', { name: 'Статистика акаунта' }).getByRole('link', { name: /P991/ })).toHaveAttribute('aria-current', 'true');
+  await expect(a.page.locator('.me-battle')).toHaveCount(2);
+});
+
+test('WN8 progress bar is filled when animations are reduced', async ({ app, seed, open }) => {
+  const a = await open(await seed({ google: 'g-motion', games: [990] }));
+  for (let i = 0; i < 6; i++) addRecord(app, 990, Math.floor(Date.now() / 1000) - 900 - i * 86400);
+  const width = async () => a.page.evaluate(() => {
+    const fill = document.querySelector('.me-hero .bar i');
+    if (!fill) return { fill: 0, track: 0, share: 0 };
+    return { fill: fill.getBoundingClientRect().width, track: fill.parentElement.getBoundingClientRect().width, share: parseFloat(fill.style.getPropertyValue('--w')) };
+  });
+  await a.page.emulateMedia({ reducedMotion: 'reduce' });
+  await a.page.goto('/#/me/overview/990');
+  await expect(a.page.locator('.me-hero .bar i')).toBeAttached();
+  const reduced = await width();
+  expect(reduced.share).toBeGreaterThan(0);
+  expect(reduced.fill).toBeGreaterThan(0);
+  expect(Math.abs(reduced.fill - reduced.track * reduced.share / 100)).toBeLessThan(1);
+  // The same fill with motion allowed ends at the same width.
+  await a.page.emulateMedia({ reducedMotion: 'no-preference' });
+  await a.page.reload();
+  await expect.poll(async () => Math.abs((await width()).fill - reduced.fill)).toBeLessThan(1);
+});
