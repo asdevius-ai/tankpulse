@@ -1,5 +1,9 @@
 # Передача роботи
 
+Claude Code · Phase 05 · IN_PROGRESS · codex/tankpulse-foundation · база 2597c38
+05.0 аудит і планування COMPLETED 2026-12-21 (власник погодив рекомендації 1–5 з уточненнями, ADR-014–016, [план](project-docs/PHASE05_PLAN.md)). Checkpoint commit і push виконано за дозволом власника. Зараз 05.1 — інфраструктура Playwright E2E: @playwright/test 1.65.2 exact, Chromium, e2e/, локальний HTTPS-сервер, mock Google/WG/Resend, захист від production на всіх рівнях, CI-job. Після 05.1 звіт і зупинка, 05.2 лише за окремою командою. Не змінювати production, не робити merge. Відкрите перед 05.3 — політика legacy-історії (ADR-015, PROPOSED).
+
+
 Claude Code · Phase 04 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · база a032a2f
 Мета — керування ігровими акаунтами, захист POST /battle для прив’язаних акаунтів, приватність після від’єднання, перевірка на ізольованому staging. Власник погодив завершення Phase 04 (88/88 автотестів, ручні перевірки на staging). Завершення не є дозволом на production deployment. Phase 05 не починати до окремої команди.
 
