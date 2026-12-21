@@ -11,3 +11,8 @@ __pycache__/
 # BattleSync mod build output
 mod/dist/
 *.pyc
+
+# Playwright E2E output (traces may hold synthetic cookies; never commit)
+e2e-results/
+test-results/
+playwright-report/

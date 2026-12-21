@@ -4,7 +4,7 @@ Phase 04 · COMPLETED 2026-12-21 за остаточним погодження�
 
 [Архітектура](project-docs/USER_SYSTEM_ARCHITECTURE.md) · [БД](project-docs/USER_SYSTEM_DATABASE.md) · [Міграція](project-docs/USER_SYSTEM_MIGRATION.md)
 
-ADR-013 ACCEPTED 2026-12-21: з Phase 05 спершу Playwright E2E і новий порядок завершення фаз. Phase 05 IN_PROGRESS: 05.0 (аудит і план, ADR-014–016) COMPLETED, 05.1 (Playwright-інфраструктура) виконується. ADR-008 ACCEPTED. Один origin перевірено на ізольованому staging. Production незмінний. Початкове значення раніше невизначених категорій — Private.
+ADR-013 ACCEPTED 2026-12-21: з Phase 05 спершу Playwright E2E і новий порядок завершення фаз. Phase 05 IN_PROGRESS: 05.0 (аудит і план, ADR-014–016) COMPLETED, 05.1 (Playwright-інфраструктура) IN_REVIEW, 05.2 за окремою командою. ADR-008 ACCEPTED. Один origin перевірено на ізольованому staging. Production незмінний. Початкове значення раніше невизначених категорій — Private.
 
 Статуси — PLANNED, IN_PROGRESS, BLOCKED, IN_REVIEW, COMPLETED. Деталі й ризики відкриваються за номером. [Передача](HANDOFF.md) · [Рішення](DECISIONS.md) · [Перевірки](project-docs/TESTING.md).
 

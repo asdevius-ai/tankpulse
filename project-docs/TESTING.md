@@ -22,6 +22,36 @@
 
 Частку автоматизації (ціль 90–95% технічно автоматизованих перевірок) не заявляти без вимірювання, наприклад за переліком перевірок фази з позначкою «авто» чи «вручну».
 
+## Phase 05.1 — Playwright E2E
+
+Статус — IN_REVIEW 2026-12-21. CONFIRMED локально на Windows, Node 26.15.0: `npm test` 88/88, `npm run test:e2e` 9/9 тричі поспіль без повторів, `npm audit` 0 вразливостей. CI для e2e.yml — див. HANDOFF.
+
+Команди:
+
+Команда | Дія
+---|---
+npm test, npm run test:unit | node --test tests/*.test.mjs, без залежностей і браузера
+npm run test:e2e | Playwright, Chromium
+npm run test:all | обидва по черзі
+npm ci && npx playwright install chromium | одноразова підготовка
+
+Версії (exact, package-lock.json): @playwright/test 1.65.2 (playwright-core приходить транзитивно, окремо не додавався), selfsigned 5.5.0 для одноразового сертифіката localhost (уже використовувався в session-origins.mjs без декларації). Chromium 158. Перевірено 2026-12-21: версії в npm, release notes 1.65–1.66 (breaking-зміни нас не зачіпають), 1.65.2 вийшла 2026-12-01, `npm audit` — 0.
+
+Середовище: [server.mjs](../e2e/support/server.mjs) запускається у процесі Playwright-воркера: HTTPS на localhost із випадковим портом, статика docs/ з підмінним config.js (API_BASE = origin), справжній Worker (worker.fetch) на node:sqlite із міграціями 0001–0004 і fixture. Нова база, порожня пошта й нові mock-провайдери на кожен тест, окремий сервер на воркер. Seed або control-маршрутів немає, тести звертаються до db і mail напряму. Origin, CSRF і Secure-cookie працюють без підміни протоколу. AUTH_SECRET випадковий на запуск, секретів CI не потрібно.
+
+Захист від production, чотири рівні:
+
+1. Frontend — config.js відповідає лише самому origin, WG_API вимкнений.
+2. Worker harness — глобальний fetch процесу пропускає лише три хости mock-провайдерів, решта кидає помилку й фіксується.
+3. Mock — харнес тестів відхиляє невідомі шляхи.
+4. Браузер — `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost` (незалежно від Playwright) плюс context.route, що перериває чужі origin.
+
+Негативні тести [isolation.spec.mjs](../e2e/isolation.spec.mjs): production Worker, GitHub Pages, WG EU і COM, poliroid.me і довільний origin недосяжні з браузера (з маршрутизацією й без неї) і з Worker-процесу, протокол http і підроблений хост провайдера відхилено, config.js не містить production-адрес. Smoke [smoke.spec.mjs](../e2e/smoke.spec.mjs): сторінка без помилок і зовнішніх запитів, реєстрація поштою з реальним PBKDF2 у браузері, cookie Secure HttpOnly SameSite=Lax, вихід, два незалежні контексти, чиста база на тест. Обмеження: mock не доводить реальної інтеграції, мережевий сокет Node-процесу окремо не блокується (захист — глобальний fetch і відсутність залежностей, що відкривають власні з’єднання).
+
+Артефакти: screenshot і trace лише при помилці, відео вимкнено, retries 0, звіт HTML у e2e-results/ (в .gitignore). CI [e2e.yml](../.github/workflows/e2e.yml) — окремий job, permissions: contents read, без секретів, артефакти лише при failure, retention 3 дні. Trace зберігає cookies і тіла запитів синтетичних користувачів; безпека трасувань тримається на відсутності реальних секретів і даних, а не на редагуванні.
+
+Не охоплено 05.1: регресійні сценарії фаз 02–04 (05.2), Google і WG-редиректи в браузері через page.route (05.2), мобільний проєкт і інші браузери, Miniflare/workerd-тести лишаються окремим скриптом [user-races.mjs](../tests/user-races.mjs).
+
 ## Phase 04
 
 Phase 04 · COMPLETED 2026-12-21, ручну перевірку власником на staging пройдено, власник погодив завершення. CONFIRMED локально — node --test tests/*.test.mjs 88/88 на Node 26.15.0, також із TEST_USER_CORE=1. Python 2.7 test_offline, test_sender, test_core_stub — успішно. Miniflare user-races з гонками Phase 04 — успішно тричі поспіль. wrangler d1 migrations apply 0001–0004 на порожньому --persist-to — успішно.
