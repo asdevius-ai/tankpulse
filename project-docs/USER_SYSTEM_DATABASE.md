@@ -29,7 +29,7 @@ mod_match | mod_id, api_id без оголошеного PK
 ---|---|---
 users | id T PK, public_id T, status T, created_at, updated_at, version | UNIQUE(public_id), status з pending, active, suspended, deleting. version для умовних змін
 auth_identities | id T PK, user_id T FK users.id, provider T, namespace T, subject T, verified_at, created_at, disabled_at?, password_hash T? | UNIQUE(provider,namespace,subject), індекс (user_id,disabled_at). CHECK допустимих провайдерів і формату, хеш потрібен лише для email
-game_accounts | id T PK, user_id T FK users.id, region T, account_id, slot, is_primary=0, tracked_account_id? FK players.account_id, verified_at, created_at | UNIQUE(region,account_id), UNIQUE(user_id,slot), UNIQUE(tracked_account_id), частковий UNIQUE(user_id) для is_primary=1
+game_accounts | id T PK, user_id T FK users.id, region T, account_id, slot, is_primary=0, tracked_account_id FK players.account_id, verified_at, created_at | UNIQUE(region,account_id), UNIQUE(user_id,slot), UNIQUE(tracked_account_id), частковий UNIQUE(user_id) для is_primary=1
 sessions | id_hash T PK, user_id T FK users.id, issued_at, last_seen_at, expires_at, revoked_at? | (user_id,revoked_at), (expires_at), expires_at більше issued_at
 auth_attempts | id_hash T PK, user_id T? FK users.id, purpose T, provider T, browser_hash T, nonce_hash T?, expires_at, used_at? | (expires_at), одноразове погашення, для link потрібен user_id
 audit_logs | id T PK, actor_id T? FK users.id, action T, target_ref T?, outcome T, created_at | (actor_id,created_at), (created_at), знеособити перед видаленням
@@ -38,8 +38,8 @@ audit_logs | id T PK, actor_id T? FK users.id, action T, target_ref T?, outcome 
 
 ### Власність та конкурентність
 
-1. CHECK slot IN (1,2), is_primary IN (0,1), account_id > 0, region з дозволеного списку (спочатку eu). Не покладатися на типізацію вводу SQLite, перевіряти цілі числа й безпечний діапазон JS. Заповнений tracked_account_id дозволений лише для eu і дорівнює account_id. Якщо players відсутній, лишити NULL до звірки. Нові регіони потребують окремої стратегії ключів статистики.
-2. У [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) помилка операції скасовує пакет. В одному пакеті виконати перевірку й погашення спроби, перевірку власника обох ключів, створення за потреби, вибір вільного слота, прив’язку й аудит. Для WG перевіряти також канонічний ключ іншої таблиці при кожній зміні. Не використовувати replace або перезапис власника. Два паралельні запити на один ключ серіалізуються записом і UNIQUE.
+1. CHECK slot IN (1,2), is_primary IN (0,1), account_id > 0, region з дозволеного списку (спочатку eu). Не покладатися на типізацію вводу SQLite, перевіряти цілі числа й безпечний діапазон JS. Заповнений tracked_account_id дозволений лише для eu і дорівнює account_id. Для підтвердженої EU-прив’язки потрібен наявний або створений у пакеті players. Нові регіони потребують окремої стратегії ключів статистики.
+2. У [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) помилка операції скасовує пакет. В одному пакеті виконати перевірку й погашення спроби, перевірку власника обох ключів, створення за потреби, вибір вільного слота, активацію трекера, прив’язку й аудит. Для WG перевіряти також канонічний ключ іншої таблиці при кожній зміні. Не використовувати replace або перезапис власника. Два паралельні запити на один ключ серіалізуються записом і UNIQUE.
 3. Нуль змінених рядків не є помилкою SQL. Запропонований захист для умовних дій — одразу після умовного запису вставляти в службову таблицю batch_guards(request_id T PK, ok INTEGER NOT NULL CHECK ok=1) результат changes() для рівно одного очікуваного рядка й прибирати запис у тому ж пакеті. Перевірити семантику changes() між statements на реальній тестовій D1 до використання. Альтернатива — тригери з RAISE(ABORT) на порушення інваріанта. Без перевіреної атомарності не випускати. Зовнішній виклик провайдера виконати до пакета.
 4. Перемикання primary у пакеті спершу знімає стару позначку, потім умовно встановлює нову лише власнику із захистом від порожнього результату. Нуль основних допустимий. Для видалення identity перевіряти інший дієвий вхід у самій операції включно з disabled_at і станом користувача. Тестувати два одночасні видалення. Від’єднання не видаляє players. Після конфлікту перечитати авторитетний стан, повтор того самого наміру не створює дубль, інший власник отримує нейтральну відмову.
 
@@ -52,7 +52,7 @@ erDiagram
   USERS ||--o{ SESSIONS : opens
   USERS o|--o{ AUTH_ATTEMPTS : initiates
   USERS o|--o{ AUDIT_LOGS : acts
-  PLAYERS o|--o| GAME_ACCOUNTS : maps
+  PLAYERS ||--o| GAME_ACCOUNTS : maps
   PLAYERS ||..o{ RECORDS : tracks
   PLAYERS ||..o{ TANK_SNAPSHOTS : snapshots
   PLAYERS ||..o{ MOD_BATTLES : receives
@@ -64,4 +64,12 @@ erDiagram
 
 Профіль 1:1 за user_id. Для друзів унікальна впорядкована пара, для блокувань напрямлена. Для сповіщень індекс (recipient_id,read_at,created_at,id), для нагород і платежів унікальний ключ джерела події. Ролі та права через таблиці зв’язків. Деталі у [специфікації](USER_SYSTEM_ARCHITECTURE.md).
 
-OPEN QUESTION — чи дозволяти акаунти без відстеження, які регіони підтримувати та коли звільняти зовнішній ключ після видалення? UNKNOWN — підтримка обраного механізму умовних пакетів у цільовому середовищі.
+## EU та сумісність із players
+
+ACCEPTED за ADR-004–006. У [схемі](../worker/schema.sql) players.account_id — єдиний числовий PK без region. [wg.js](../worker/src/wg.js) за замовчуванням працює з EU. Модель сумісна з EU після перевірки походження рядків. Не можна додати гравця з тим самим числом в іншому регіоні без [міграції ключів](USER_SYSTEM_MIGRATION.md). UNIQUE(region,account_id) потрібен вже у 02. UNIQUE(user_id,slot) не включає region, тому обидва слоти спільні навіть після розширення. Інші регіони наразі відхиляти.
+
+PROPOSED — у пакеті нової прив’язки перевірити власника та слот, виконати upsert players за підтвердженим ключем EU з active=1. Для нового рядка взяти перевірені nickname й added_at, залишити random_battles NULL до першого poll. Для наявного змінити лише стан збору, зберегти знімки, pending, лічильники й історію. При помилці відкотити весь пакет. Повтор завершеної прив’язки повертає наявний результат до upsert. Пауза й відновлення змінюють active за ключем із перевіркою власника. Узгодити адміністративні зміни зі станом паузи. active не є дозволом читання.
+
+PROPOSED — зберігати окремі налаштування профілю за user_id і статистики за стабільним ключем гравця, щоб unlink не обнуляв захист. На кожну пару об’єкт і категорія один запис, значення з Public, Friends Only, Private. Для opt-in і публікації статистики зберігати окремі підтвердження та відкликання з часом. Не виводити згоду з active. Не переносити згоду новому власнику. Строки зберігання окремі від цих записів. Див. [матрицю](USER_SYSTEM_ARCHITECTURE.md).
+
+OPEN QUESTION — коли звільняти зовнішній ключ після видалення, як обробляти приріст лічильників за час паузи? UNKNOWN — семантика умовних пакетів D1.
