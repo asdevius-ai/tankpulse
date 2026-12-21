@@ -75,12 +75,15 @@ try {
     assert.deepEqual(await statuses(games.map((id) => call('/api/auth/games/primary', key(id), csrf))), [200, 200]);
     assert.equal((await primaries()).results.length, 1);
   }
-  // Pause and resume at once end in one consistent state, never half-paused.
+  // Pause and resume at once: whichever lands last wins, and a game that is not paused
+  // afterwards always restarts from a fresh baseline (resume never keeps an old counter).
   for (let i = 0; i < 3; i++) {
+    await DB.prepare('UPDATE players SET random_battles=5 WHERE account_id=?').bind(games[0]).run();
     await statuses([call('/api/auth/games/pause', key(games[0]), csrf), call('/api/auth/games/resume', key(games[0]), csrf)]);
-    const st = await DB.prepare(`SELECT s.paused_at, s.pause_reason, p.random_battles FROM player_state s
+    const st = await DB.prepare(`SELECT s.paused_at, p.random_battles FROM player_state s
       JOIN players p USING (account_id) WHERE account_id=?`).bind(games[0]).first();
-    assert.equal(st.paused_at === null, st.pause_reason === null);
+    assert.ok(st.paused_at !== null || st.random_battles === null, JSON.stringify(st));
+    await call('/api/auth/games/resume', key(games[0]), csrf);
   }
   await call('/api/auth/games/resume', key(games[0]), csrf);
 
@@ -97,14 +100,19 @@ try {
     .bind(games[1], tok).run();
   assert.equal(late.meta.changes, 0);
 
-  // Unlinking the primary while switching to it: one primary at the end, history kept.
-  await DB.prepare('DELETE FROM auth_identities WHERE user_id=? AND provider=\'wg\' AND wg_account_id=?').bind(owner, games[1]).run()
-    .catch(() => null);
+  // Unlinking the primary while switching to it: the unlink goes through, the other game
+  // becomes the only primary, history stays. The owner keeps a Google login, so the WG
+  // logins can go first, as the route requires.
+  await DB.prepare(`INSERT OR IGNORE INTO auth_identities(id,user_id,provider,namespace,subject,verified_at,created_at)
+    VALUES ('race-google', ?, 'google', 'https://accounts.google.com', 'race-owner', 1, 1)`).bind(owner).run();
+  await DB.prepare("DELETE FROM auth_identities WHERE user_id=? AND provider='wg'").bind(owner).run();
   await call('/api/auth/games/primary', key(games[1]), csrf);
+  assert.deepEqual((await primaries()).results.map((r) => r.account_id), [games[1]]);
   const both = await statuses([call('/api/auth/games/unlink', key(games[1]), csrf), call('/api/auth/games/primary', key(games[1]), csrf)]);
-  assert.ok(both[0] === 200 || both[0] === 409, JSON.stringify(both));
+  assert.equal(both[0], 200, JSON.stringify(both));
+  assert.ok([200, 404].includes(both[1]), JSON.stringify(both));
   const left = (await primaries()).results;
-  assert.equal(left.length, 1);
+  assert.deepEqual(left.map((r) => r.account_id), [games[0]]);
   assert.equal(await DB.prepare('SELECT count(*) n FROM players').first('n'), 2);
 
   // The poll guard: a pause that lands between the poll's read and its write rolls the
