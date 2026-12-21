@@ -3,7 +3,7 @@
 ## Phase 05 · Player Center, локальна перевірка
 
 - `node --test tests/*.test.mjs` — 114 перевірок.
-- `npx playwright test` — 66 перевірок на HTTPS-fixture з ізоляцією мережі, плюс знімки шести розділів і reauth у desktop та mobile.
+- `npx playwright test` — 69 перевірок на HTTPS-fixture з ізоляцією мережі, плюс знімки шести розділів і reauth у desktop та mobile.
 - `node e2e/scripts/scan-artifacts.mjs e2e-results` — чисто після завершення Playwright.
 - `node tests/user-races.mjs` — успішно на Miniflare 5.20261216.0/workerd, включно з конкурентним керуванням іграми, паузою, ключами й епохами.
 - `py -2.7 mod/tests/test_offline.py`, `py -2.7 mod/tests/test_sender.py`, `py -2.7 mod/tests/test_core_stub.py` — успішно.
@@ -22,6 +22,24 @@ CONFIRMED 2026-12-21. Після окремого погодження влас�
 - Під час першого експорту Wrangler вивів тимчасове підписане посилання у вивід команди. Для наступного експорту вивід перехоплено. Резерв і bookmark зберігаються локально.
 
 Наступне — приймання власником із реальним способом входу й повторною автентифікацією та звіркою наявної історії. Навантаження на реальній D1 і зовнішні авторизації у цих автоматизованих перевірках не вимірювались.
+
+## Phase 05 · завершення
+
+CONFIRMED 2026-12-21, Windows, Node 26.15.0, Playwright 1.65.2, лише синтетичні дані. Незалежне рев'ю діапазону 648ca2f..1a242a5 (APPROVED WITH MINOR ISSUES) знайшло три некритичні дефекти, усунені комітом ca48005. Для кожного додано E2E у [profile.spec.mjs](../e2e/profile.spec.mjs), перевірено, що на коді до виправлення тест червоний.
+
+- F1 — дельти шкоди, WN8 і досвіду показувались з трьома десятковими (`▼ 1 285,714`), бо `number[0]` у `profile.js` був `Intl.NumberFormat` без обмеження знаків. Тепер `maximumFractionDigits: 0` для цілих показників, дробові (фраги, засвіти на бій, п. п.) без змін. Тест «period deltas round whole-number metrics and keep fractions where they matter».
+- F2 — рядки «Останні бої» вели на `#/me/battles` без id гри, тож з Огляду другого акаунта відкривалась історія основного. Тепер `#/me/battles/<id>`. Тест «recent battles link to the history of the selected, non-primary game».
+- F3 — при `prefers-reduced-motion` правило `animation: none` лишало заливку прогрес-бару WN8 шириною 0, бо `grow … forwards` не виконувався. Тепер у reduced-блоці `width: var(--w)`. Тест «WN8 progress bar is filled when animations are reduced» порівнює ширину з режимом без обмеження руху.
+
+Перевірки після виправлень: `node --test tests/*.test.mjs` — 114/114, `npx playwright test` — 69/69 (було 66, додано три), `node e2e/scripts/scan-artifacts.mjs e2e-results` — чисто. Окремо рев'юер запускав одноразові проби на синтетичних даних: недовірені нік, ім'я й опис не виконуються на шести розділах, значення KPI збігаються з ручним підрахунком, горизонтального переповнення немає на 320–768 px, Tab-прохід має видимий focus. Проби в репозиторій не входять.
+
+Staging, CONFIRMED: Worker `tankpulse-phase02-staging` версії `df5dfd19-ed3d-4caf-a0f0-01d09d82b4f0` зі збірки ca48005, попередня `3d0bff8f`. Перед розгортанням звірено акаунт, D1 `01156683` за ім'ям і id, bindings і vars (STAGE_POLL, STAGE_BATTLESYNC вимкнені, cron немає). Збірні файли збігаються з `docs/` за SHA-256. Проби без ключа воріт: `/` 404, `/_stage` 200, `/api/me/profile` 404. Зміни лише статичні ресурси, Worker, міграції, D1 і production не змінювались.
+
+Не підтверджено автоматично: поведінку F1–F3 на живому staging (збережений локально ключ воріт воріт не проходить, сесію для акаунта власника агент не створював). Живу перевірку виконує власник: Огляд або Статистика з двома періодами, перехід з «Останні бої» другого акаунта, режим «Зменшити рух» ОС.
+
+Очищення staging D1 з дозволу власника: видалено 14 синтетичних записів `records` (id 9–22). Умови виконано: D1 звірено, рядки збіглися із seed-файлом приймання, тригерів на DELETE і зовнішніх ключів на `records` немає, резерв — bookmark `0000000e-0000000c-00005148-f24cf61ef1bfc36460851b5db128bafc` і SQL-експорт у `%LOCALAPPDATA%\TankPulse\phase02-01156683\phase05-cleanup`, видалення за точним переліком id і ознак (`changes=14`). Після: `quick_check` ok, `foreign_key_check` порожній, з 22 таблиць змінилась лише `records` (19 → 5, лишились реальні id 1, 2, 3, 5, 8).
+
+Обмеження: реальні WG, Google і BattleSync перевірені лише ручним прийманням власника та E2E-моками. Backlog — [PHASE05_BACKLOG](PHASE05_BACKLOG.md).
 
 ## Playwright E2E з Phase 05
 
