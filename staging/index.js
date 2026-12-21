@@ -1,4 +1,5 @@
 import { handleRequest } from '../worker/src/api.js';
+import { poll } from '../worker/src/poll.js';
 import { b64url, clientIp, cookieValue, hmac, now, safeEqual, setCookie } from '../worker/src/auth/common.js';
 import { audit, hit } from '../worker/src/auth/guard.js';
 
@@ -9,6 +10,22 @@ const GATE = '__Host-tankpulse-stage';
 const GATE_TTL = 7 * 86400;
 const AUTH_VARS = ['USER_CORE', 'AUTH_SESSIONS', 'APP_ORIGIN', 'AUTH_SECRET', 'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET', 'WG_APPLICATION_ID', 'RESEND_API_KEY', 'EMAIL_FROM', 'EMAIL_ALLOWLIST'];
+
+// Phase 04 (ADR-012): real WG polling only for the accounts the owner allowed (secret
+// STAGE_POLL_ACCOUNTS, at most two), only while STAGE_POLL_UNTIL is in the future. Cron is
+// opt-in at build time; a manual poll needs the X-Stage-Key header, never the cookie.
+const MAX_POLL_ACCOUNTS = 2;
+function pollEnv(env) {
+  const ids = String(env.STAGE_POLL_ACCOUNTS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (env.STAGE_POLL !== 'enabled' || !env.WG_APPLICATION_ID || ids.length > MAX_POLL_ACCOUNTS) return null;
+  return { DB: env.DB, USER_CORE: env.USER_CORE, WG_APP_ID: env.WG_APPLICATION_ID, POLL_ACCOUNTS: ids.join(',') };
+}
+const pollOpen = (env) => Number(env.STAGE_POLL_UNTIL) > now();
+
+// What the operator sees of a poll: counts only, no account IDs or nicknames.
+const pollReport = (s) => ({ at: s.at, players: s.players, active: s.active.length, skipped: s.skipped || 0,
+  subrequests: s.stats.subrequests, wg_calls: s.stats.wgCalls, retries: s.stats.retries,
+  errors: s.stats.errors.length, wall_ms: s.wall_ms });
 
 const configured = (env) => env.STAGE === 'phase02' && typeof env.STAGE_KEY === 'string' && env.STAGE_KEY.length >= 32;
 
@@ -65,6 +82,18 @@ async function route(request, env, ctx, probe) {
   if (pathname === '/_stage') return gate(request, env);
   if (!(await allowed(request, env))) return missing();
   if (pathname.startsWith('/_probe/')) return probe ? probe(request, env, pathname) : missing();
+  if (pathname === '/_poll') {
+    const penv = pollEnv(env);
+    if (request.method !== 'POST' || !request.headers.get('X-Stage-Key') || !penv) return missing();
+    return Response.json(pollReport(await poll(penv)));
+  }
+  // BattleSync on staging: the mod passes the gate with X-Stage-Key from its config and must
+  // carry a BattleSync token; there is no token-less legacy path here.
+  if (pathname === '/battle') {
+    if (request.method !== 'POST' || env.STAGE_BATTLESYNC !== 'enabled' || !request.headers.get('X-Stage-Key')
+      || !request.headers.get('Authorization')) return missing();
+    return handleRequest(request, { DB: env.DB, USER_CORE: env.USER_CORE }, ctx, {});
+  }
   if (pathname.startsWith('/api/auth/')) {
     const authEnv = { DB: env.DB };
     for (const name of AUTH_VARS) authEnv[name] = env[name];
@@ -81,6 +110,10 @@ async function route(request, env, ctx, probe) {
 
 export function staging(probe) {
   return {
+    async scheduled(event, env, ctx) {
+      const penv = pollEnv(env);
+      if (penv && pollOpen(env)) ctx.waitUntil(poll(penv, Math.floor(event.scheduledTime / 1000)));
+    },
     async fetch(request, env, ctx) {
       const result = await route(request, env, ctx, probe);
       const response = new Response(result.body, result);

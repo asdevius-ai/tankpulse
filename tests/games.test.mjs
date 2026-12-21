@@ -87,8 +87,11 @@ async function battle(env, body, token, headers = {}) {
 async function newToken(t, account) {
   const res = await act(t, 'tokens/create', key(account));
   assert.equal(res.status, 201);
-  return (await res.json()).token;
+  const { id, token } = await res.json();
+  tokenIds.set(token, id);
+  return token;
 }
+const tokenIds = new Map();
 
 const count = (t, sql, ...args) => t.db.prepare(sql).get(...args).n;
 
@@ -406,9 +409,10 @@ test('BattleSync: linked accounts need a live token of their owner, legacy accou
   const second = await newToken(t, A);
   const third = await act(t, 'tokens/create', key(A));
   assert.deepEqual([third.status, (await third.json()).error], [409, 'token_limit']);
-  const [first] = (await games(t))[0].tokens;
-  assert.equal((await act(t, 'tokens/revoke', { id: first.id })).status, 200);
-  assert.equal((await act(t, 'tokens/revoke', { id: first.id })).status, 404);
+  const first = tokenIds.get(token);
+  assert.deepEqual((await games(t))[0].tokens.map((x) => x.id).sort(), [first, tokenIds.get(second)].sort());
+  assert.equal((await act(t, 'tokens/revoke', { id: first })).status, 200);
+  assert.equal((await act(t, 'tokens/revoke', { id: first })).status, 404);
   await w.poll(NOW - 100);
   assert.equal((await battle(env, battleBody(A, 8), token)).status, 401);
   // Unlink deletes the remaining token: nothing can be written for the account afterwards.
@@ -457,4 +461,53 @@ test('migration 0004 on a copy with Phase 03 data: tracker rows unchanged, prima
   const triggers = DB.raw.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' ORDER BY name").all().map((r) => r.name);
   assert.ok(!triggers.includes('activate_tracker'));
   for (const name of ['link_game', 'unlink_game', 'keep_primary', 'battlesync_token_limit']) assert.ok(triggers.includes(name), name);
+});
+
+test('staging: polling only for allowed accounts, header-only manual poll, bounded cron, gated BattleSync', async () => {
+  const { default: stagingWorker } = await import('../staging/index.js');
+  const t = await setup();
+  const w = world(t);
+  w.add(A);
+  w.add(1, 4);
+  assert.equal(await wgAs(t, A), 'registered');
+  const key = 'k'.repeat(72);
+  const base = { ...t.env, STAGE: 'phase02', STAGE_KEY: key, ASSETS: { fetch: async () => new Response('site') } };
+  const go = (env, path, init = {}) => stagingWorker.fetch(new Request(origin + path, init), env, {});
+  const manual = (env, headers = { 'X-Stage-Key': key }) => go(env, '/_poll', { method: 'POST', headers });
+  // Off unless enabled; never with the cookie alone; never with more than two accounts.
+  assert.equal((await manual(base)).status, 404);
+  const on = { ...base, STAGE_POLL: 'enabled', STAGE_POLL_ACCOUNTS: String(A) };
+  assert.equal((await manual(on, {})).status, 404);
+  assert.equal((await manual({ ...on, STAGE_POLL_ACCOUNTS: `${A},2,3` })).status, 404);
+  w.calls.length = 0;
+  const res = await manual(on);
+  assert.equal(res.status, 200);
+  const report = await res.json();
+  assert.equal(report.players, 1);
+  assert.ok(!JSON.stringify(report).includes(String(A)));
+  // The fixture's synthetic player 1 is tracked but not allowed: WG is never asked about it.
+  assert.ok(w.calls.length > 0 && w.calls.every((c) => c.endsWith(':' + A)), JSON.stringify(w.calls));
+  // An empty allowlist fails closed.
+  w.calls.length = 0;
+  assert.equal((await manual({ ...on, STAGE_POLL_ACCOUNTS: '' })).status, 200);
+  assert.deepEqual(w.calls, []);
+  // Cron polls only before STAGE_POLL_UNTIL.
+  const waits = [];
+  const ctx = { waitUntil: (p) => waits.push(p) };
+  await stagingWorker.scheduled({ scheduledTime: Date.now() }, { ...on, STAGE_POLL_UNTIL: String(NOW - 1) }, ctx);
+  assert.equal(waits.length, 0);
+  await stagingWorker.scheduled({ scheduledTime: Date.now() }, { ...on, STAGE_POLL_UNTIL: String(NOW + 600) }, ctx);
+  assert.equal(waits.length, 1);
+  await Promise.all(waits);
+  // BattleSync needs the gate header, the switch and a token; no token-less path.
+  const bs = { ...on, STAGE_BATTLESYNC: 'enabled' };
+  const post = (env, headers) => go(env, '/battle', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(battleBody(A, 50)) });
+  const token = await newToken(t, A);
+  assert.equal((await post(bs, { Authorization: 'Bearer ' + token })).status, 404);
+  assert.equal((await post(bs, { 'X-Stage-Key': key })).status, 404);
+  assert.equal((await post(base, { 'X-Stage-Key': key, Authorization: 'Bearer ' + token })).status, 404);
+  const accepted = await post(bs, { 'X-Stage-Key': key, Authorization: 'Bearer ' + token });
+  assert.equal(accepted.status, 200);
+  assert.equal((await post(bs, { 'X-Stage-Key': key, Authorization: 'Bearer bs1_' + 'y'.repeat(43) })).status, 401);
 });
