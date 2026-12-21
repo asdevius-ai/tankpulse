@@ -41,6 +41,10 @@ Staging, CONFIRMED: Worker `tankpulse-phase02-staging` версії `df5dfd19-ed
 
 Обмеження: реальні WG, Google і BattleSync перевірені лише ручним прийманням власника та E2E-моками. Backlog — [PHASE05_BACKLOG](PHASE05_BACKLOG.md).
 
+## Phase 05.5 — інтеграція origin/main
+
+Результати, CONFIRMED: `node --test tests/*.test.mjs` 114/114, `npx playwright test` 75/75 (69 попередніх і 6 нових у `e2e/battle-page.spec.mjs`: WN8 гравців, 404 `/api/aggregate`, відповідь без `players`, 404 запису напарника, ворожі рядки в іменах і `account_id`, вузька ширина), `node e2e/scripts/scan-artifacts.mjs e2e-results` чисто. Два з нових тестів червоні на коді до виправлень. Staging: Worker d7d19fda-1411-4c11-9a06-bcab5a5022a8 зі збірки c84e184, відкат df5dfd19-ed3d-4caf-a0f0-01d09d82b4f0, SHA-256 збірних файлів збігаються з `docs/`, міграцій немає, D1 не змінювалась. Ручне приймання: F2 PASSED ON LIVE DATA, F1 і F3 NOT TESTABLE ON LIVE DATA (прийняті за E2E), профіль, сторінка танка, 404 сторінки бою й вузька ширина без помилок JS. Не перевірено: сторінка бою з реальним записом, журнал Worker, зображення WG на staging. Деталі — [PHASE05_5_INTEGRATION](PHASE05_5_INTEGRATION.md).
+
 ## Playwright E2E з Phase 05
 
 Статус — ADR-013 ACCEPTED, інфраструктуру 05.1 розроблено (див. «Phase 05.1» нижче). Список нижче — вимоги. Погоджено 2026-12-21: @playwright/test 1.65.2 точно, Chromium, e2e/, окремий CI-job, локальний HTTPS, синтетичні дані, артефакти лише при помилках на 3 дні, Miniflare/workerd-тести лишаються для того, що node:sqlite не відтворює.

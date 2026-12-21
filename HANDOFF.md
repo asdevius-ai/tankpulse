@@ -2,8 +2,16 @@
 
 ## Поточна сесія
 
-Claude Code · Phase 05.5 · IN_PROGRESS, очікує фінального приймання · гілка `integration/phase05-main` (від 742d781) · інтеграційний коміт fe54a33 · мета — злити `origin/main` (1e9e2e1) перед Phase 06. Локальний `main` переведено fast-forward до origin/main. Результат, перевірки й процедури — [PHASE05_5_INTEGRATION](project-docs/PHASE05_5_INTEGRATION.md): Node 114/114, Playwright 75/75 (6 нових тестів сторінки бою), сканер чистий, worker/mod/схема/міграції/workflows без змін. Робоча гілка `codex/tankpulse-foundation` не змінювалась (742d781), push не робився.
-Staging: збірку c84e184 розгорнуто, Worker версії d7d19fda-1411-4c11-9a06-bcab5a5022a8 (відкат df5dfd19-ed3d-4caf-a0f0-01d09d82b4f0), ручне приймання пройдено (F2 PASSED, F1 і F3 NOT TESTABLE ON LIVE DATA, прийняті за E2E). Наступна дія: остаточне підтвердження власником, потім fast-forward робочої гілки до fe54a33 (якщо її HEAD не змінився) і окремий дозвіл на push. Phase 05.5 не завершена, Phase 06 не починати.
+Claude Code · Phase 05.5 · COMPLETED 2026-12-21 · codex/tankpulse-foundation · інтеграційний merge fe54a33, фінальний коміт див. git log. Власник прийняв інтеграцію на staging з усіма обмеженнями й дозволив завершення.
+Зроблено: `origin/main` (1e9e2e1) злито в Phase 05 (конфлікти були лише кеш-штампами), додано hardening сторінки бою й 6 E2E, розгорнуто на staging (Worker d7d19fda-1411-4c11-9a06-bcab5a5022a8 зі збірки c84e184, відкат df5dfd19-ed3d-4caf-a0f0-01d09d82b4f0), робочу гілку переведено fast-forward. Node 114/114, Playwright 75/75. F2 PASSED ON LIVE DATA, F1 і F3 NOT TESTABLE ON LIVE DATA (прийняті за E2E). Не перевірено: сторінка бою з реальним записом, журнал Worker. Деталі — [PHASE05_5_INTEGRATION](project-docs/PHASE05_5_INTEGRATION.md). Production, D1, міграції й секрети не змінювались. Гілку `integration/phase05-main` збережено, не видаляти без дозволу.
+
+### Наступна сесія: Phase 06 — система друзів (планування, без реалізації)
+
+Після команди «продовжуй» починати планування Phase 06 без повторного аудиту Phase 00–05.
+- Опис і критерій — [roadmap Phase 06](project-docs/USER_SYSTEM_ROADMAP.md#phase-06): пошук гравців і користувачів, заявки, прийняття, відмова, скасування, видалення друзів, блокування, запрошення незареєстрованих. Залежності 03–05 виконано. Ризик — спам і обхід приватності.
+- Що вже є й не перевіряти заново: User/AuthIdentity/GameAccount (міграції 0001–0006), приватний профіль `#/me/*`, API [ME_API](project-docs/ME_API.md), епохи володіння [EPOCHS_0005](project-docs/EPOCHS_0005.md), приватність старих API (`ownedAccount`, ADR-006/008/015). Публічні URL і чужі профілі в Phase 05 не реалізовані: це частина Phase 06–07, спершу рішення щодо моделі (handle, публічний ідентифікатор) і восьми категорій приватності ADR-006 для чужих глядачів.
+- Перед кодом: рішення власника за ADR-013/017 (checkpoint), план міграції 0007 і Playwright-сценарії. Міграцій у цій сесії не створювати.
+- Відкриті пункти: [PHASE05_BACKLOG](project-docs/PHASE05_BACKLOG.md) (B7, B9–B14). Перед merge у `main` — планова синхронізація `origin/main` (бот-дані). Production і push у `main` лише за окремим дозволом.
 
 ---
 
