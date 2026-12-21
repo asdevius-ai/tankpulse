@@ -82,7 +82,7 @@ erDiagram
 
 ### Майбутні модулі та відкриті питання
 
-Профіль 1:1 за user_id. Для друзів унікальна впорядкована пара, для блокувань напрямлена. [ADR-018](../DECISIONS.md#adr-018) уточнює це так: одна таблиця `friendships` зі станом pending/accepted/declined замість окремих FriendRequests і Friendship, `user_blocks` і `user_social_settings`. Міграція 0007 PROPOSED, ще не створена. Для сповіщень індекс (recipient_id,read_at,created_at,id), для нагород і платежів унікальний ключ джерела події. Ролі та права через таблиці зв’язків. Деталі у [специфікації](USER_SYSTEM_ARCHITECTURE.md).
+Профіль 1:1 за user_id. За [ADR-018](../DECISIONS.md#adr-018) одна таблиця `friendships` зберігає пару і стан `pending`, `accepted` або `declined`. `user_blocks` зберігає напрямлений блок, `user_social_settings` — налаштування пошуку, політику запитів та код. Схему [0007](../worker/migrations/0007_social.sql) перевірено локально. Для сповіщень заплановано індекс `(recipient_id, read_at, created_at, id)`, для нагород і платежів — унікальний ключ джерела події. Деталі у [специфікації](USER_SYSTEM_ARCHITECTURE.md).
 
 ## EU та сумісність із players
 

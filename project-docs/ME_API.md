@@ -2,6 +2,8 @@
 
 Приватний SPA-профіль `#/me/*` використовує ці маршрути. Код — [me.js](../worker/src/auth/me.js), видимість — [stats.js](../worker/src/stats.js), епохи — [EPOCHS_0005](EPOCHS_0005.md). Автоматизована перевірка staging виконана. Остаточне приймання Phase 05 очікує перевірки власником.
 
+Соціальні маршрути 06.1 документовано в [SOCIAL_API](SOCIAL_API.md). Вони відкривають граф друзів і соціальні картки. Категорії профілю з рівнем `friends` залишаються доступними для читання лише власнику до Phase 07.
+
 ## Загальні правила
 
 - Працює лише за `USER_CORE=enabled`, `AUTH_SESSIONS=enabled` і точного `APP_ORIGIN` (HTTPS, той самий origin, що й `/api/auth/*`). Інакше 404.
@@ -89,7 +91,7 @@
 
 ### GET /api/me/privacy · PATCH /api/me/privacy
 
-`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, `friends` для `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Зараз немає публічних маршрутів і графа друзів, тож налаштування лише зберігаються (Phase 06–07 перевірять їх на читанні).
+`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, `friends` для `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Збережені рівні застосовуватимуться до читання іншими профілями після відкриття відповідних маршрутів у Phase 07.
 
 ## Коди помилок
 

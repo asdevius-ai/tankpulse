@@ -84,7 +84,7 @@ B блокує A | `pending` (будь-хто), `accepted` | рядок пари
 B блокує A | `declined` | рядок зберігається з охолодженням, блок B→A створено | охолодження не обнуляється блоком
 Розблокування | блок B→A | блок видалено | зв'язок не відновлюється
 A надсилає B, а B заблокував A чи не приймає запити чи прихований чи переповнені вхідні B | — | без змін | однакова відповідь `request_unavailable` 409
-Профіль неактивний | будь-який | рядки збережено, у читаннях немає | повертається при `active`
+Профіль неактивний | будь-який | рядки збережено, у читаннях немає | відновлення `active` можливе, якщо всі списки залишаються в межах лімітів
 Остаточне видалення користувача (потоку немає) | будь-який | рядки видаляє `ON DELETE CASCADE` | вимога до майбутнього потоку
 
 Невідповідний стан для accept/decline/cancel дає `409 not_pending` з поточним `relation`, тож клієнт перемальовує екран.
@@ -123,64 +123,26 @@ Email, ідентичності, сесії, токени, `reauth`, внутр�
 
 Блокування й відхилення мовчазні (розділ 4): заблокований чи відхилений не отримує повідомлення, запит для нього дає ту саму відповідь `request_unavailable`, що й «не приймає», а пошук і код показують йому картку як будь-якому сторонньому.
 
-## 6. База даних (PROPOSED, міграція 0007, не створено)
+## 6. База даних (CONFIRMED локально)
 
 Міграція додає соціальні об'єкти до чинної схеми. `patchProfile` також оновлює `search_key` у тому ж пакеті.
 
-```sql
--- user_social_settings: одна на користувача, створюється тригером і бекфілом
-CREATE TABLE user_social_settings (
-  user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  discoverability TEXT NOT NULL DEFAULT 'code' CHECK (discoverability IN ('hidden','code','search')),
-  request_policy TEXT NOT NULL DEFAULT 'everyone' CHECK (request_policy IN ('everyone','nobody')),
-  friend_code TEXT NOT NULL UNIQUE CHECK (length(friend_code) = 12 AND friend_code NOT GLOB '*[^0-9A-F]*'),
-  search_key TEXT CHECK (search_key IS NULL OR length(search_key) BETWEEN 2 AND 640), -- NFKC may expand a 32-char name up to 18x
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-) STRICT;
-CREATE INDEX social_search ON user_social_settings(search_key) WHERE discoverability = 'search';
-
-CREATE TABLE friendships (
-  user_lo TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  user_hi TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  status TEXT NOT NULL CHECK (status IN ('pending','accepted','declined')),
-  requested_by TEXT NOT NULL,
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  accepted_at INTEGER, declined_at INTEGER, retry_after INTEGER,
-  PRIMARY KEY (user_lo, user_hi),
-  CHECK (user_lo < user_hi), CHECK (requested_by IN (user_lo, user_hi)),
-  CHECK ((status = 'accepted') = (accepted_at IS NOT NULL)),
-  CHECK ((status = 'declined') = (declined_at IS NOT NULL)),
-  CHECK ((status = 'declined') = (retry_after IS NOT NULL))
-) STRICT, WITHOUT ROWID;
-CREATE INDEX friendships_hi ON friendships(user_hi, status);
-CREATE INDEX friendships_sender ON friendships(requested_by) WHERE status = 'pending';
-
-CREATE TABLE user_blocks (
-  blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (blocker_id, blocked_id), CHECK (blocker_id <> blocked_id)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX user_blocks_reverse ON user_blocks(blocked_id, blocker_id);
-```
-
-Тригери (за зразком 0004): `social_defaults` AFTER INSERT ON users (рядок налаштувань, код `upper(hex(randomblob(6)))`, 48 біт); бекфіл для наявних користувачів; `friendship_insert_guard` і `friendship_update_guard` (блок у будь-який бік, неактивний користувач, ліміти, ліміт друзів при `accepted`); незмінність `user_lo`, `user_hi`, `created_at`; `block_cleanup` AFTER INSERT ON user_blocks видаляє рядок пари у стані `pending` чи `accepted` (`declined` з охолодженням зберігається); `block_limit` BEFORE INSERT ON user_blocks. Повідомлення `RAISE(ABORT, …)` фіксовані, route-код мапить їх у стабільні помилки без SQL (як `constraintReason`).
+Канонічна схема — [0007_social.sql](../worker/migrations/0007_social.sql). Вона додає `user_social_settings` із типовими налаштуваннями та унікальним кодом, `friendships` для пар і `user_blocks` для напрямлених блоків. Індекси обслуговують пошук і списки, а `social_active_friendships` визначає спільний набір для перевірки лімітів.
 
 Ліміти (ACCEPTED, рішення власника 5): друзі 200, вихідні `pending` 30, вхідні `pending` 100, блокування 200, охолодження після відхилення 7 діб. Рядки `declined` не входять у жоден ліміт кількості й видаляються наявним `cleanup()` після `retry_after`. Прив'язаний WG-акаунт для соціальних дій не потрібен. Усі значення вибирає одна функція `socialLimits()`, щоб Phase 10 могла змінити їх через entitlements без зміни схеми.
 
 `ON DELETE CASCADE` для соціальних таблиць — свідомий виняток із RESTRICT решти схеми: це персональні зв'язки, які майбутній потік видалення профілю мусить прибрати (AGENTS: очищення зв'язків). Сам потік видалення не входить у Phase 06. До нього профіль «видалений» означає `status <> 'active'`: рядки лишаються, у читаннях їх немає, сесії вже відкликає тригер `revoke_inactive_sessions`.
 
-Race-захист (PROPOSED, механізми вже перевірені в проєкті):
-- Пара — первинний ключ. Дві зустрічні відправки: перша вставка створює рядок, друга потрапляє в `ON CONFLICT … DO UPDATE SET status = 'accepted' … WHERE status = 'pending' AND requested_by <> ?` і стає автоприйняттям. Читання перед записом не потрібне.
-- Перевірки придатності цілі (активність, політика, видимість, блокування, охолодження й ліміти) виконуються разом з умовним записом в атомарному `DB.batch`. Окремі тригери забезпечують інваріанти схеми.
-- Приймання, відхилення, скасування — один `UPDATE … WHERE status = 'pending' AND requested_by = … RETURNING`, блок — пакет з двох операторів. Рядок D1 серіалізує записи, тож «приймання проти скасування» чи «приймання проти блоку» дають один із двох узгоджених результатів.
-- Оновлення пошукового ключа з `display_name` відбувається в тому самому пакеті, що зміна імені.
+Захист від гонок (CONFIRMED на Miniflare):
+- Пара має первинний ключ. Перша із двох зустрічних відправок створює `pending`, друга приймає його через умовний `ON CONFLICT … DO UPDATE`.
+- Рішення SQL про придатність, аудит і умовна зміна стану виконуються в одному `DB.batch`. Тригер блоку прибирає активний зв’язок під час вставки блоку. Тригери схеми захищають інваріанти, включно з лімітами при реактивації.
+- Нормалізований ключ пошуку оновлюється в тому самому пакеті, що й `display_name`. Тригер скидає ключ при зміні імені старим Worker після відкату коду.
 
-Вартість запису на Free: надсилання ≈ 1 рядок друзів + 2 індекси + лічильники `auth_limits` + аудит ≈ 6 записів, тож 100 000 записів на добу дають запас у тисячі запитів. Пошук — 1–2 записи (лічильники), аудиту читань немає. D1 batch рахується як один підзапит, на маршрут не більше 8 викликів D1 при ліміті 50. UNKNOWN — реальна поведінка `RETURNING` і `ON CONFLICT … WHERE` у пакетах D1 під конкуренцією; перевірити в Miniflare (06.1) і на staging (06.6).
+Вартість запису й час на Cloudflare D1 під навантаженням — UNKNOWN до вимірювань. Поведінку `RETURNING`, `ON CONFLICT … WHERE`, порядку та відкату `DB.batch` підтверджено на локальній D1 у [перевірках 06.1](TESTING.md#phase-061--backend).
 
-Міграція й відкат. Застосувати 0007 локально на порожню БД і на копію з 0001–0006 та даними, `foreign_key_check`, `quick_check`, порівняння контрольних сум старих таблиць до й після. Для staging — окреме погодження, резервна копія й bookmark Time Travel (як для 0005). Новий Worker сумісний зі схемою без 0007 не буде, старий Worker сумісний зі схемою з 0007 (нові об'єкти не читає). Відкат коду — `wrangler rollback`. Відкат схеми — відновлення з резерву або `0007_down.sql` (DROP нових тригерів, індексів, таблиць, лише соціальні дані) за окремим дозволом. Production не торкаємось.
+Міграцію й відкат перевірено локально на порожній D1 та на синтетичній копії зі схемою 0001–0006. На staging потрібні окреме погодження, резервна копія й bookmark Time Travel. Розгортання нового Worker потребує 0007. Старий Worker сумісний зі схемою 0007. Схему відновлюють з передміграційної копії або за окремим дозволом через [0007_down.sql](../worker/rollback/0007_down.sql), який прибирає лише соціальні дані, з окремою звіркою журналу міграцій.
 
-## 7. API (PROPOSED)
+## 7. API (CONFIRMED локально)
 
 Усе під `/api/me/` (той самий диспетчер, staging gate без змін). Спільні правила — як у [ME_API](ME_API.md): живий сеанс (інакше `401 login_required`), для POST, PUT, DELETE, PATCH точний `Origin` і `X-CSRF-Token` (інакше `403 forbidden`), JSON ≤ 4096 символів, `private, no-store`, `nosniff`, без CORS, помилки `{ "error": "<код>" }` без SQL, імен чи id. Зовнішній ключ людини — лише `public_id`. Невідомий метод — 405, шлях — 404. Диспетчер розширюється методами POST, PUT, DELETE; регресійні тести чинних маршрутів обов'язкові.
 
@@ -262,18 +224,20 @@ Mobile 390 px: той самий сегмент з прокручуванням,
 
 ## 10. Файли (очікувані за підфазами)
 
-Міграція `worker/migrations/0007_social.sql`. Сервер `worker/src/auth/social.js` (маршрути й SQL), `worker/src/social-policy.js` (нормалізація, `canView`, `socialLimits`), зміни в [me.js](../worker/src/auth/me.js) (диспетчер, `patchProfile` → `search_key`) і [guard.js](../worker/src/auth/guard.js) (`LIMITS`, `cleanup`). Клієнт `docs/js/friends.js`, `docs/css/friends.css`, зміни в [profile.js](../docs/js/profile.js), [auth.js](../docs/js/auth.js) і [app.js](../docs/js/app.js) (маршрут, індикатор), штамп `npm run stamp`. Тести `tests/social.test.mjs`, `tests/user-races.mjs`, `e2e/friends.spec.mjs`, `e2e/support/helpers.mjs`. Документи `project-docs/SOCIAL_API.md`, [TESTING](TESTING.md), [E2E_COVERAGE](E2E_COVERAGE.md), [DECISIONS](../DECISIONS.md), [PROGRESS](../PROGRESS.md), [HANDOFF](../HANDOFF.md), [ME_API](ME_API.md), [ARCHITECTURE](../ARCHITECTURE.md).
+Backend 06.1 охоплює [міграцію](../worker/migrations/0007_social.sql), [відкат](../worker/rollback/0007_down.sql), [маршрути й SQL](../worker/src/auth/social.js), [нормалізацію й ліміти](../worker/src/social-policy.js), диспетчер та оновлення `search_key` у [me.js](../worker/src/auth/me.js) і лічильники та очищення в [guard.js](../worker/src/auth/guard.js). Тести наведені в [TESTING](TESTING.md#phase-061--backend).
+
+Frontend 06.2 передбачає `docs/js/friends.js`, `docs/css/friends.css`, зміни в [profile.js](../docs/js/profile.js), [auth.js](../docs/js/auth.js) і [app.js](../docs/js/app.js), штамп `npm run stamp` і браузерні тести інтерфейсу `e2e/friends.spec.mjs`.
 
 ## 11. Тестова матриця
 
 Рівень | Що перевіряє | Де
 ---|---|---
-Unit | нормалізація імені й коду, `canView` за повною матрицею 6 глядачів × 8 категорій × 3 рівні, `socialLimits`, мапінг помилок | `tests/social.test.mjs`
+Серверні | нормалізація імені й коду, дозволи на читання карток, ліміти, коди помилок | `tests/social.test.mjs`
 Схема / integration | усі CHECK, UNIQUE, тригери, ліміти кількості, `ON DELETE CASCADE`, бекфіл і тригер налаштувань, повторне застосування 0007, незмінність контрольних сум старих таблиць | node:sqlite harness
 API | усі 16 маршрутів: коди, тіла, ідемпотентність, переходи з розділу 4 | harness
 Security | IDOR, Origin/CSRF, методи, ворожі імена, allowlist, кеш. Байтово однаковий `409 request_unavailable` для блоку, охолодження, `nobody`, `hidden`, неактивного, невідомого та повного вхідного списку. Маршрути 9–11 повертають однаковий `409 not_pending` з `relation: none` за відсутності видимого зв'язку. Факт власного блоку бачить лише блокувальник. Стани відхилення, блокування контрагентом і залишок охолодження відсутні у відповідях | 06.1, harness + Playwright API
 Privacy | Дозволений пошук та lookup за чинним кодом повертають заблокованому ту саму картку з `relation: none`, яку бачить стороння сесія. Блок прибирає дружбу або запит і забороняє нові запити в обох напрямках. При `hidden` або неактивному власнику пошук порожній і код дає однаковий `404 not_found`. `nobody` змінює доступність надсилання, а видимість визначає `discoverability`. Картка за allowlist, приватні `bio`, нік WG, ігри та статистика відсутні. Чинні API приватності дають однакові відповіді до і після дружби | 06.1, harness + Playwright API і `privacy.spec.mjs`
-Races (Miniflare, `tests/user-races.mjs`) | A→B і B→A одночасно; два однакових запити; accept проти cancel; accept проти block; два accept; перевищення вихідного ліміту паралельними запитами рівно 30; паралельні запити різних відправників до одного одержувача рівно 100 вхідних; перевищення ліміту друзів; ліміт блокувань 200; два блоки; скасування проти повторного надсилання; accept проти видалення з друзів; перегенерація коду проти пошуку | Miniflare
+Гонки D1 | Зустрічні й повторні запити, accept проти cancel чи block, два accept, конкурентне досягнення лімітів 30/100/200/200, два блоки, скасування проти повторного надсилання, accept проти видалення з друзів, перегенерація коду проти пошуку | `tests/social-d1-semantics.mjs`, `tests/social-races.mjs` у Miniflare
 E2E (Playwright, `open(user)`) | цикл двох користувачів у двох контекстах, відхилення, скасування, видалення, блок зі зникненням соціального зв'язку, картка через дозволений пошук або чинний код, розблокування без відновлення зв'язку, зустрічні запити, налаштування, індикатор, відсутність зв'язку графа з переприв'язкою WG, відсутність неактивного профілю | API-сценарії у 06.1, `e2e/friends.spec.mjs` для інтерфейсу у 06.2
 Mobile | 390 і 320 px: без горизонтального переповнення, цілі ≥ 44 px, дії під «⋯» | 06.2, E2E
 Accessibility | `ariaSnapshot` ролей, імен, порядку фокуса, `aria-live`, клавіатурний прохід, `prefers-reduced-motion`, фокус після деструктивної дії, `aria-live` без дублювання повідомлень | 06.2, E2E
@@ -300,7 +264,7 @@ Regression | чинний повний набір (після 06.0 за HANDOFF:
 
 ## 13. Ризики
 
-R1 Витік приватності (fallback на нік, оракули, кеш) — allowlist, тести байтової рівності. R2 Перебір профілів — opt-in, точний пошук, код 48 біт, ліміти. R3 Цькування й спам — ліміти, охолодження, блок, обмеження на кількість; обхід новим акаунтом не усувається без модерації (11). R4 Гонки D1 — механізми перевірені в проєкті, але саме `RETURNING`/upsert-WHERE у пакеті UNKNOWN до 06.1. R5 Збій реєстрації через новий тригер — окремий тест, пакет відкочується. R6 Квоти Free (записи лічильників) — виміряти в 06.5. R7 Регресія диспетчера me.js — старі тести. R8 Розростання UI й CSS — окремий файл під `.me-view`. R9 Дрейф `search_key` — один запис у тому самому пакеті й тест цілісності. R10 Немає потоку видалення профілю — політика `status <> 'active'`, CASCADE як вимога до майбутнього потоку. R11 Production не має 0004–0006, тож соціальні функції на production неможливі до окремого плану міграції. R12 Підвищення лімітів за тарифом (10) — функція `socialLimits()` без зміни схеми.
+R1 Витік приватності (fallback на нік, оракули, кеш) — allowlist, тести байтової рівності. R2 Перебір профілів — opt-in, точний пошук, код 48 біт, ліміти. R3 Цькування й спам — ліміти, охолодження, блок, обмеження на кількість. Модерація для обходу новим акаунтом входить до Phase 11. R4 Гонки D1 — підтверджено локальні сценарії, віддалена перевірка відкладена до staging. R5 Збій реєстрації через новий тригер — окремий тест атомарної реєстрації. R6 Квоти Free (записи лічильників) — виміряти в 06.5. R7 Регресія диспетчера me.js — повний набір чинних тестів. R8 Розростання UI й CSS — окремий файл під `.me-view`. R9 Дрейф `search_key` — запис у тому самому пакеті, тригер і регресія. R10 Майбутнє видалення профілю використовує `CASCADE` для соціальних таблиць. R11 Production потребує окремого плану міграції. R12 Ліміти за тарифом (Phase 10) потребуватимуть узгодження `socialLimits()` і обмежень схеми.
 
 ## 14. Рішення власника 2026-12-21
 
