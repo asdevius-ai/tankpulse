@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxhqqqy';
-import { avatar, esc, icon, toast } from './ui.js?v=mxxhqqqy';
+import { CONFIG } from './config.js?v=mxxihmou';
+import { avatar, esc, icon, toast } from './ui.js?v=mxxihmou';
 
 const base = () => CONFIG.API_BASE;
 let config = null;

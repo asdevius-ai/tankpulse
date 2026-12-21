@@ -1,13 +1,13 @@
-import { CONFIG } from './config.js?v=mxxhqqqy';
-import { rollingWn8, summarize } from './wn8.js?v=mxxhqqqy';
+import { CONFIG } from './config.js?v=mxxihmou';
+import { rollingWn8, summarize } from './wn8.js?v=mxxihmou';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxxhqqqy';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxxhqqqy';
-import { viewBattle } from './battle.js?v=mxxhqqqy';
-import { initAuth, onAccountChange, viewAuthRoute } from './auth.js?v=mxxhqqqy';
-import { viewProfile } from './profile.js?v=mxxhqqqy';
+} from './ui.js?v=mxxihmou';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxxihmou';
+import { viewBattle } from './battle.js?v=mxxihmou';
+import { initAuth, onAccountChange, viewAuthRoute } from './auth.js?v=mxxihmou';
+import { viewProfile } from './profile.js?v=mxxihmou';
 
 const app = document.getElementById('app');
 const state = {
@@ -797,7 +797,7 @@ async function route() {
   window.scrollTo({ top: 0, behavior: 'instant' });
   try {
     if (a === 'player' && b) await viewPlayer(b, view);
-    else if (a === 'battle' && b) await viewBattle({ app, state }, b, h.split('/')[3] || '', view);
+    else if (a === 'battle' && b) await viewBattle({ app, state, wg, api, wgTankRow, tankFields: TANK_FIELDS }, b, h.split('/')[3] || '', view);
     else if (a === 'overall') await viewOverall(b, view);
     else if (a === 'services') viewServices();
     else if (a === 'marks' || a === 'mastery') await viewThresholds(a, view);
