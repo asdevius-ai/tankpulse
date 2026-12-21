@@ -2,6 +2,7 @@ import { handleRequest } from '../worker/src/api.js';
 import { poll } from '../worker/src/poll.js';
 import { b64url, clientIp, cookieValue, hmac, now, safeEqual, setCookie } from '../worker/src/auth/common.js';
 import { audit, hit } from '../worker/src/auth/guard.js';
+import { isMePath } from '../worker/src/auth/me.js';
 
 // Access to staging needs either the X-Stage-Key header (automated checks) or a gate cookie
 // obtained by posting the key once in a form. The key never travels in a URL. The Lax cookie
@@ -94,7 +95,7 @@ async function route(request, env, ctx, probe) {
       || !request.headers.get('Authorization')) return missing();
     return handleRequest(request, { DB: env.DB, USER_CORE: env.USER_CORE }, ctx, {});
   }
-  if (pathname.startsWith('/api/auth/')) {
+  if (pathname.startsWith('/api/auth/') || isMePath(pathname)) {
     const authEnv = { DB: env.DB };
     for (const name of AUTH_VARS) authEnv[name] = env[name];
     return handleRequest(request, authEnv, ctx, {});

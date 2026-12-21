@@ -444,6 +444,23 @@ test('staging gate: header or posted key, never a URL, and callbacks pass with t
   assert.equal((await go('/', { headers: { Cookie: tampered } })).status, 404);
   assert.equal((await go('/api/admin/poll', { method: 'POST', headers: { Cookie: gate } })).status, 404);
   assert.equal((await go('/battle', { method: 'POST', headers: { Cookie: gate } })).status, 404);
+  // The actual staging wrapper gates both profile reads and profile mutations.
+  await registerByEmail(t);
+  const sessionCookie = '__Host-tankpulse=' + t.jar.get('__Host-tankpulse');
+  const profile = '/api/me/profile';
+  assert.equal((await go(profile, { headers: { Cookie: sessionCookie } })).status, 404);
+  assert.equal((await go(profile, { headers: { Cookie: gate } })).status, 401);
+  const privateHeaders = { Cookie: gate + '; ' + sessionCookie };
+  const read = await go(profile, { headers: privateHeaders });
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.get('Cache-Control'), 'private, no-store');
+  const update = (csrfToken) => go(profile, { method: 'PATCH',
+    headers: { ...privateHeaders, Origin: origin, 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ display_name: 'Synthetic Player Center' }),
+  });
+  assert.equal((await update('')).status, 403);
+  assert.equal((await update(await t.csrf())).status, 200);
+  assert.equal((await (await go(profile, { headers: privateHeaders })).json()).profile.display_name, 'Synthetic Player Center');
   // Legacy reads on staging apply the privacy filter.
   const players = await go('/api/players', { headers: { Cookie: gate } });
   assert.equal(players.status, 200);

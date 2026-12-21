@@ -5,6 +5,7 @@
 Codex · Phase 05 · IN_REVIEW · codex/tankpulse-foundation · база 06cbd6b.
 Власник погодив TankPulse Player Center (D) і дозволив push у робочу гілку. Інтегровано шість приватних розділів, історію з серверними фільтрами й keyset, профіль, приватність, WG-слоти, BattleSync та reauth паролем, Google і WG. Прототип D і версія Unslop описані в [DESIGN_05_4](project-docs/DESIGN_05_4.md). Тести й вимірювання — [TESTING](project-docs/TESTING.md#phase-05--player-center-локальна-перевірка).
 Незалежний аудит 4b3e8ac у гілці codex/tankpulse-phase05-audit знайшов ризик відкату OAuth reauth, втрату контексту після скасування, втрату чернетки під час зміни вкладки та пропущені танки з непідтверджених боїв. Виправлення додано з регресійними сценаріями. Збірка staging має вимкнені BattleSync ingest, cron і WG polling за замовчуванням.
+Повторний аудит c7bc274 підтвердив виправлення й виявив, що staging-обгортка блокувала `/api/me/*`. Приватні маршрути підключено після staging gate, інтеграційно перевірено відмову без gate або сесії, `no-store`, CSRF і успішний GET/PATCH через обгортку.
 Наступна дія — отримати дозвіл власника на міграції 0005–0006 і розгортання на staging. Процедура з резервною копією, Time Travel і відновленням — [USER_SYSTEM_MIGRATION](project-docs/USER_SYSTEM_MIGRATION.md#репетиція-й-контрольна-точка-phase-05). Production і Phase 06 поза поточним погодженням.
 
 Історичні записи попередніх підетапів нижче описують стан на момент передачі.
