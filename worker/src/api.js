@@ -1,7 +1,7 @@
 // HTTP API for the site (GET, CORS) + admin endpoints.
 
 import { newStats, wgGet } from './wg.js';
-import { sessionRoute } from './sessions.js';
+import { authRoute, isAuthPath } from './auth/routes.js';
 import { VISIBLE_PENDING, handleBattle } from './mod.js';
 
 const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
@@ -32,11 +32,20 @@ const int = (v, def, min, max) => {
   return Math.min(max, Math.max(min, n));
 };
 
+// ADR-006/008: once the user core is on, every game linked to a TankPulse user is Private on
+// the legacy read routes, whoever asks. Owner views come with the profile routes.
+const privateOwned = (env) => env.USER_CORE === 'enabled';
+async function ownedAccount(env, accountId) {
+  if (!privateOwned(env)) return false;
+  return Boolean(await env.DB.prepare('SELECT 1 FROM game_accounts WHERE tracked_account_id=?').bind(accountId).first());
+}
+
 async function activePlayers(env, accountId) {
   const sql =
     'SELECT account_id, nickname, last_battle_time, last_record_at, baseline_at, rec_battles, rec_single, rec_records, pending_since,' +
     ` (SELECT COUNT(*) FROM records r WHERE r.account_id = pl.account_id AND ${VISIBLE_PENDING}) AS unverified` +
     ' FROM players pl WHERE active=1' +
+    (privateOwned(env) ? ' AND account_id NOT IN (SELECT tracked_account_id FROM game_accounts)' : '') +
     (accountId ? ' AND account_id=?' : '') +
     ' ORDER BY nickname COLLATE NOCASE';
   const st = env.DB.prepare(sql);
@@ -112,6 +121,7 @@ async function aggregate(env, url) {
 async function records(env, url) {
   const accountId = int(url.searchParams.get('account_id'), 0, 0, 2 ** 53);
   if (!accountId) return json({ error: 'account_id required' }, 400);
+  if (await ownedAccount(env, accountId)) return json({ error: 'not found' }, 404, { 'Cache-Control': 'private, no-store' });
   const limit = int(url.searchParams.get('limit'), 100, 1, 5000);
   const beforeTs = int(url.searchParams.get('before_ts'), 2 ** 31, 0, 2 ** 31);
   const beforeId = int(url.searchParams.get('before_id'), 2 ** 53, 0, 2 ** 53);
@@ -133,10 +143,13 @@ async function battleDetail(env, url, cors) {
   const accountId = int(url.searchParams.get('account_id'), 0, 0, 2 ** 53);
   const arena = url.searchParams.get('arena') || '';
   if (!accountId || !/^\d{1,20}$/.test(arena)) return json({ error: 'account_id and arena required' }, 400, cors);
-  const row = await env.DB.prepare('SELECT detail FROM mod_battles WHERE arena_unique_id=? AND account_id=?').bind(arena, accountId).first();
+  const owned = await ownedAccount(env, accountId);
+  const row = owned ? null : await env.DB.prepare('SELECT detail FROM mod_battles WHERE arena_unique_id=? AND account_id=?').bind(arena, accountId).first();
   if (!row || !row.detail) return json({ error: 'no details for this battle' }, 404, cors);
+  // With the user core on, a later link must not be outlived by a year-long public copy.
+  const cache = privateOwned(env) ? 'private, no-store' : 'public, max-age=31536000, immutable';
   return new Response(new Uint8Array(row.detail), {
-    headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable', ...cors },
+    headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': cache, ...cors },
   });
 }
 
@@ -157,7 +170,9 @@ async function status(env) {
     env.DB.prepare(
       'SELECT detected_at - ts AS total, acct_seen_at - ts AS acct, detected_at - acct_seen_at AS tanks FROM records WHERE battles=1 AND source=\'api\' AND ts > ? ORDER BY id DESC LIMIT 500',
     ).bind(Math.floor(Date.now() / 1000) - 7 * 86400),
-    env.DB.prepare("SELECT ts, account_id, kind, detail FROM events WHERE kind != 'poll' ORDER BY id DESC LIMIT 20"),
+    env.DB.prepare("SELECT ts, account_id, kind, detail FROM events WHERE kind != 'poll'" +
+      (privateOwned(env) ? ' AND (account_id IS NULL OR account_id NOT IN (SELECT tracked_account_id FROM game_accounts))' : '') +
+      ' ORDER BY id DESC LIMIT 20'),
   ]);
   const rows = lat.results;
   const pick = (k) => rows.map((r) => r[k]).filter((v) => v != null);
@@ -198,9 +213,7 @@ async function addPlayer(env, nickname) {
 
 export async function handleRequest(req, env, ctx, { poll }) {
   const url = new URL(req.url);
-  if (['/api/auth/session', '/api/auth/logout', '/api/auth/refresh'].includes(url.pathname)) {
-    return sessionRoute(req, env, url);
-  }
+  if (isAuthPath(url.pathname)) return authRoute(req, env, url);
   const cors = corsHeaders(req, env);
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
@@ -214,7 +227,9 @@ export async function handleRequest(req, env, ctx, { poll }) {
         const [players, meta, last] = await Promise.all([
           activePlayers(env),
           env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first(),
-          env.DB.prepare("SELECT detected_at FROM records WHERE status = 'final' ORDER BY id DESC LIMIT 1").first(),
+          env.DB.prepare("SELECT detected_at FROM records WHERE status = 'final'" +
+            (privateOwned(env) ? ' AND account_id NOT IN (SELECT tracked_account_id FROM game_accounts)' : '') +
+            ' ORDER BY id DESC LIMIT 1').first(),
         ]);
         const lp = meta ? JSON.parse(meta.value) : null;
         return json(

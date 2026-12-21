@@ -10,6 +10,10 @@ if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(database_id)
     || readFileSync('../worker/wrangler.toml', 'utf8').includes(database_id)) {
   throw new Error('Expected a separate staging D1');
 }
+const appOrigin = process.env.STAGING_URL;
+if (!/^https:\/\/tankpulse-phase02-staging\.[a-z0-9-]+\.workers\.dev$/.test(appOrigin || '')) {
+  throw new Error('Expected STAGING_URL of the staging Worker');
+}
 const probe = process.argv[2] === '--probe';
 const assets = 'build.local/assets-' + crypto.randomUUID();
 mkdirSync(assets, { recursive: true });
@@ -29,7 +33,13 @@ writeFileSync(assets + '/js/config.js', `export const CONFIG = {
 writeFileSync('build.local/wrangler.json', JSON.stringify({
   name, main: probe ? '../probe.js' : '../index.js',
   compatibility_date: '2026-06-01', workers_dev: true, preview_urls: false,
-  vars: { STAGE: 'phase02' },
+  // Secrets stay in Cloudflare: STAGE_KEY, AUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+  // WG_APPLICATION_ID, RESEND_API_KEY and the optional EMAIL_ALLOWLIST.
+  vars: {
+    STAGE: 'phase02', APP_ORIGIN: appOrigin, USER_CORE: 'enabled', AUTH_SESSIONS: 'enabled',
+    EMAIL_FROM: 'TankPulse Staging <onboarding@resend.dev>',
+  },
+  observability: { enabled: false },
   triggers: { crons: [] },
   assets: { binding: 'ASSETS', directory: assets.slice('build.local/'.length),
     run_worker_first: true, not_found_handling: 'none' },

@@ -1,11 +1,9 @@
 # Передача роботи
 
-Codex · Phase 03 · IN_PROGRESS · codex/tankpulse-foundation · база 6846454
-Мета — серверні сесії без відкриття прив’язок. Реалізовано worker/migrations/0002_sessions.sql, worker/src/sessions.js і маршрути api.js під двома прапорцями. Перевірки у tests/sessions.test.mjs та tests/user-races.mjs. Див. [умови](project-docs/TESTING.md#phase-03) і [схему](project-docs/USER_SYSTEM_DATABASE.md).
+Claude Code · Phase 03 · IN_PROGRESS · codex/tankpulse-foundation · база 58bf426 (на 1 коміт попереду origin до push)
+Мета — email, Google OIDC і WG EU вхід, прив’язка способів входу, ліміти, аудит і cookie-доступ до staging без ключа в URL. Власник додав на staging секрети GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, WG_APPLICATION_ID і RESEND_API_KEY, наявність перевірено без читання значень. Дозволено локальні й staging міграції після резерву, deploy на наявний staging, коміти та push у робочу гілку. Production, main і Phase 04 заборонені.
 
-База збіглася з origin, GitHub Tests 50704573633 успішні. Node 26.15.0 двічі 57/57, Miniflare 6/6, Wrangler локально застосував 0001 і 0002 без залишку. Віддалені середовища без змін. Не застосовувати 0002 віддалено без погодження, резерву й перевірки цілі.
-
-Залишок 03 — ліміти, вибір способу обробки паролів і доставки пошти, реєстрація, підтвердження, відновлення, входи й callback, UI, захист API та автозбір. У worker/.dev.vars лише WG_APP_ID і ADMIN_TOKEN. Не використовувати їх для staging. Старі API досі відкриті. Наступна дія — реалізувати й перевірити ліміти спроб за дією, IP та акаунтом.
+Наступна дія — міграція 0003 (спроби, ліміти, аудит), модулі worker/src/auth, приватність старих API для прив’язаних акаунтів, тести з mock провайдерами.
 
 ## Остання прийнята точка
 

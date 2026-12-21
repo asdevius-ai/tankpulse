@@ -14,6 +14,7 @@ try {
   const schema = makeD1().raw;
   schema.exec(readFileSync(new URL('../worker/migrations/0001_user_core.sql', import.meta.url), 'utf8'));
   schema.exec(readFileSync(new URL('../worker/migrations/0002_sessions.sql', import.meta.url), 'utf8'));
+  schema.exec(readFileSync(new URL('../worker/migrations/0003_auth.sql', import.meta.url), 'utf8'));
   const ddl = schema.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
   await DB.batch(ddl.map(({ sql }) => DB.prepare(sql)));
   const store = userStore({ DB, USER_CORE: 'enabled' });

@@ -1,0 +1,446 @@
+// Authentication routes under /api/auth/. Disabled unless USER_CORE, AUTH_SESSIONS and an
+// exact HTTPS APP_ORIGIN are configured. Every state change needs the exact Origin; actions
+// on an existing session also need its CSRF token.
+import { userStore } from '../users.js';
+import { cookie as sessionCookie, enabled, idle, issueSession, readSession, rotateSession, sessionRoute } from '../sessions.js';
+import {
+  AuthError, constraintReason, cookieValue, normalizeEmail, now, randomToken, readJson, redirect, reply,
+  setCookie, sha256hex,
+} from './common.js';
+import { audit, auditStatement, cleanup, limit } from './guard.js';
+import { CLIENT_KDF, hashPassword, validKey, verifyPassword } from './password.js';
+import { sendMail } from './mail.js';
+import { googleEnabled, googleStart, googleVerify, wgEnabled, wgStart, wgVerify } from './providers.js';
+
+const ATTEMPT = '__Host-tankpulse-attempt';
+const ATTEMPT_TTL = 600;
+const EMAIL_TTL = 1800;
+const RECENT = 900;
+const clearAttempt = setCookie(ATTEMPT, '', 0);
+const clearSession = sessionCookie('', 0);
+const GOOGLE_NS = 'https://accounts.google.com';
+
+const providerKey = (proof) => proof.provider === 'wg'
+  ? ['wg', 'eu', String(proof.accountId)]
+  : ['google', GOOGLE_NS, proof.sub];
+
+async function session(req, env, { csrf = true, recent = false } = {}) {
+  const s = await readSession(req, env);
+  if (!s) throw new AuthError('login_required', 401);
+  if (csrf && req.headers.get('X-CSRF-Token') !== s.csrf) throw new AuthError('forbidden', 403);
+  if (recent && s.issuedAt < now() - RECENT) throw new AuthError('reauth_required', 401);
+  return s;
+}
+
+async function body(req) {
+  const value = await readJson(req);
+  if (!value) throw new AuthError('bad_request');
+  return value;
+}
+
+function emailField(value) {
+  const email = normalizeEmail(value);
+  if (!email) throw new AuthError('invalid_email');
+  return email;
+}
+
+// Replace any session this browser already holds before issuing a new one.
+async function signIn(req, env, userId) {
+  const old = await readSession(req, env);
+  if (old) {
+    await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE family=? AND revoked_at IS NULL')
+      .bind(now(), old.family).run();
+  }
+  return issueSession(env, userId);
+}
+
+// --- email -------------------------------------------------------------------
+
+async function emailIdentity(env, email) {
+  return env.DB.prepare(`SELECT ai.user_id, ai.password_hash, u.status FROM auth_identities ai
+    JOIN users u ON u.id = ai.user_id
+    WHERE ai.provider='email' AND ai.namespace='local' AND ai.subject=? AND ai.disabled_at IS NULL`)
+    .bind(email).first();
+}
+
+async function mailAttempt(req, env, { purpose, email, userId = null, kind }) {
+  await limit(env, req, [['mail:ip'], ['mail:email', email], ['mail:global', 'all']]);
+  const token = randomToken();
+  const time = now();
+  let link = `${env.APP_ORIGIN}/#/auth/login`;
+  if (kind !== 'exists') {
+    await env.DB.prepare(`INSERT INTO auth_attempts
+      (id_hash,purpose,provider,user_id,subject,created_at,expires_at) VALUES (?,?,'email',?,?,?,?)`)
+      .bind(await sha256hex('email:' + token), purpose, userId, email, time, time + EMAIL_TTL).run();
+    link = `${env.APP_ORIGIN}/#/auth/${purpose === 'reset' ? 'reset' : 'verify'}/${token}`;
+  }
+  const result = await sendMail(env, { to: email, kind, link, idempotencyKey: await sha256hex('mail:' + token) });
+  await audit(env, req, {
+    actor: userId, action: 'mail_' + kind, provider: 'email',
+    outcome: result === 'failed' ? 'error' : 'ok', reason: result === 'sent' ? null : result,
+  });
+}
+
+async function register(req, env) {
+  const email = emailField((await body(req)).email);
+  await cleanup(env);
+  const known = await emailIdentity(env, email);
+  await mailAttempt(req, env, known
+    ? { purpose: 'register', email, kind: 'exists' }
+    : { purpose: 'register', email, kind: 'register' });
+  return reply(202, { ok: true });
+}
+
+async function forgot(req, env) {
+  const email = emailField((await body(req)).email);
+  const known = await emailIdentity(env, email);
+  if (known && known.status === 'active') {
+    await mailAttempt(req, env, { purpose: 'reset', email, userId: known.user_id, kind: 'reset' });
+  } else {
+    await limit(env, req, [['mail:ip'], ['mail:email', email]]);
+    await audit(env, req, { action: 'mail_reset', provider: 'email', outcome: 'ok', reason: 'unknown' });
+  }
+  return reply(202, { ok: true });
+}
+
+async function linkEmail(req, env) {
+  const s = await session(req, env, { recent: true });
+  const email = emailField((await body(req)).email);
+  const known = await emailIdentity(env, email);
+  await mailAttempt(req, env, known
+    ? { purpose: 'link_email', email, userId: s.userId, kind: 'exists' }
+    : { purpose: 'link_email', email, userId: s.userId, kind: 'link_email' });
+  return reply(202, { ok: true });
+}
+
+const tokenHash = (token) => {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new AuthError('invalid_token');
+  return sha256hex('email:' + token);
+};
+
+async function inspect(req, env) {
+  await limit(env, req, [['oauth:ip']]);
+  const row = await env.DB.prepare(`SELECT purpose, subject FROM auth_attempts
+    WHERE id_hash=? AND provider='email' AND used_at IS NULL AND expires_at>?`)
+    .bind(await tokenHash((await body(req)).token), now()).first();
+  if (!row) throw new AuthError('invalid_token');
+  return reply(200, { purpose: row.purpose, email: row.subject });
+}
+
+async function consumeEmail(env, hash) {
+  const row = await env.DB.prepare(`UPDATE auth_attempts SET used_at=?
+    WHERE id_hash=? AND provider='email' AND used_at IS NULL AND expires_at>?
+    RETURNING purpose, subject, user_id`).bind(now(), hash, now()).first();
+  if (!row) throw new AuthError('invalid_token');
+  return row;
+}
+
+async function complete(req, env) {
+  const input = await body(req);
+  if (!validKey(input.key)) throw new AuthError('bad_request');
+  await limit(env, req, [['oauth:ip']]);
+  const hash = await tokenHash(input.token);
+  const pending = await env.DB.prepare('SELECT purpose, user_id FROM auth_attempts WHERE id_hash=?').bind(hash).first();
+  // Linking needs the same signed-in user; check before the token is spent.
+  const s = pending && pending.purpose === 'link_email' ? await session(req, env) : null;
+  if (s && s.userId !== pending.user_id) throw new AuthError('session_mismatch', 403);
+  const attempt = await consumeEmail(env, hash);
+  const passwordHash = await hashPassword(env, input.key);
+  const proof = { provider: 'email', email: attempt.subject, passwordHash };
+  const store = userStore(env);
+  try {
+    if (attempt.purpose === 'register') {
+      const created = store.registration(proof);
+      await env.DB.batch([...created.statements,
+        await auditStatement(env, req, { actor: created.userId, action: 'register', provider: 'email' })]);
+      const cookie = await signIn(req, env, created.userId);
+      return reply(201, { ok: true, result: 'registered' }, [cookie]);
+    }
+    if (attempt.purpose === 'link_email') {
+      await env.DB.batch([...store.addIdentity(attempt.user_id, proof),
+        await auditStatement(env, req, { actor: attempt.user_id, action: 'link', provider: 'email' })]);
+      const cookie = await rotateSession(env, s);
+      return reply(200, { ok: true, result: 'linked' }, cookie ? [cookie] : []);
+    }
+    // Reset: the trigger on password_hash revokes every session of the user.
+    const results = await env.DB.batch([
+      env.DB.prepare(`UPDATE auth_identities SET password_hash=? WHERE user_id=? AND provider='email'
+        AND namespace='local' AND subject=? AND disabled_at IS NULL
+        AND user_id IN (SELECT id FROM users WHERE status='active')`)
+        .bind(passwordHash, attempt.user_id, attempt.subject),
+      await auditStatement(env, req, { actor: attempt.user_id, action: 'password_reset', provider: 'email' }),
+    ]);
+    if (!results[0].meta.changes) throw new AuthError('invalid_token');
+    return reply(200, { ok: true, result: 'password_reset' }, [clearSession]);
+  } catch (e) {
+    const reason = e instanceof AuthError ? e.reason : constraintReason(e);
+    if (!reason) throw e;
+    await audit(env, req, { actor: attempt.user_id, action: attempt.purpose, provider: 'email', outcome: 'denied', reason });
+    throw new AuthError(reason === 'conflict' ? 'email_in_use' : reason, 409);
+  }
+}
+
+async function login(req, env) {
+  const input = await body(req);
+  const email = emailField(input.email);
+  await limit(env, req, [['login:ip'], ['login:email', email]]);
+  const row = await emailIdentity(env, email);
+  const ok = await verifyPassword(env, row && row.password_hash, input.key);
+  if (!ok || row.status !== 'active') {
+    await audit(env, req, { actor: row ? row.user_id : null, action: 'login', provider: 'email', outcome: 'denied', reason: 'credentials' });
+    throw new AuthError('invalid_credentials', 401);
+  }
+  const cookie = await signIn(req, env, row.user_id);
+  await audit(env, req, { actor: row.user_id, action: 'login', provider: 'email' });
+  return reply(200, { ok: true }, [cookie]);
+}
+
+async function changePassword(req, env) {
+  const s = await session(req, env);
+  const input = await body(req);
+  if (!validKey(input.key)) throw new AuthError('bad_request');
+  await limit(env, req, [['password:user', s.userId]]);
+  const row = await env.DB.prepare(`SELECT id, password_hash FROM auth_identities
+    WHERE user_id=? AND provider='email' AND disabled_at IS NULL`).bind(s.userId).first();
+  if (!row) throw new AuthError('no_password', 409);
+  if (!(await verifyPassword(env, row.password_hash, input.current))) {
+    await audit(env, req, { actor: s.userId, action: 'password_change', provider: 'email', outcome: 'denied', reason: 'credentials' });
+    throw new AuthError('invalid_credentials', 401);
+  }
+  // The trigger revokes all sessions, including this one; a fresh session follows.
+  await env.DB.batch([
+    env.DB.prepare('UPDATE auth_identities SET password_hash=? WHERE id=? AND user_id=?')
+      .bind(await hashPassword(env, input.key), row.id, s.userId),
+    await auditStatement(env, req, { actor: s.userId, action: 'password_change', provider: 'email' }),
+  ]);
+  return reply(200, { ok: true }, [await issueSession(env, s.userId)]);
+}
+
+// --- Google and WG -------------------------------------------------------------
+
+async function startProvider(req, env, provider) {
+  if (provider === 'google' ? !googleEnabled(env) : !wgEnabled(env)) throw new AuthError('not_found', 404);
+  const purpose = (await body(req)).purpose === 'link' ? 'link' : 'login';
+  const s = purpose === 'link' ? await session(req, env, { recent: true }) : null;
+  await limit(env, req, [['oauth:ip']]);
+  await cleanup(env);
+  const browser = randomToken();
+  const state = randomToken();
+  const url = provider === 'google' ? await googleStart(env, state, browser) : await wgStart(env, state);
+  const time = now();
+  await env.DB.prepare(`INSERT INTO auth_attempts
+    (id_hash,purpose,provider,user_id,browser_hash,created_at,expires_at) VALUES (?,?,?,?,?,?,?)`)
+    .bind(await sha256hex('state:' + state), purpose, provider, s ? s.userId : null,
+      await sha256hex('browser:' + browser), time, time + ATTEMPT_TTL).run();
+  return reply(200, { url }, [setCookie(ATTEMPT, browser, ATTEMPT_TTL)]);
+}
+
+const result = (code, cookies = []) => redirect(`/#/auth/result/${code}`, [clearAttempt, ...cookies]);
+
+async function callback(req, env, url, provider) {
+  const browser = cookieValue(req, ATTEMPT);
+  if (!browser || !/^[A-Za-z0-9_-]{43}$/.test(browser)) return result('expired');
+  const attempt = await env.DB.prepare(`UPDATE auth_attempts SET used_at=?
+    WHERE browser_hash=? AND provider=? AND used_at IS NULL AND expires_at>?
+    RETURNING id_hash, purpose, user_id`).bind(now(), await sha256hex('browser:' + browser), provider, now()).first();
+  if (!attempt) return result('expired');
+  // WG may drop the query of redirect_uri; the HttpOnly browser binding still applies.
+  const state = url.searchParams.get('state');
+  const stateOk = state ? await sha256hex('state:' + state) === attempt.id_hash : provider === 'wg';
+  if (!stateOk) {
+    await audit(env, req, { action: 'callback', provider, outcome: 'denied', reason: 'state' });
+    return result('expired');
+  }
+  if (url.searchParams.get('error') || url.searchParams.get('status') === 'error') {
+    await audit(env, req, { actor: attempt.user_id, action: 'callback', provider, outcome: 'denied', reason: 'cancelled' });
+    return result('cancelled');
+  }
+  let proof;
+  try {
+    proof = provider === 'google'
+      ? await googleVerify(env, url.searchParams.get('code'), browser)
+      : await wgVerify(env, url.searchParams);
+  } catch (e) {
+    const reason = e instanceof AuthError ? e.reason : 'provider_error';
+    await audit(env, req, { actor: attempt.user_id, action: 'callback', provider, outcome: 'error', reason });
+    return result('provider_error');
+  }
+  try {
+    return attempt.purpose === 'link'
+      ? await linkProvider(req, env, attempt, proof)
+      : await loginProvider(req, env, proof);
+  } catch (e) {
+    const reason = e instanceof AuthError ? e.reason : constraintReason(e);
+    if (!reason) throw e;
+    await audit(env, req, { actor: attempt.user_id, action: attempt.purpose, provider, outcome: 'denied', reason });
+    return result(reason);
+  }
+}
+
+async function identityOwner(env, proof) {
+  const [p, ns, subject] = providerKey(proof);
+  return env.DB.prepare(`SELECT ai.user_id, ai.disabled_at, u.status FROM auth_identities ai
+    JOIN users u ON u.id = ai.user_id WHERE ai.provider=? AND ai.namespace=? AND ai.subject=?`)
+    .bind(p, ns, subject).first();
+}
+
+async function loginProvider(req, env, proof) {
+  const owner = await identityOwner(env, proof);
+  if (owner) {
+    if (owner.disabled_at !== null || owner.status !== 'active') throw new AuthError('not_allowed');
+    const cookie = await signIn(req, env, owner.user_id);
+    await audit(env, req, { actor: owner.user_id, action: 'login', provider: proof.provider });
+    return result('signed_in', [cookie]);
+  }
+  // No automatic merge: a verified Google address that matches an email login must be linked
+  // from the existing profile, and a game owned without a WG login stays with its owner.
+  if (proof.provider === 'google' && proof.email && await emailIdentity(env, normalizeEmail(proof.email) || '')) {
+    throw new AuthError('email_exists');
+  }
+  if (proof.provider === 'wg' && await env.DB.prepare(
+    "SELECT 1 FROM game_accounts WHERE region='eu' AND account_id=?").bind(proof.accountId).first()) {
+    throw new AuthError('game_owned');
+  }
+  const created = userStore(env).registration(proof);
+  await env.DB.batch([...created.statements,
+    await auditStatement(env, req, { actor: created.userId, action: 'register', provider: proof.provider })]);
+  const cookie = await signIn(req, env, created.userId);
+  return result('registered', [cookie]);
+}
+
+async function linkProvider(req, env, attempt, proof) {
+  const s = await readSession(req, env);
+  if (!s || s.userId !== attempt.user_id) throw new AuthError('session_mismatch');
+  const owner = await identityOwner(env, proof);
+  if (owner) throw new AuthError(owner.user_id === s.userId ? 'already_linked' : 'identity_in_use');
+  await env.DB.batch([...userStore(env).addIdentity(s.userId, proof),
+    await auditStatement(env, req, { actor: s.userId, action: 'link', provider: proof.provider })]);
+  const cookie = await rotateSession(env, s);
+  return result('linked', cookie ? [cookie] : []);
+}
+
+// --- account -------------------------------------------------------------------
+
+async function me(req, env) {
+  const s = await session(req, env, { csrf: false });
+  const time = now();
+  const [user, identities, games, sessions] = await env.DB.batch([
+    env.DB.prepare('SELECT public_id, created_at FROM users WHERE id=?').bind(s.userId),
+    env.DB.prepare(`SELECT ai.id, ai.provider, ai.subject, ai.created_at, p.nickname FROM auth_identities ai
+      LEFT JOIN players p ON ai.provider='wg' AND p.account_id = ai.wg_account_id
+      WHERE ai.user_id=? AND ai.disabled_at IS NULL ORDER BY ai.created_at, ai.id`).bind(s.userId),
+    env.DB.prepare(`SELECT g.region, g.account_id, g.slot, g.is_primary, p.nickname FROM game_accounts g
+      LEFT JOIN players p ON p.account_id = g.tracked_account_id WHERE g.user_id=? ORDER BY g.slot`).bind(s.userId),
+    env.DB.prepare(`SELECT family, issued_at, last_seen_at, expires_at FROM sessions
+      WHERE user_id=? AND revoked_at IS NULL AND expires_at>? AND last_seen_at>? ORDER BY issued_at DESC`)
+      .bind(s.userId, time, time - idle),
+  ]);
+  return reply(200, {
+    user: user.results[0],
+    recent: s.issuedAt >= time - RECENT,
+    identities: identities.results.map((i) => ({
+      id: i.id,
+      provider: i.provider,
+      label: i.provider === 'email' ? i.subject : i.provider === 'wg' ? `${i.nickname || i.subject} · EU` : 'Google',
+      created_at: i.created_at,
+    })),
+    games: games.results,
+    sessions: sessions.results.map((r) => ({ ...r, current: r.family === s.family })),
+  });
+}
+
+async function removeIdentity(req, env) {
+  const s = await session(req, env, { recent: true });
+  const id = (await body(req)).id;
+  if (typeof id !== 'string' || id.length > 64) throw new AuthError('bad_request');
+  try {
+    const [removed] = await env.DB.batch([
+      env.DB.prepare('DELETE FROM auth_identities WHERE id=? AND user_id=?').bind(id, s.userId),
+      env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND family<>? AND revoked_at IS NULL')
+        .bind(now(), s.userId, s.family),
+      await auditStatement(env, req, { actor: s.userId, action: 'unlink', provider: 'session' }),
+    ]);
+    if (!removed.meta.changes) throw new AuthError('not_found', 404);
+  } catch (e) {
+    if (constraintReason(e) === 'last_login') {
+      await audit(env, req, { actor: s.userId, action: 'unlink', provider: 'session', outcome: 'denied', reason: 'last_login' });
+      throw new AuthError('last_login', 409);
+    }
+    throw e;
+  }
+  return reply(200, { ok: true });
+}
+
+async function revokeSession(req, env) {
+  const s = await session(req, env);
+  const id = (await body(req)).id;
+  if (typeof id !== 'string' || id.length > 64) throw new AuthError('bad_request');
+  const res = await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE family=? AND user_id=? AND revoked_at IS NULL')
+    .bind(now(), id, s.userId).run();
+  if (!res.meta.changes) throw new AuthError('not_found', 404);
+  await audit(env, req, { actor: s.userId, action: 'session_revoke', provider: 'session' });
+  return reply(200, { ok: true }, id === s.family ? [clearSession] : []);
+}
+
+async function logoutAll(req, env) {
+  const s = await session(req, env);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').bind(now(), s.userId),
+    await auditStatement(env, req, { actor: s.userId, action: 'logout_all', provider: 'session' }),
+  ]);
+  return reply(204, null, [clearSession]);
+}
+
+function config(env) {
+  return reply(200, {
+    email: Boolean(env.AUTH_SECRET),
+    google: googleEnabled(env),
+    wg: wgEnabled(env),
+    kdf: CLIENT_KDF,
+  });
+}
+
+const POST = {
+  '/api/auth/email/register': register,
+  '/api/auth/email/inspect': inspect,
+  '/api/auth/email/complete': complete,
+  '/api/auth/email/link': linkEmail,
+  '/api/auth/password/forgot': forgot,
+  '/api/auth/password/change': changePassword,
+  '/api/auth/login': login,
+  '/api/auth/google/start': (req, env) => startProvider(req, env, 'google'),
+  '/api/auth/wg/start': (req, env) => startProvider(req, env, 'wg'),
+  '/api/auth/identities/remove': removeIdentity,
+  '/api/auth/sessions/revoke': revokeSession,
+  '/api/auth/logout-all': logoutAll,
+};
+
+export const isAuthPath = (path) => path.startsWith('/api/auth/');
+
+export async function authRoute(req, env, url) {
+  const path = url.pathname;
+  if (['/api/auth/session', '/api/auth/logout', '/api/auth/refresh'].includes(path)) {
+    return sessionRoute(req, env, url);
+  }
+  if (!enabled(env) || url.protocol !== 'https:' || !env.APP_ORIGIN || url.origin !== env.APP_ORIGIN) {
+    return reply(404, { error: 'not_found' });
+  }
+  try {
+    if (req.method === 'GET') {
+      if (path === '/api/auth/config') return config(env);
+      if (path === '/api/auth/me') return await me(req, env);
+      if (path === '/api/auth/google/callback') return await callback(req, env, url, 'google');
+      if (path === '/api/auth/wg/callback') return await callback(req, env, url, 'wg');
+    }
+    const handler = POST[path];
+    if (!handler) return reply(404, { error: 'not_found' });
+    if (req.method !== 'POST') return reply(405, { error: 'method_not_allowed' });
+    if (req.headers.get('Origin') !== env.APP_ORIGIN) return reply(403, { error: 'forbidden' });
+    return await handler(req, env);
+  } catch (e) {
+    if (e instanceof AuthError) return reply(e.status, { error: e.reason });
+    console.error('auth route failed', e && e.name);
+    if (path.endsWith('/callback')) return result('unavailable');
+    return reply(503, { error: 'unavailable' });
+  }
+}

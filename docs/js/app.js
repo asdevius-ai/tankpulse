@@ -6,6 +6,7 @@ import {
 } from './ui.js?v=mxwd7s9s';
 import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwd7s9s';
 import { viewBattle } from './battle.js?v=mxwd7s9s';
+import { initAuth, viewAuthRoute } from './auth.js?v=mxwd7s9s';
 
 const app = document.getElementById('app');
 const state = {
@@ -795,6 +796,8 @@ async function route() {
     else if (a === 'pm') await viewPm(view);
     else if (a === 'tank') await viewTank(b, view);
     else if (a === 'mods') await viewMods(view);
+    else if (a === 'auth') await viewAuthRoute(app, b, h.split('/')[3] || '');
+    else if (a === 'account') await viewAuthRoute(app, 'account');
     else await viewRecorded(view);
   } catch (e) {
     console.error(e);
@@ -818,7 +821,7 @@ document.addEventListener('keydown', (e) => {
 
 setupServices({ app, state, wg, api, getJson, wgTankRow });
 syncTabs(tabFor(location.hash.split('/')[1]));
-await Promise.all([loadReference(), refreshPlayers()]);
+await Promise.all([loadReference(), refreshPlayers(), initAuth()]);
 route();
 setInterval(refreshPlayers, 30_000);
 setInterval(renderStatus, 5_000);

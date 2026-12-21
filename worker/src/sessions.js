@@ -1,17 +1,17 @@
-const name = '__Host-tankpulse';
+export const name = '__Host-tankpulse';
 const lifetime = 86400;
-const idle = 1800;
+export const idle = 1800;
 const now = () => Math.floor(Date.now() / 1000);
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const randomId = () => hex(crypto.getRandomValues(new Uint8Array(32)));
-const cookie = (value, age) =>
+export const cookie = (value, age) =>
   `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`;
 
 async function digest(value) {
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))));
 }
 
-function enabled(env) {
+export function enabled(env) {
   return env.USER_CORE === 'enabled' && env.AUTH_SESSIONS === 'enabled';
 }
 
@@ -28,7 +28,7 @@ export async function issueSession(env, userId) {
   return cookie(token, lifetime);
 }
 
-const live = `id_hash=? AND revoked_at IS NULL AND expires_at>?
+export const live = `id_hash=? AND revoked_at IS NULL AND expires_at>?
   AND last_seen_at>? AND user_id IN (SELECT id FROM users WHERE status='active')`;
 
 // Rotate after reauthentication without extending the absolute deadline.
@@ -56,10 +56,10 @@ export async function readSession(req, env) {
   if (!/^[a-f0-9]{64}$/.test(token)) return null;
   const hash = await digest(token);
   const time = now();
-  const row = await env.DB.prepare(`SELECT user_id,family FROM sessions WHERE ${live}`)
+  const row = await env.DB.prepare(`SELECT user_id,family,issued_at FROM sessions WHERE ${live}`)
     .bind(hash, time, time - idle).first();
   if (!row) return null;
-  return { hash, family: row.family, userId: row.user_id, csrf: await digest('csrf:' + token) };
+  return { hash, family: row.family, userId: row.user_id, issuedAt: row.issued_at, csrf: await digest('csrf:' + token) };
 }
 
 function reply(status, body, clear = false) {
