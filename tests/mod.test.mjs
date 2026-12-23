@@ -6,7 +6,7 @@ import { deflateSync } from 'node:zlib';
 import { makeD1 } from './d1-sqlite.mjs';
 import { handleRequest } from '../worker/src/api.js';
 import { poll } from '../worker/src/poll.js';
-import { CHECKED_UP_TO } from '../worker/src/detail.js';
+import { CHECKED_UP_TO, detailError } from '../worker/src/detail.js';
 import { LIMIT_HOUR, MAX_AGE, UNMATCHED_AFTER, matchPending } from '../worker/src/mod.js';
 
 const ACC = 594820217;
@@ -426,32 +426,38 @@ test('damaged base64 is refused, not an error', async () => {
   for (const detail of ['A', 'AA=', '=', '==', 'AAAAA', 'AA==AA==', 'AA A']) assert.equal((await send(env, { ...battle(), detail })).status, 400, detail);
 });
 
-test('details that inflate to a huge size are refused without inflating them all', async () => {
+test('large details are stored without the check, which would cost too much CPU', async () => {
   const { env, DB } = await setup();
+  const status = async (text) => (await send(env, { ...battle({ damage: 10 }), detail: zip(text) })).status;
+  // Not a battle: refused as long as it is small enough to check.
+  assert.equal(await status(' '.repeat(CHECKED_UP_TO)), 400);
+  assert.equal(await status(' '.repeat(CHECKED_UP_TO + 1)), 200);
+  // A real battle is never refused for its size, however well it compresses.
   const b = battle({ damage: 10 });
   const n = normalizedOf(b.key, b.summary);
-  b.detail = zip(JSON.stringify({ normalized: n }) + ' '.repeat(90_000_000));
-  assert.ok(Buffer.from(b.detail, 'base64').length < CHECKED_UP_TO);
-  assert.equal((await send(env, b)).status, 400);
-  assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 0);
-  // Small but far beyond what real details give, 4-7 times their size.
-  b.detail = zip({ normalized: n, raw: Array(100_000).fill([]) });
-  assert.equal((await send(env, b)).status, 400);
-  // Several times a real battle (about 200 KB) is fine.
-  b.detail = zip({ normalized: n, raw: Array.from({ length: 60_000 }, (_, i) => (i * 7919) % 10_007) });
-  assert.equal((await send(env, b)).status, 200);
+  n.players = Array.from({ length: 5000 }, (_, i) => ({ vehicle_id: i + 1, account_id: i + 1, name: 'p' + i, damage: 0, frags: 0, spotted: 0, blocked: 0, xp: 0 }));
+  assert.equal((await send(env, { ...b, detail: zip({ normalized: n, raw: {} }) })).status, 200);
+  assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 2);
 });
 
-test('very large details are stored unchecked: the CPU limit must not hold up the mod', async () => {
-  const { env, DB } = await setup();
-  const b = battle({ damage: 10 });
-  const noise = Buffer.alloc(CHECKED_UP_TO + 1, 1);
-  b.detail = noise.toString('base64');
-  assert.equal((await send(env, b)).status, 200);
-  assert.equal(rows(DB, 'SELECT length(detail) AS n FROM mod_battles')[0].n, CHECKED_UP_TO + 1);
-  const c = battle({ damage: 10 });
-  c.detail = noise.subarray(1).toString('base64');
-  assert.equal((await send(env, c)).status, 400);
+test('the check stops inflating at its limit', async () => {
+  let written = 0;
+  const Real = globalThis.DecompressionStream;
+  globalThis.DecompressionStream = class {
+    constructor(format) {
+      const s = new Real(format);
+      const count = new TransformStream({ transform: (c, ctl) => ((written += c.length), ctl.enqueue(c)) });
+      count.readable.pipeTo(s.writable).catch(() => {});
+      return { writable: count.writable, readable: s.readable };
+    }
+  };
+  try {
+    const bomb = new Uint8Array(deflateSync(Buffer.alloc(90_000_000, 32)));
+    assert.equal(await detailError({ detail: bomb }), null);
+    assert.ok(bomb.length > 50_000 && written < 20_000, `${written} of ${bomb.length}`);
+  } finally {
+    globalThis.DecompressionStream = Real;
+  }
 });
 
 test('untracked players and the rate limit are answered before the details are read', async () => {
