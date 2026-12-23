@@ -8,6 +8,7 @@ import worker from '../worker/src/index.js';
 import { userStore } from '../worker/src/users.js';
 import { issueSession } from '../worker/src/sessions.js';
 import { matchStatements } from '../worker/src/mod.js';
+import { counter } from '../worker/src/auth/guard.js';
 import { withReadBudget } from '../worker/src/auth/quota.js';
 import { EDITION, MAX_GAMES, dayOf, isCurrent, refreshRatings } from '../worker/src/ratings.js';
 import { summarize } from '../docs/js/wn8.js';
@@ -288,6 +289,55 @@ test('refreshRatings: up to 15 games at once, second games, repeats, unknown and
   assert.equal(t.db.prepare('SELECT count(*) n FROM game_ratings').get().n, 15);
 });
 
+// The same against real D1, the poll and BattleSync: tests/ratings-races.mjs.
+test('a battle, or another owner, between the read and the write: the old numbers are not stored', async () => {
+  const t = await setup();
+  const a = await person(t, 'a', [ACC]);
+  const b = await person(t, 'b');
+  battle(t, NOON - 60, { damage: 10 });
+  const interrupted = async (between) => {
+    let batches = 0;
+    const batch = async (list) => {
+      const result = await t.env.DB.batch(list);
+      if (++batches === 1) await between();
+      return result;
+    };
+    const written = await refreshRatings({ ...t.env, DB: { prepare: (sql) => t.env.DB.prepare(sql), batch } }, null, [gameOf(t, ACC)], NOON);
+    assert.equal(batches, 2);
+    return written;
+  };
+  assert.equal(await interrupted(() => battle(t, NOON - 50, { damage: 1000 })), 0);
+  assert.equal(current(t), 0);
+  assert.equal(await refresh(t), 1);
+  assert.deepEqual([current(t), row(t).b100_damage], [1, 1010]);
+
+  // A new link starts again at revision 1, as the row of the first owner does here.
+  unlink(t, ACC);
+  await link(t, a, ACC);
+  let theirs;
+  assert.equal(await interrupted(async () => {
+    assert.equal(row(t).rev, 1);
+    unlink(t, ACC);
+    await link(t, b, ACC);
+    assert.equal(await refresh(t), 1);
+    theirs = row(t);
+  }), 0);
+  assert.deepEqual([theirs.rev, theirs.b100_damage], [1, 0]);
+  assert.deepEqual(row(t), theirs);
+});
+
+test('rows of another edition are computed again, and the edition follows the table of expected values', async () => {
+  const t = await setup();
+  await person(t, 'u', [ACC]);
+  battle(t, NOON - 60);
+  await refresh(t);
+  assert.deepEqual([row(t).edition, current(t)], [EDITION, 1]);
+  assert.match(EDITION, /^\d+ /);
+  assert.ok(EDITION.endsWith(` ${expected.version} ${expected.fetched_at}`));
+  t.db.prepare("UPDATE game_ratings SET edition = '0' || edition").run();
+  assert.equal(current(t), 0);
+});
+
 test('the read budget: a place for a long history is taken before the read, a full budget refuses it', async () => {
   const t = await setup();
   const who = await person(t, 'u', [ACC]);
@@ -305,7 +355,13 @@ test('the read budget: a place for a long history is taken before the read, a fu
   assert.equal(await (await run(() => assert.equal(open(), 7500))).json(), 1);
   assert.equal(open() < 7500, true, 'the place is given back');
   const row0 = row(t);
-  t.db.prepare('UPDATE auth_limits SET hits = 1000000000').run();
-  await assert.rejects(run(() => assert.fail('no history is read')), { reason: 'rate_limited', status: 429 });
-  assert.deepEqual(row(t), row0);
+  // First every place for parallel reads is taken, then the rows of the day are used up. The window
+  // of the places starts in an hour, so it cannot end during the test.
+  for (const [name, later] of [['reads_open:user', 3600], ['reads:user', 0]]) {
+    const c = await counter(t.env, name, who.userId);
+    t.db.prepare('DELETE FROM auth_limits').run();
+    t.db.prepare('INSERT INTO auth_limits(bucket, window_start, hits) VALUES (?,?,?)').run(c.bucket, c.start + later, c.max);
+    await assert.rejects(run(() => assert.fail('no history is read')), { reason: 'rate_limited', status: 429 }, name);
+    assert.deepEqual(row(t), row0);
+  }
 });

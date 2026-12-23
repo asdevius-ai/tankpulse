@@ -17,8 +17,11 @@ export const MAX_GAMES = 15;
 // Records of 30 days of one busy player, for the reservation of the read budget (ADR-021).
 const MOST_RECORDS = 1500;
 
-// fetched_at changes whenever the version or any value of the table does.
-export const EDITION = `${expected.version} ${expected.fetched_at}`;
+// What the stored numbers were computed with; rows of another edition are computed again. Raise RULES
+// with every change of the battles that count (visibleRecords, lastNSql, the windows) or of the
+// formula. fetched_at changes whenever the version or any value of the table does.
+const RULES = 1;
+export const EDITION = `${RULES} ${expected.version} ${expected.fetched_at}`;
 // The windows end with the current UTC day, today included.
 export const dayOf = (time) => time - (time % DAY);
 const start = (day, days) => day - (days - 1) * DAY;
@@ -68,9 +71,10 @@ function values(day, periods, latest) {
 }
 
 // Computes the rows of up to MAX_GAMES games, { id, account_id, user_id } of game_accounts, and
-// returns how many were written. Fewer than asked for means that something changed meanwhile and
-// the row is still stale. Call it only for rows that are not current, and once per request: it
-// takes a place in the read budget and throws 429 rate_limited when there is none. The caller then
+// returns how many were written. That number does not tell the state of the rest: a battle may have
+// left the row stale, a parallel refresh may have made it current, an unlink may have removed it. Read
+// the rows again with isCurrent(). Call this only for rows that are not current, and once per request:
+// it takes a place in the read budget and throws 429 rate_limited when there is none. The caller then
 // still has the numbers of before.
 export async function refreshRatings(env, req, games, time = now()) {
   if (games.length > MAX_GAMES) throw new RangeError('too many games');

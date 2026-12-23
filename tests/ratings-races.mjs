@@ -229,7 +229,8 @@ try {
     await right(p, time, 1010);
 
     // The first one began before midnight a week later and writes after a refresh of the new day.
-    const eve = dayOf(time) + 6 * DAY + DAY - 5;
+    const oldest = await DB.prepare('SELECT min(ts) ts FROM records WHERE account_id = ?').bind(p.id).first('ts');
+    const eve = dayOf(oldest) + 7 * DAY - 5;
     assert.equal(await interrupted(game, eve, async () => assert.equal(await refreshRatings(env, null, [game], eve + 10), 1)), 1);
     assert.equal(await current(p.id, eve), 1);
     assert.equal(await current(p.id, eve + 10), 0, 'yesterday\'s windows are not taken for today\'s');
@@ -239,23 +240,26 @@ try {
 
   // --- everything at once ----------------------------------------------------------------------------
   let fresh = 0;
-  const p = await player();
-  let damage = 10;
+  let p, damage;
   for (let round = 0; round < 25; round++) {
+    // One person may read 120 times a minute, and a round takes up to six reads.
+    if (round % 10 === 0) { p = await player(); damage = 10; }
     const time = live();
     const game = await gameOf(p.id);
     play(p.id, 100 + round);
     damage += 100 + round;
     const soon = (ms, work) => new Promise((done) => setTimeout(done, ms)).then(work);
     // From round to round the refreshes start later: at first all before the battles, at the end after them.
-    await Promise.all([polls(p.id), soon(round, () => sendBattle(p, 100 + round)),
+    // On a slow computer none of them may win, so in every fifth round one more waits for both battles.
+    const battles = [polls(p.id), soon(round, () => sendBattle(p, 100 + round))];
+    await Promise.all([...battles, ...(round % 5 === 4 ? [Promise.all(battles).then(() => refreshRatings(env, null, [game], time))] : []),
       ...[4, 9, 16].map((step) => soon(round * step, () => refreshRatings(env, null, [game], time)))]);
     if (await current(p.id, time)) { fresh++; await right(p, time, damage); }
     await refresh(p.id, time);
     await right(p, time, damage);
   }
   assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results, []);
-  assert.ok(fresh > 0, 'no refresh won a single round: the check above never ran');
+  assert.ok(fresh >= 5, 'the check of current rows hardly ran');
   print(`Passed: 25 rounds of poll, POST /battle and three refreshes at once; a row called current was always right (${fresh} rounds)`);
 } finally {
   await mf.dispose();
