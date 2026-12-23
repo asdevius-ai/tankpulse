@@ -74,6 +74,8 @@ function battle(t, account, fields = {}) {
   t.db.prepare('UPDATE players SET rec_records = rec_records + 1 WHERE account_id = ?').run(account);
 }
 const card = (who, relation) => ({ public_id: who.publicId, name: who.name, initials: who.name.slice(0, 2).toUpperCase(), avatar: { kind: 'initials', id: null }, relation });
+// The rating carries four of the values of the page.
+const inRating = (windows) => windows && Object.fromEntries(Object.entries(windows).map(([w, { battles, wn8, winrate, damage }]) => [w, { battles, wn8, winrate, damage }]));
 const names = (r) => r.json.rows.map((row) => row.person.name).sort();
 const sorted = (people) => assert.deepEqual(people.map((p) => p.public_id), people.map((p) => p.public_id).sort(), 'the order tells nothing');
 const rowOf = (r, who) => r.json.rows.find((row) => row.person.public_id === who.publicId);
@@ -122,8 +124,9 @@ test('the numbers equal the owner\'s own statistics of the main account, in both
     for (const windows of shown) {
       assert.deepEqual(Object.keys(windows), ['d7', 'd30', 'b100']);
       for (const w of Object.keys(wanted)) {
-        assert.deepEqual(Object.keys(windows[w]), Object.keys(wanted[w]));
-        for (const [key, value] of Object.entries(wanted[w])) assert.ok(Math.abs(windows[w][key] - value) <= 1e-6 * Math.max(1, value), `${who.name} ${w} ${key}`);
+        const shape = Object.keys(windows === shown[0] ? inRating(wanted)[w] : wanted[w]);
+        assert.deepEqual(Object.keys(windows[w]), shape);
+        for (const key of shape) { const value = wanted[w][key]; assert.ok(Math.abs(windows[w][key] - value) <= 1e-6 * Math.max(1, value), `${who.name} ${w} ${key}`); }
       }
     }
   }
@@ -141,7 +144,8 @@ test('the shape of both answers, and no account number, second name or inner id 
   assert.deepEqual(rest, { person: card(bob, 'friend'), since: 5, updating: false, bio: 'Synthetic bio',
     games: [{ name: nickOf(bob.games[0]), region: 'eu', primary: true }, { name: nickOf(bob.games[1]), region: 'eu', primary: false }],
     friends: [card(carol, 'none')] });
-  assert.deepEqual([stats, me], [rowOf(both, bob).windows, rowOf(both, alice).windows]);
+  assert.deepEqual([stats, me].map(inRating), [rowOf(both, bob).windows, rowOf(both, alice).windows]);
+  assert.deepEqual(Object.keys(stats.d7), ['battles', 'wn8', 'winrate', 'damage', 'frags', 'spotted', 'survived', 'xp']);
   await open(t, alice, 'stats');
   assert.equal((await rating(t, alice)).json.shared, true);
   await close(t, bob, 'games');
@@ -247,7 +251,7 @@ test('unlinking, another owner and another main account change whose numbers are
   const shown = async (who = bob) => {
     const one = (await page(t, alice, who)).json;
     const row = rowOf(await rating(t, alice), who);
-    assert.deepEqual(row?.windows ?? null, one.stats);
+    assert.deepEqual(row?.windows ?? null, inRating(one.stats));
     return [one.stats?.b100.damage ?? null, one.games?.map((g) => g.name + (g.primary ? '*' : '')) ?? null];
   };
   const [first, second] = bob.games;
@@ -417,7 +421,7 @@ test('people without a main account, without battles and with a row that was nev
   const waiting = await rating(t, alice);
   assert.deepEqual([waiting.json.updating, rowOf(waiting, bob).windows], [true, null]);
   const one = await page(t, alice, bob);
-  assert.deepEqual([one.status, one.json.updating, one.json.stats, one.json.me], [200, true, null, rowOf(waiting, alice).windows]);
+  assert.deepEqual([one.status, one.json.updating, one.json.stats, inRating(one.json.me)], [200, true, null, rowOf(waiting, alice).windows]);
   t.db.prepare('DELETE FROM auth_limits').run();
   everything(await page(t, alice, bob));
 });
@@ -435,7 +439,7 @@ test('without a place in the read budget the old numbers stay, with the budget o
   await fill('reads_open:user', 3600);
   const old = await rating(t, alice);
   assert.deepEqual([old.status, old.json.updating, old.json.rows], [200, true, before.json.rows]);
-  assert.deepEqual([(await page(t, alice, bob)).json.updating, (await page(t, alice, bob)).json.stats], [true, rowOf(before, bob).windows]);
+  assert.deepEqual([(await page(t, alice, bob)).json.updating, inRating((await page(t, alice, bob)).json.stats)], [true, rowOf(before, bob).windows]);
   // The answer is about the viewer's budget and the open rows only: a closed friend changes nothing in it.
   await close(t, bob, 'stats');
   assert.deepEqual([(await rating(t, alice)).json.updating, (await page(t, alice, bob)).json.updating], [false, false]);
@@ -500,7 +504,7 @@ test('the own row is refreshed first, then those counted longest ago; the rest w
   const t = await setup();
   const alice = await person(t, 'Alice', { games: 1 });
   const friends = [];
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 2 * MAX_GAMES - 2; i++) {
     const f = await person(t, 'F' + i, { games: 1 });
     edge(t, alice, f);
     await open(t, f, 'stats');
@@ -510,8 +514,8 @@ test('the own row is refreshed first, then those counted longest ago; the rest w
   battle(t, alice.games[0]);
   const fresh = () => t.db.prepare('SELECT account_id a FROM game_ratings WHERE stale = 0').all().map((r) => r.a);
   const first = await rating(t, alice);
-  assert.deepEqual([first.json.rows.length, first.json.updating], [19, true]);
-  assert.equal(first.json.rows.filter((r) => r.windows === null).length, 19 - MAX_GAMES);
+  assert.deepEqual([first.json.rows.length, first.json.updating], [2 * MAX_GAMES - 1, true]);
+  assert.equal(first.json.rows.filter((r) => r.windows === null).length, MAX_GAMES - 1);
   assert.ok(rowOf(first, alice).windows && first.json.rows[0].you);
   sorted(first.json.rows.slice(1).map((r) => r.person));
   assert.equal(fresh().length, MAX_GAMES);
@@ -521,13 +525,13 @@ test('the own row is refreshed first, then those counted longest ago; the rest w
   // All out of date. Yesterday's rows go before today's, then the one with the older last battle.
   const numbers = JSON.stringify(second.json.rows);
   t.db.prepare('UPDATE game_ratings SET stale = 1').run();
-  t.db.prepare('UPDATE game_ratings SET day = day - ? WHERE account_id IN (?, ?)').run(DAY, friends[17].games[0], friends[16].games[0]);
+  t.db.prepare('UPDATE game_ratings SET day = day - ? WHERE account_id IN (?, ?)').run(DAY, friends.at(-1).games[0], friends.at(-2).games[0]);
   const third = await rating(t, alice);
   assert.equal(third.json.updating, true);
   assert.equal(JSON.stringify(third.json.rows), numbers, 'the old numbers stay');
-  assert.deepEqual(fresh().sort(), [alice, friends[17], friends[16], ...friends.slice(0, 12)].map((f) => f.games[0]).sort());
+  assert.deepEqual(fresh().sort(), [alice, friends.at(-1), friends.at(-2), ...friends.slice(0, MAX_GAMES - 3)].map((f) => f.games[0]).sort());
   await rating(t, alice);
-  assert.equal(fresh().length, 19);
+  assert.equal(fresh().length, 2 * MAX_GAMES - 1);
 
   // Rows that the viewer may not see are not computed, however old they are, and nothing tells of them.
   t.db.prepare('UPDATE game_ratings SET stale = 1').run();

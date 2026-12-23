@@ -266,20 +266,20 @@ test('the set of battles is the one the owner reads: B and confirmed C in; other
   assert.equal(t.db.prepare('SELECT count(*) n FROM records WHERE account_id = ?').get(ACC).n, 13, 'nothing was deleted');
 });
 
-test('refreshRatings: up to 15 games at once, second games, repeats, unknown and foreign games', async () => {
+test('refreshRatings: up to MAX_GAMES games at once, second games, repeats, unknown and foreign games', async () => {
   const t = await setup();
   const list = [];
   for (let i = 0; i < 8; i++) await person(t, 'many' + i, [700 + 2 * i, 701 + 2 * i]);
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i <= MAX_GAMES; i++) {
     battle(t, NOON - 60, { damage: 1000 + i }, 700 + i);
     list.push(gameOf(t, 700 + i));
   }
   await assert.rejects(refreshRatings(t.env, null, list, NOON), RangeError);
   assert.equal(await refreshRatings(t.env, null, [], NOON), 0);
   assert.equal(t.db.prepare('SELECT count(*) n FROM game_ratings').get().n, 0);
-  assert.equal(await refreshRatings(t.env, null, list.slice(0, MAX_GAMES), NOON), 15);
-  for (let i = 0; i < 15; i++) assert.equal(row(t, 700 + i).b100_damage, 1000 + i);
-  assert.equal(t.db.prepare('SELECT count(*) n FROM game_ratings').get().n, 15);
+  assert.equal(await refreshRatings(t.env, null, list.slice(0, MAX_GAMES), NOON), MAX_GAMES);
+  for (let i = 0; i < MAX_GAMES; i++) assert.equal(row(t, 700 + i).b100_damage, 1000 + i);
+  assert.equal(t.db.prepare('SELECT count(*) n FROM game_ratings').get().n, MAX_GAMES);
 
   // Again: the same numbers and the same revision, because no battle came.
   const before = row(t, 700);
@@ -287,10 +287,10 @@ test('refreshRatings: up to 15 games at once, second games, repeats, unknown and
   assert.deepEqual(row(t, 700), before);
   // A game that is gone, or a list whose owner is not the owner, writes nothing.
   const gone = { ...list[0], id: crypto.randomUUID() };
-  const foreign = { ...list[15], user_id: list[0].user_id };
+  const foreign = { ...list[MAX_GAMES], user_id: list[0].user_id };
   assert.equal(await refreshRatings(t.env, null, [gone, foreign, list[1]], NOON), 1);
   assert.deepEqual(row(t, 700), before);
-  assert.equal(t.db.prepare('SELECT count(*) n FROM game_ratings').get().n, 15);
+  assert.equal(t.db.prepare('SELECT count(*) n FROM game_ratings').get().n, MAX_GAMES);
 });
 
 // The same against real D1, the poll and BattleSync: tests/ratings-races.mjs.

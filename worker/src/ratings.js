@@ -13,7 +13,7 @@ import { SUM_COLS, lastRecords, visibleRecords } from './stats.js';
 const DAY = 86400;
 const LAST = 100;
 // One call computes at most this many games, to stay within the CPU time of a request.
-export const MAX_GAMES = 15;
+export const MAX_GAMES = 8;
 // Records of 30 days of one busy player, for the reservation of the read budget (ADR-021).
 const MOST_RECORDS = 1500;
 
@@ -73,6 +73,7 @@ const WRITE = `UPDATE game_ratings SET stale = 0, ${COLUMNS.map((c, i) => `${c} 
   WHERE game_id = ?1 AND rev = ?2`;
 
 const numbers = (list) => JSON.parse(`[${list ?? ''}]`);
+// The three zeros are totals of their own (below): summarize() must not get an undefined value.
 const rowOf = (n, at, from) => ({ tank_id: n[at], battles: n[from], wins: n[from + 1], damage: n[from + 2], spotted: n[from + 3], frags: n[from + 4], def: n[from + 5], losses: 0, survived: 0, xp: 0 });
 
 function values(day, g) {
@@ -87,7 +88,8 @@ function values(day, g) {
   const totals = [[g.week_survived, g.week_xp], [g.month_survived, g.month_xp], [g.last_survived, g.last_xp]];
   if (g.border) {
     const [rest, ...n] = numbers(g.border);
-    const part = scale({ ...rowOf(n, 0, 1), survived: n[7], xp: n[8] }, rest / n[1]);
+    // A share of the battles can miss the whole number by a hair, and so the least number of battles.
+    const part = { ...scale({ ...rowOf(n, 0, 1), survived: n[7], xp: n[8] }, rest / n[1]), battles: rest };
     windows[2].push(part);
     totals[2] = [totals[2][0] + part.survived, totals[2][1] + part.xp];
   }

@@ -20,7 +20,8 @@ const MAX_POLL_ACCOUNTS = 2;
 function pollEnv(env) {
   const ids = String(env.STAGE_POLL_ACCOUNTS || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (env.STAGE_POLL !== 'enabled' || !env.WG_APPLICATION_ID || ids.length > MAX_POLL_ACCOUNTS) return null;
-  return { DB: env.DB, USER_CORE: env.USER_CORE, WG_APP_ID: env.WG_APPLICATION_ID, POLL_ACCOUNTS: ids.join(',') };
+  return { DB: env.DB, USER_CORE: env.USER_CORE, WG_APP_ID: env.WG_APPLICATION_ID, POLL_ACCOUNTS: ids.join(','),
+    RATING_CRON: env.RATING_CRON };
 }
 const pollOpen = (env) => Number(env.STAGE_POLL_UNTIL) > now();
 

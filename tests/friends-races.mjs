@@ -100,11 +100,9 @@ try {
       const w = await friends();
       let batches = 0;
       let computed = false;
-      const wrapped = { prepare: (sql) => DB.prepare(sql), batch: async (list) => {
+      const wrapped = { prepare: (sql) => { computed ||= /^\s*UPDATE game_ratings SET/.test(sql); return DB.prepare(sql); }, batch: async (list) => {
         if (++batches === at) await ok(action(w));
-        const result = await DB.batch(list);
-        computed ||= batches > 1 && list.length >= 4;
-        return result;
+        return DB.batch(list);
       } };
       const r = await ask(w, { ...env, DB: wrapped });
       if (batches < at) { // the action did not run: the reader was done before

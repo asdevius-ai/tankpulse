@@ -10,7 +10,7 @@ import { MAX_GAMES, dayOf, refreshRatings } from '../worker/src/ratings.js';
 
 const LIMITS = {
   friendsRead: 600_000, // rows for 200 friends of 40 battles a day, all sums out of date
-  packCpuMs: 3, // MAX_GAMES of them, with the parsing of the answer
+  packCpuMs: 1, // MAX_GAMES of them, with the parsing of the answer
   written: 1, // rows of game_ratings per game, 3 for the very first time
   limitRows: 5, // rows of auth_limits per request
 };

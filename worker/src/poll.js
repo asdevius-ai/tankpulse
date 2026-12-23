@@ -3,6 +3,7 @@
 import { STAT_KEYS, TANK_FIELDS, apiTankToRow, decide, diffTanks } from './diff.js';
 import { newStats, spend, wgGet } from './wg.js';
 import { matchPending, matchStatements } from './mod.js';
+import { refreshMembers } from './members.js';
 
 // One statement for any number of rows: rows go in as a single JSON parameter and
 // SQLite unpacks them with json_each on the D1 side (keeps Worker CPU low, e.g. for
@@ -190,5 +191,7 @@ export async function poll(env, now = Math.floor(Date.now() / 1000)) {
     console.error('meta write failed', e);
   }
   console.log(JSON.stringify(summary));
+  // Last, when everything of the poll is stored and logged: whatever happens here cannot harm it.
+  await refreshMembers(env, now, (n) => spend(stats, n));
   return summary;
 }

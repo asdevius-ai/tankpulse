@@ -1,7 +1,8 @@
-// What a friend sees (Phase 07.2): the rating of the viewer's friends and the page of one friend.
+// What others see of a person: the rating of the viewer's friends and the page of one friend (Phase
+// 07.2), and the rating of all players who take part (Phase 07.3).
 // Rights come from access.js as part of every statement. An answer is built from one transaction
 // that ran after any refresh, never from what was read before it.
-import { EVERY_FRIEND, LISTED, MAIN_GAME, ONE_FRIEND, READY_SUMS, friendShows, opened } from '../access.js';
+import { EVERY_FRIEND, LISTED, MAIN_GAME, MEMBERS, ONE_FRIEND, READY_SUMS, friendShows, hasName, isMember, opened, statsOpen } from '../access.js';
 import { EDITION, MAX_GAMES, dayOf, isCurrent, refreshRatings } from '../ratings.js';
 import { AuthError, now, reply } from './common.js';
 import { CARD_FIELDS, PROFILE_JOIN, PUBLIC_ID, RELATION, RELATION_JOINS, card } from './social.js';
@@ -35,7 +36,7 @@ const LATE_OR_ALL = `WITH shown AS MATERIALIZED (${FRIENDS}),
   SELECT ${COLUMNS}, ${REFRESH} FROM late
   UNION ALL SELECT ${COLUMNS}, NULL FROM shown WHERE NOT EXISTS (SELECT 1 FROM late)`;
 
-// The page: the own numbers and those of the friend, and before them what of the two is out of date.
+// The page: the own numbers, those of the friend, and which of the two are out of date.
 const own = (columns) => `SELECT ${state(3, 4)}, ${columns}
   FROM users u LEFT JOIN ${MAIN_GAME} ${READY_SUMS} WHERE u.id = ?1 AND u.status = 'active'`;
 const theirs = (columns) => `SELECT ${state(3, 4)}, ${columns}
@@ -82,17 +83,24 @@ async function refresh(env, req, late, time) {
   }
 }
 
-async function rating(env, req, viewer, time) {
-  const args = [viewer, dayOf(time), EDITION];
-  const { results: found } = await env.DB.prepare(LATE_OR_ALL).bind(...args, MAX_GAMES).all();
-  if (!found[0]?.refresh) return found;
-  await refresh(env, req, found, time);
-  return (await env.DB.prepare(ALL).bind(...args).all()).results;
+async function rows(env, statements) {
+  return (await env.DB.batch(statements)).map((r) => r.results);
+}
+
+// Refreshes at most once, and then reads everything again. Both parameters give a list of statements,
+// the last of which is the rating: the first with the games to refresh, if there are any, instead.
+async function rating(env, req, lateOrAll, all, time) {
+  const found = await rows(env, lateOrAll());
+  const last = found.at(-1);
+  if (!last[0]?.refresh) return found;
+  await refresh(env, req, last, time);
+  return rows(env, all());
 }
 
 export async function friendsRating(req, env, s) {
   const time = now();
-  const found = await rating(env, req, s.userId, time);
+  const args = [s.userId, dayOf(time), EDITION];
+  const [found] = await rating(env, req, () => [env.DB.prepare(LATE_OR_ALL).bind(...args, MAX_GAMES)], () => [env.DB.prepare(ALL).bind(...args)], time);
   const mine = found.find((r) => r.you);
   if (!mine) throw new AuthError('login_required', 401);
   // Friends without a battle are left out like those who closed their statistics.
@@ -105,23 +113,106 @@ export async function friendsRating(req, env, s) {
   });
 }
 
+// --- all players ------------------------------------------------------------------------------
+
+// The windows with the fewest battles for a place, and what the table can be sorted by. Nothing of
+// the request gets into SQL, it only chooses from these two.
+const MINIMUM = { d7: 50, d30: 100, b100: 100 };
+const SORTS = {
+  wn8: (w) => `r.${w}_wn8`,
+  winrate: (w) => `r.${w}_wins / r.${w}_battles`,
+  damage: (w) => `r.${w}_damage / r.${w}_battles`,
+  battles: (w) => `r.${w}_battles`,
+};
+const TOP = 100;
+const LAST_BATTLE = 30 * 86400;
+
+// Whether the viewer takes part: the terms of access.js without the account, so that a person whose
+// account is not linked now can still take the consent back.
+const JOINED = `SELECT EXISTS (SELECT 1 FROM user_privacy b WHERE b.user_id = u.id
+    AND b.category = 'leaderboard' AND b.level = 'public') AND ${statsOpen('u.id')} AND ${hasName('u.id')} AS joined
+  FROM users u WHERE u.id = ?1 AND u.status = 'active'`;
+
+// Three kinds of rows: the first TOP places, the row of the viewer (you = 1, also when it is among
+// the others) with the number of members above, or the members to refresh. `value` is what the table
+// is sorted by, null without a place. The numbers of members who have no place leave the database
+// for nobody but themselves.
+//
+// Refreshed are the viewer, then in turn a member of the shown places and one of the others, in both
+// groups those counted longest ago: the top is right soon, and nobody waits for ever.
+const CELLS = 'display_name, avatar_kind, avatar_id, battles, wn8, wins, damage, value';
+function globalSql(w, sort, late) {
+  return `WITH board AS MATERIALIZED (SELECT u.id = ?1 AS you, u.public_id, p.display_name, p.avatar_kind, p.avatar_id, ${state(2, 3)},
+      ${IN_RATING.map((c) => `r.${w}_${c} AS ${c}`).join(', ')}, ${GAME},
+      CASE WHEN r.${w}_battles >= ${MINIMUM[w]} AND r.last_ts >= ?4 THEN ${SORTS[sort](w)} END AS value
+    FROM ${MEMBERS} ${READY_SUMS} WHERE ${isMember}),
+  top AS NOT MATERIALIZED (SELECT * FROM board WHERE value IS NOT NULL ORDER BY value DESC, public_id LIMIT ${TOP}),
+  mine AS MATERIALIZED (SELECT ${CELLS} FROM (SELECT u.id = ?1 AS you, p.display_name, p.avatar_kind, p.avatar_id,
+      ${IN_RATING.map((c) => `r.${w}_${c} AS ${c}`).join(', ')},
+      CASE WHEN r.${w}_battles >= ${MINIMUM[w]} AND r.last_ts >= ?4 THEN ${SORTS[sort](w)} END AS value
+    FROM ${MEMBERS} ${READY_SUMS} WHERE b.user_id = ?1 AND ${isMember})),
+  total AS MATERIALIZED (SELECT COALESCE(max(state < 2), 0) AS updating, count(CASE WHEN value > (SELECT value FROM mine) THEN 1 END) AS above FROM board)
+  ${late ? `, late AS MATERIALIZED (SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY shown ORDER BY day, last_ts) AS turn
+      FROM (SELECT board.*, game_id IN (SELECT game_id FROM top) AS shown FROM total CROSS JOIN board WHERE updating AND state < 2))
+    ORDER BY you DESC, turn, shown DESC LIMIT ?5)
+  SELECT NULL AS kind, ${CELLS}, NULL AS above, NULL AS updating, ${REFRESH} FROM late UNION ALL` : ''}
+  SELECT 'total' AS kind, ${CELLS}, above, updating, NULL FROM total LEFT JOIN mine ${late ? 'WHERE NOT EXISTS (SELECT 1 FROM late)' : ''}
+  UNION ALL SELECT CASE WHEN you THEN 'you' END, ${CELLS}, NULL, NULL, NULL FROM top ${late ? 'WHERE NOT EXISTS (SELECT 1 FROM late)' : ''}`;
+}
+
+export async function globalRating(req, env, s, url) {
+  const window = url.searchParams.get('window') ?? 'd30';
+  const sort = url.searchParams.get('sort') ?? 'wn8';
+  if (!Object.hasOwn(MINIMUM, window) || !Object.hasOwn(SORTS, sort)
+    || [...url.searchParams.keys()].sort().some((k, i, all) => !['window', 'sort'].includes(k) || k === all[i - 1])) throw new AuthError('bad_request');
+  const time = now();
+  const args = [s.userId, dayOf(time), EDITION, time - LAST_BATTLE];
+  const joined = () => env.DB.prepare(JOINED).bind(s.userId);
+  const [[viewer], found] = await rating(env, req,
+    () => [joined(), env.DB.prepare(globalSql(window, sort, true)).bind(...args, MAX_GAMES)],
+    () => [joined(), env.DB.prepare(globalSql(window, sort, false)).bind(...args)], time);
+  if (!viewer) throw new AuthError('login_required', 401);
+  const [total, ...top] = found;
+  const row = (r, place, you) => {
+    const { name, initials, avatar } = card(r);
+    return { place, name, initials, avatar, you, battles: r.battles, wn8: r.wn8,
+      winrate: r.battles ? (100 * r.wins) / r.battles : null, damage: r.battles ? r.damage / r.battles : null };
+  };
+  let place = 0;
+  return reply(200, {
+    as_of: time,
+    updating: Boolean(total.updating),
+    joined: Boolean(viewer.joined),
+    minimum: MINIMUM[window],
+    // Equal values share a place, and the next one is left out.
+    rows: top.map((r, i) => row(r, place = i && r.value === top[i - 1].value ? place : i + 1, r.kind === 'you')),
+    you: total.display_name === null ? null : row(total, total.value === null ? null : total.above + 1, true),
+  });
+}
+
 export async function friendPage(req, env, s, _url, publicId) {
   const missing = () => new AuthError('not_found', 404);
   if (!PUBLIC_ID.test(publicId)) throw missing();
   const time = now();
   const pair = [s.userId, publicId];
   const windowed = [...pair, dayOf(time), EDITION];
-  const { results: late } = await env.DB.prepare(PAGE_LATE).bind(...windowed).all();
-  if (late.length) await refresh(env, req, late, time);
-  const [[person], [mine], [stats], games, friends] = (await env.DB.batch([
+  const read = () => rows(env, [
     env.DB.prepare(FRIEND).bind(...pair),
     env.DB.prepare(own(numbers(ON_PAGE))).bind(...windowed),
     env.DB.prepare(theirs(numbers(ON_PAGE))).bind(...windowed),
     env.DB.prepare(FRIEND_GAMES).bind(...pair),
     env.DB.prepare(FRIENDS_OF_FRIEND).bind(...pair),
-  ])).map((r) => r.results);
-  if (!mine) throw new AuthError('login_required', 401);
+    env.DB.prepare(PAGE_LATE).bind(...windowed),
+  ]);
+  let found = await read();
+  const late = found.at(-1);
+  if (late.length) {
+    await refresh(env, req, late, time);
+    found = await read();
+  }
+  const [[person], [mine], [stats], games, friends] = found;
   if (!person) throw missing();
+  if (!mine) throw new AuthError('login_required', 401);
   // A closed field is null, and so is an open one with nothing in it.
   return reply(200, {
     person: card(person),

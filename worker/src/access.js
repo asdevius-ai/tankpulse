@@ -1,5 +1,5 @@
 // Who may see what of another person (ADR-022, ADR-023). Every route that shows somebody's data to
-// a friend takes its conditions from here and puts them into the statement that reads the data, so
+// others takes its conditions from here and puts them into the statement that reads the data, so
 // a right that ended a moment ago shows nothing. Never decide with a separate query beforehand.
 //
 // In all fragments ?1 is the viewer, `u` the users row of the other person and `f` the friendship.
@@ -32,6 +32,19 @@ export const ONE_FRIEND = `users u JOIN friendships f ON u.public_id = ?2
 // hang on the id of this very link, so sums of an earlier owner never match.
 export const MAIN_GAME = 'game_accounts g ON g.user_id = u.id AND g.is_primary = 1';
 export const READY_SUMS = 'LEFT JOIN game_ratings r ON r.game_id = g.id';
+
+// Taking part in the rating of all players needs a name and statistics that are not closed. The same
+// words decide about the consent and, later, about every single reading. `id` is the user.
+export const statsOpen = (id) => `EXISTS (SELECT 1 FROM user_privacy o
+  WHERE o.user_id = ${id} AND o.category = 'stats' AND o.level <> 'private')`;
+export const hasName = (id) => `EXISTS (SELECT 1 FROM user_profiles n WHERE n.user_id = ${id} AND n.display_name IS NOT NULL)`;
+// Those who take part now, with `p` for the profile and `g` for the main account; needs isMember in
+// WHERE. It does not know the viewer: a block changes nothing in this table, or it would tell of the
+// block. The partial index privacy_board needs exactly these two literals.
+export const MEMBERS = `user_privacy b CROSS JOIN users u ON u.id = b.user_id
+  JOIN user_profiles p ON p.user_id = u.id JOIN ${MAIN_GAME}`;
+export const isMember = `b.category = 'leaderboard' AND b.level = 'public'
+  AND u.status = 'active' AND p.display_name IS NOT NULL AND ${statsOpen('u.id')}`;
 
 // Whether `u`, a friend of the viewer's friend, may appear in that friend's list: who shows the own
 // list is seen in those of others, except by the viewer they blocked or who blocked them.

@@ -180,12 +180,13 @@ test('privacy: eight private-by-default categories, Public and unknown refused',
   const by = Object.fromEntries(p.json.categories.map((c) => [c.category, c.level]));
   assert.equal(by.friends, 'private');
   assert.equal(by.stats, 'friends');
-  // Only what a friend can read by now may be opened to friends.
+  // Only what a friend can read by now may be opened to friends. The form offers no Public, also not
+  // for the rating of all players, which has its own button (tests/board.test.mjs).
   assert.deepEqual(p.json.categories.filter((c) => c.allowed.includes('friends')).map((c) => c.category), ['profile', 'games', 'stats', 'friends']);
   assert.ok(p.json.categories.every((c) => c.allowed[0] === 'private' && !c.allowed.includes('public')));
   assert.equal((await get(t, v, '/api/me/privacy')).json.categories.find((c) => c.category === 'stats').level, 'private');
   for (const [body, status] of [[{ stats: 'public' }, 409], [{ battles: 'friends' }, 409], [{ battle_details: 'friends' }, 409],
-    [{ achievements: 'friends' }, 409], [{ profile: 'private', battles: 'friends' }, 409], [{ leaderboard: 'friends' }, 409], [{ leaderboard: 'public' }, 409],
+    [{ achievements: 'friends' }, 409], [{ profile: 'private', battles: 'friends' }, 409], [{ leaderboard: 'friends' }, 409],
     [{ secret: 'private' }, 400], [{ stats: 'everyone' }, 400], [{ stats: 1 }, 400], [{}, 400], [{ stats: null }, 400]]) {
     assert.equal((await patch(body)).status, status, JSON.stringify(body));
   }

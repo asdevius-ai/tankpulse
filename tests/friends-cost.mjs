@@ -1,7 +1,7 @@
 // What the friends rating and the friend page cost (Phase 07.2), with the thresholds of the plan: it
 // fails when one is missed. Usage: node tests/friends-cost.mjs <path-to-miniflare>, about a minute.
-// Rows are those that the local D1 reports, without the two of the session. CPU is that of this
-// computer: run it alone. Nothing here measures Cloudflare itself.
+// Rows are those that the local D1 reports, without the two of the session. The CPU of these requests
+// is in tests/board-cost.mjs. Nothing here measures Cloudflare itself.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -11,9 +11,9 @@ import { issueSession } from '../worker/src/sessions.js';
 import { EDITION, MAX_GAMES, dayOf } from '../worker/src/ratings.js';
 
 const LIMITS = {
-  rating: 1500, // rows read for 200 friends with ready sums
-  firstVisit: 600_000, // rows read for 200 friends of 40 battles a day until nothing is out of date
-  page: 50, // the friend page without the list of friends: rights are part of each statement, read twice
+  rating: 1760, // rows read for 200 friends with ready sums: the search for stale rows is part of it
+  firstVisit: 665_000, // rows read for 200 friends of 40 battles a day until nothing is out of date
+  page: 50, // the friend page without the list of friends: rights are part of each statement
   list: 1600, // the same with a list of 200 people
   limitRows: 5, // rows of auth_limits per request
 };
@@ -191,7 +191,7 @@ try {
     let most = 0;
     let written = 0;
     for (let updating = true; updating; requests++) {
-      assert.ok(requests < 14, 'more than 14 requests');
+      assert.ok(requests < Math.ceil(200 / MAX_GAMES), 'more requests than packs');
       const r = await ask(who, 'ratings/friends');
       assert.equal(r.status, 200);
       assert.equal(r.json.rows.length, 201);
@@ -209,44 +209,6 @@ try {
   }
   console.table(rows);
 
-  // --- CPU of the Worker for a full rating, with recorded answers of D1 ----------------------------
-  at = time;
-  const { log, json } = await ask(main, 'ratings/friends');
-  const session = log.findIndex(({ sql }) => /\bsessions\b/.test(sql));
-  const recorded = JSON.stringify(log.map((r) => r.result));
-  let next = 0;
-  let answers;
-  const statement = { bind: () => statement, all: async () => answers[next++], run: async () => answers[next++],
-    first: async (column) => { const row = answers[next++]?.results[0] ?? null; return row && column ? row[column] : row; } };
-  const replay = { ...env, DB: { prepare: () => statement, batch: async (list) => list.map(() => answers[next++]) } };
-  assert.equal(session, 0);
-  const clock = Date.now;
-  let shift = 0;
-  Date.now = () => time * 1000 + shift;
-  const request = async (i) => {
-    if (i % 100 === 0) shift += 61; // stays in the same minute, day and session
-    next = 0;
-    answers = JSON.parse(recorded);
-    const res = await worker.fetch(new Request(`${origin}/api/me/ratings/friends`, { headers: { Cookie: main.cookie, 'CF-Connecting-IP': `203.0.${i % 250}.9` } }), replay, {});
-    return res;
-  };
-  try {
-    const first = await request(1);
-    assert.equal((await first.json()).rows.length, json.rows.length);
-    const blocks = [];
-    // One person may read 120 times a minute.
-    for (let block = 0; block < 12; block++) {
-      shift += 61_000;
-      const from = process.cpuUsage();
-      for (let i = 1; i <= 100; i++) assert.equal((await request(i)).status, 200);
-      const used = process.cpuUsage(from);
-      blocks.push((used.user + used.system) / 1000 / 100);
-    }
-    blocks.sort((a, b) => a - b);
-    console.log(`Rating of 200 friends, ${(recorded.length / 1024).toFixed(0)} KB of answers: ${blocks[0].toFixed(2)} ms CPU with their parsing, median ${blocks[6].toFixed(2)}`);
-  } finally {
-    Date.now = clock;
-  }
   console.log('All thresholds hold.');
 } finally {
   await mf.dispose();

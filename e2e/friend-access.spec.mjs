@@ -73,3 +73,44 @@ test('the settings form opens four categories to a friend and closes them again'
   expect((await apiSend(page, 'DELETE', '/api/me/friends/' + aliceId)).status).toBe(204);
   expect((await apiGet(alice.page, '/api/me/social/friends/' + bob.publicId)).status).toBe(404);
 });
+
+// Taking part in the rating of all players has its own button and text later (07.6). Until then the
+// form shows the row like the other closed ones and never switches it on, also from an older page.
+test('the settings form cannot join the rating of all players, only leave it', async ({ seed, open }) => {
+  const { page } = await open(await seed({ google: 'g-board', games: [986] }));
+  expect((await apiSend(page, 'PATCH', '/api/me/profile', { display_name: 'Board' })).status).toBe(200);
+  const joined = async () => (await apiGet(page, '/api/me/ratings/global')).body.joined;
+  const sent = [];
+  page.on('request', (r) => { if (r.method() === 'PATCH' && r.url().endsWith('/api/me/privacy')) sent.push(r.postDataJSON()); });
+  await page.goto('/#/me/settings');
+  const form = page.locator('[data-privacy]');
+  const choice = (name) => form.getByRole('radiogroup', { name, exact: true });
+  const save = async (text) => {
+    await form.getByRole('button', { name: 'Зберегти приватність' }).click();
+    await expect(form.getByRole('status')).toHaveText(text);
+  };
+  await expect(choice('Рейтинги').getByRole('radio')).toHaveCount(1);
+  await expect(choice('Рейтинги').getByLabel('Лише я')).toBeChecked();
+  // Everything the form can open is opened: the rating of all players is not among it.
+  for (const group of await form.getByRole('radiogroup').all()) await group.getByRole('radio').last().check();
+  await save('Зміни збережено.');
+  expect(sent.pop()).toEqual({ profile: 'friends', games: 'friends', stats: 'friends', friends: 'friends' });
+  expect(await joined()).toBe(false);
+
+  // Joined through the API: the form leaves it alone when another row is saved, and can end it.
+  expect((await apiSend(page, 'PATCH', '/api/me/privacy', { leaderboard: 'public' })).status).toBe(200);
+  expect(await joined()).toBe(true);
+  await page.reload();
+  await expect(choice('Статистика').getByLabel('Друзі')).toBeChecked();
+  await expect(choice('Рейтинги').getByRole('radio')).toHaveCount(1);
+  await expect(choice('Рейтинги').getByLabel('Лише я')).not.toBeChecked();
+  sent.length = 0;
+  await choice('Друзі').getByLabel('Лише я').check();
+  await save('Зміни збережено.');
+  expect(sent).toEqual([{ friends: 'private' }]);
+  expect(await joined()).toBe(true);
+  await choice('Рейтинги').getByLabel('Лише я').check();
+  await save('Зміни збережено.');
+  expect(sent.pop()).toEqual({ leaderboard: 'private' });
+  expect(await joined()).toBe(false);
+});

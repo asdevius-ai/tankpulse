@@ -15,8 +15,8 @@ import { gameRows, shapeGames } from './games.js';
 import { VISIBLE_PENDING } from '../mod.js';
 import { SUM_COLS, lastNSql, periodSql, totals, visibleBattles, visibleRecords } from '../stats.js';
 import { initialsOf, profileName, searchKey } from '../social-policy.js';
-import { FRIEND_CATEGORIES } from '../access.js';
-import { friendPage, friendsRating } from './compare.js';
+import { FRIEND_CATEGORIES, hasName, statsOpen } from '../access.js';
+import { friendPage, friendsRating, globalRating } from './compare.js';
 import { socialHandler } from './social.js';
 
 export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me/');
@@ -34,8 +34,11 @@ export const DEFAULT_LEVELS = {
   friends: 'private', achievements: 'private', leaderboard: 'private',
 };
 // Only what friends can read already may be opened to them: a level chosen before that would open
-// the category later without a new decision. There is no public route, so Public is refused.
+// the category later without a new decision. The settings form offers exactly these levels.
 const ALLOWED_LEVELS = Object.fromEntries(CATEGORIES.map((c) => [c, FRIEND_CATEGORIES.includes(c) ? ['private', 'friends'] : ['private']]));
+// Taking part in the rating of all players. The form does not offer it: consent needs the text beside
+// the button of the rating itself, and an older page draws whatever is in the list above.
+const isJoining = (category, level) => category === 'leaderboard' && level === 'public';
 
 // --- parameters -------------------------------------------------------------------------
 function intParam(url, name, { min, max, fallback }) {
@@ -140,6 +143,10 @@ async function patchProfile(req, env, s) {
       time),
     ...('display_name' in change ? [env.DB.prepare(`UPDATE user_social_settings SET search_key = ? WHERE user_id = ?`)
       .bind(searchKey(change.display_name), s.userId)] : []),
+    // Without a name nobody takes part in the rating of all players, and a later name, which may be
+    // the nickname of a linked account, is no new consent.
+    ...(change.display_name === null ? [env.DB.prepare(`UPDATE user_privacy SET level = 'private', updated_at = ?2
+      WHERE user_id = ?1 AND category = 'leaderboard' AND level <> 'private'`).bind(s.userId, time)] : []),
     await auditStatement(env, req, { actor: s.userId, action: 'profile_update', provider: 'session' }),
   ]);
   return reply(200, { profile: await readProfile(env, s.userId) });
@@ -381,33 +388,50 @@ async function getPrivacy(req, env, s) {
 }
 
 async function patchPrivacy(req, env, s) {
-  const input = await body(req);
-  const entries = Object.entries(input);
-  if (!entries.length || entries.length > CATEGORIES.length) throw new AuthError('bad_request');
-  for (const [category, level] of entries) {
+  const levels = await body(req);
+  const asked = Object.entries(levels);
+  if (!asked.length || asked.length > CATEGORIES.length) throw new AuthError('bad_request');
+  for (const [category, level] of asked) {
     if (!CATEGORIES.includes(category) || typeof level !== 'string') throw new AuthError('bad_request');
     if (!['public', 'friends', 'private'].includes(level)) throw new AuthError('bad_request');
-    // Public and anything else not offered yet: a refusal that names no other state.
-    if (!ALLOWED_LEVELS[category].includes(level)) throw new AuthError('level_unavailable', 409);
+    // Anything not offered yet: a refusal that names no other state.
+    if (!ALLOWED_LEVELS[category].includes(level) && !isJoining(category, level)) throw new AuthError('level_unavailable', 409);
   }
-  // Closing categories is never stopped by the daily cap. It follows an opening, which is counted,
-  // so it is bounded all the same; a request that changes nothing costs nothing. The levels read
-  // here only choose the limits: another tab may open a category meanwhile, so what is asked to be
-  // private is written in any case.
+  const joining = levels.leaderboard === 'public';
+  if (joining && levels.stats === 'private') throw new AuthError('stats_required', 409);
+  // Whoever closes the statistics leaves the rating of all players, and does not come back with them.
+  if (levels.stats === 'private') levels.leaderboard = 'private';
+
+  // What joining needs, after this request. This early look writes nothing, not even a counter, when
+  // it refuses; the statement below decides.
+  const terms = () => env.DB.prepare(`SELECT ${statsOpen('?1')} AS stats, ${hasName('?1')} AS name,
+    EXISTS (SELECT 1 FROM user_privacy WHERE user_id = ?1 AND category = 'leaderboard' AND level = 'public') AS joined`).bind(s.userId);
+  const refuse = (row) => {
+    if (!row.stats && !levels.stats) throw new AuthError('stats_required', 409);
+    if (!row.name) throw new AuthError('profile_name_required', 409);
+  };
+  if (joining) refuse(await terms().first());
+
+  // Closing is never stopped by a limit. It follows an opening, which is counted, so it is bounded
+  // all the same; a request that changes nothing costs nothing. The levels read here only choose the
+  // limits: another tab may open a category meanwhile, so what is asked to be private is written in
+  // any case.
   const current = Object.fromEntries((await readPrivacy(env, s.userId)).map((c) => [c.category, c.level]));
-  const changed = entries.filter(([category, level]) => current[category] !== level);
-  const closing = changed.every(([, level]) => level === 'private');
-  if (changed.length) await limit(env, req, [['profile:user', s.userId], ...(closing ? [] : [['daily:user', s.userId], ['privacy_open:user', s.userId]])]);
-  const levels = Object.fromEntries(closing ? entries.filter(([, level]) => level === 'private') : entries);
-  const time = now();
-  await env.DB.batch([
-    // One statement that skips equal levels, so parallel repeats write neither rows nor audit.
+  const opening = Object.entries(levels).some(([category, level]) => level !== 'private' && current[category] !== level);
+  if (opening) await limit(env, req, [['profile:user', s.userId], ['daily:user', s.userId], ['privacy_open:user', s.userId]]);
+  const written = opening ? levels : Object.fromEntries(Object.entries(levels).filter(([, level]) => level === 'private'));
+  const [, , after] = await env.DB.batch([
+    // One statement that skips equal levels, so parallel repeats write neither rows nor audit. Who
+    // joins without open statistics or without a name changes nothing at all.
     env.DB.prepare(`INSERT INTO user_privacy(user_id, category, level, updated_at)
-      SELECT ?1, j.key, j.value, ?3 FROM json_each(?2) j WHERE true
+      SELECT ?1, j.key, j.value, ?3 FROM json_each(?2) j
+      WHERE NOT ?4 OR ((?5 OR ${statsOpen('?1')}) AND ${hasName('?1')})
       ON CONFLICT(user_id, category) DO UPDATE SET level = excluded.level, updated_at = excluded.updated_at
-      WHERE level <> excluded.level`).bind(s.userId, JSON.stringify(levels), time),
+      WHERE level <> excluded.level`).bind(s.userId, JSON.stringify(written), now(), joining ? 1 : 0, levels.stats ? 1 : 0),
     await auditStatement(env, req, { actor: s.userId, action: 'privacy_update', provider: 'session' }, { ifChanged: true }),
+    terms(),
   ]);
+  if (joining && !after.results[0].joined) refuse(after.results[0]);
   return reply(200, { categories: await readPrivacy(env, s.userId) });
 }
 
@@ -422,6 +446,7 @@ const GET = {
   '/api/me/battles/tanks': getBattleTanks,
   '/api/me/privacy': getPrivacy,
   '/api/me/ratings/friends': friendsRating,
+  '/api/me/ratings/global': globalRating,
 };
 const PATCH = {
   '/api/me/profile': patchProfile,
