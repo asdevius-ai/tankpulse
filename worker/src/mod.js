@@ -11,6 +11,8 @@
 // batch and after every poll, so whichever of the two comes second does it; each
 // D1 batch is one transaction.
 
+import { detailError } from './detail.js';
+
 export const MAX_BODY = 300_000; // a real battle is ~25 KB
 export const MAX_DETAIL = 200_000; // compressed detail, decoded
 // No tokens: anyone may post for a tracked player, so keep junk small and rare.
@@ -28,6 +30,18 @@ export const UNMATCHED_AFTER = 6 * 3600;
 const MATCH_KEYS = ['wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
 const SUMMARY_KEYS = ['tank_id', 'ts', 'bonus_type', ...MATCH_KEYS];
 const RANDOM = 1;
+
+// The highest value of each number, far above anything the game gives: a refused battle is
+// lost for good, so these only keep out nonsense. Random battles are 15 against 15; event
+// modes have more vehicles, respawns and huge health pools.
+const LIMITS_RANDOM = { damage: 100_000, spotted: 60, frags: 60, def: 10_000, xp: 100_000 };
+const LIMITS_OTHER = { damage: 100_000_000, spotted: 10_000, frags: 10_000, def: 1_000_000, xp: 10_000_000 };
+const MAX_BONUS_TYPE = 100_000;
+
+// The client's compact descriptor of a vehicle: item type 1 in the low 4 bits, then the nation
+// and the number within the nation. No list of tanks, so a new one is never refused.
+const MAX_TANK_ID = 2 ** 24;
+const isTank = (id) => (id & 15) === 1 && id < MAX_TANK_ID;
 
 class BadRequest extends Error {}
 
@@ -48,6 +62,12 @@ export function parseBattle(body) {
   }
   for (const k of ['wins', 'losses', 'survived']) if (summary[k] > 1) throw new BadRequest(`summary.${k} must be 0 or 1`);
   if (summary.wins + summary.losses > 1) throw new BadRequest('summary: wins + losses must be ≤ 1');
+  const random = summary.bonus_type === RANDOM;
+  const limits = random ? LIMITS_RANDOM : LIMITS_OTHER;
+  for (const k of Object.keys(limits)) if (summary[k] > limits[k]) throw new BadRequest(`summary.${k} is out of range`);
+  if (summary.bonus_type > MAX_BONUS_TYPE) throw new BadRequest('summary.bonus_type is out of range');
+  // 0: the mod found no vehicle of the player, possible in special modes only.
+  if (!isTank(summary.tank_id) && (random || summary.tank_id !== 0)) throw new BadRequest('summary.tank_id is not a vehicle');
   if (summary.ts < 1_500_000_000 || summary.ts > 4_000_000_000) throw new BadRequest('summary.ts is out of range');
   let detail = null;
   if (body.detail != null) {
@@ -179,6 +199,10 @@ export async function handleBattle(req, env, json) {
   if (!who.results.length) return json({ error: 'player is not tracked by the site' }, 403);
   const r = recent.results[0];
   if (r.hour >= LIMIT_HOUR || r.day >= LIMIT_DAY) return json({ error: 'too many battles, try later' }, 429);
+
+  // Last, because it is the only check that costs CPU: posts refused above never get here.
+  const bad = b.detail && (await detailError(b));
+  if (bad) return json({ error: bad }, 400);
 
   const s = b.summary;
   const stmts = [
