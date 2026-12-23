@@ -5,7 +5,7 @@
 // drawn with the in-game class markers; the map zooms (wheel, pinch, buttons) and pans.
 // Beside it, the battle's timeline follows the replay. A platoon mate who also runs the
 // mod sent his own record: picking him on the map switches the timeline to his.
-import { esc, icon, placeIndicator, tierRoman } from './ui.js?v=my04zqu7';
+import { esc, icon, placeIndicator, tierRoman } from './ui.js?v=my0euxc7';
 
 const VIEW = 1000; // SVG user units across the map
 const ALLY = '#5bd08a';
@@ -16,12 +16,13 @@ const SPEEDS = [1, 4, 10, 20];
 const ZMAX = 5; // most minimap images are 512 px in the client
 const LABELS_FROM = 520; // px of map width: tank names from here on
 const REL_UA = { me: 'я', ally: 'союзник', enemy: 'противник' };
-const CLASS_UA = { lightTank: 'легкий танк', mediumTank: 'середній танк', heavyTank: 'важкий танк', 'AT-SPG': 'ПТ-САУ', SPG: 'САУ' };
+const CLASS_UA = { __proto__: null, lightTank: 'легкий танк', mediumTank: 'середній танк', heavyTank: 'важкий танк', 'AT-SPG': 'ПТ-САУ', SPG: 'САУ' };
 
 // Class markers as on the in-game minimap, in screen pixels around (0, 0): light,
 // medium and heavy tanks are diamonds cut by 0, 1 and 2 stripes, tank destroyers a
 // triangle pointing down, artillery a square.
 const SHAPES = {
+  __proto__: null,
   lightTank: ['M0 -6.5L6.5 0L0 6.5L-6.5 0Z', ''],
   mediumTank: ['M0 -7.5L7.5 0L0 7.5L-7.5 0Z', 'M-3.75 3.75L3.75 -3.75'],
   heavyTank: ['M0 -9L9 0L0 9L-9 0Z', 'M-6 3L3 -6M-3 6L6 -3'],
@@ -113,7 +114,7 @@ export function battleMap(el, n, { acc, timeline: myTimeline = [] }) {
     const who = el.querySelector('.bm-who');
     who.hidden = !ready.length;
     who.innerHTML = ready.length
-      ? `<button data-v="" class="${pov == null ? 'on' : ''}">Моя</button>${ready.map(([vid]) => `<button data-v="${vid}" class="${pov === vid ? 'on' : ''}" title="Хронологія взводного">${esc(playerOf(vid)?.name || '#' + vid)}</button>`).join('')}`
+      ? `<button data-v="" class="${pov == null ? 'on' : ''}">Моя</button>${ready.map(([vid]) => `<button data-v="${esc(vid)}" class="${pov === vid ? 'on' : ''}" title="Хронологія взводного">${esc(playerOf(vid)?.name || '#' + vid)}</button>`).join('')}`
       : '';
     who.querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => setPov(btn.dataset.v ? Number(btn.dataset.v) : null)));
     if (ready.length) requestAnimationFrame(() => placeIndicator(who));
@@ -330,7 +331,7 @@ export function battleMap(el, n, { acc, timeline: myTimeline = [] }) {
     const k = rel === 'me' ? 1.25 : 1;
     const lbl = rel === 'me' ? 'Я' : p?.tank?.short_name || '';
     const focus = vid === pov ? ' focus' : '';
-    return `<g class="bm-tank ${rel}${ghost ? ' ghost' : ''}${focus}" data-vid="${vid}" transform="translate(${x} ${y}) scale(${s})"><circle r="14" class="bm-hit"/><g transform="scale(${k})"><path class="body" d="${body}"/>${cuts ? `<path class="cut" d="${cuts}"/>` : ''}</g>${labels && lbl ? `<text class="bm-lbl" x="${rel === 'me' ? 14 : 11}" y="4">${esc(lbl)}</text>` : ''}</g>`;
+    return `<g class="bm-tank ${rel}${ghost ? ' ghost' : ''}${focus}" data-vid="${esc(vid)}" transform="translate(${x} ${y}) scale(${s})"><circle r="14" class="bm-hit"/><g transform="scale(${k})"><path class="body" d="${body}"/>${cuts ? `<path class="cut" d="${cuts}"/>` : ''}</g>${labels && lbl ? `<text class="bm-lbl" x="${rel === 'me' ? 14 : 11}" y="4">${esc(lbl)}</text>` : ''}</g>`;
   };
 
   const draw = () => {
@@ -399,7 +400,7 @@ export function battleMap(el, n, { acc, timeline: myTimeline = [] }) {
       if (from) fx += `<line class="bm-tracer ${cls}" x1="${X(from.x)}" y1="${Y(from.z)}" x2="${tx}" y2="${ty}" style="opacity:${fade}"/>`;
       fx += `<circle class="bm-burst ${cls}" cx="${tx}" cy="${ty}" r="${(8 + k * (big ? 30 : 20)) * s}" style="opacity:${fade}"/>`;
       if (k < 0.35) fx += `<circle class="bm-core ${cls}" cx="${tx}" cy="${ty}" r="${(big ? 9 : 6) * (1 - k * 2) * s}"/>`;
-      nums += `<text class="bm-dmg ${cls}${big ? ' big' : ''}" transform="translate(${tx} ${ty - (16 + k * 26) * s}) scale(${s})" text-anchor="middle" style="opacity:${k < 0.6 ? 1 : ((1 - k) / 0.4).toFixed(3)}">−${h.dmg}</text>`;
+      nums += `<text class="bm-dmg ${cls}${big ? ' big' : ''}" transform="translate(${tx} ${ty - (16 + k * 26) * s}) scale(${s})" text-anchor="middle" style="opacity:${k < 0.6 ? 1 : ((1 - k) / 0.4).toFixed(3)}">−${esc(h.dmg)}</text>`;
     }
     gFx.innerHTML = fx;
     gNums.innerHTML = nums;
@@ -416,7 +417,7 @@ export function battleMap(el, n, { acc, timeline: myTimeline = [] }) {
       const died = deathAt.get(vid);
       if (died != null && died <= t) {
         const p = lastSeen(list, died);
-        if (p) dead += `<g class="bm-dead ${rel}" data-vid="${vid}" transform="translate(${X(p.x)} ${Y(p.z)}) scale(${s})"><circle r="11" class="bm-hit"/><path d="M-5 -5L5 5M5 -5L-5 5"/></g>`;
+        if (p) dead += `<g class="bm-dead ${rel}" data-vid="${esc(vid)}" transform="translate(${X(p.x)} ${Y(p.z)}) scale(${s})"><circle r="11" class="bm-hit"/><path d="M-5 -5L5 5M5 -5L-5 5"/></g>`;
         continue;
       }
       const p = posAt(list, t);
@@ -458,7 +459,7 @@ export function battleMap(el, n, { acc, timeline: myTimeline = [] }) {
   const tipHtml = (vid, ghost, pinned) => {
     const p = byVid.get(vid);
     const rel = relation(vid);
-    if (!p) return `<b>#${vid}</b><span>${REL_UA[rel]}</span>`;
+    if (!p) return `<b>#${esc(vid)}</b><span>${REL_UA[rel]}</span>`;
     const tk = p.tank || {};
     const me = byVid.get(myVid);
     const squad = p.platoon_id && me?.platoon_id === p.platoon_id && vid !== myVid ? ' · мій взвод' : '';
