@@ -93,7 +93,7 @@
 
 ### GET /api/me/privacy · PATCH /api/me/privacy
 
-`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, `friends` для `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Збережені рівні застосовуватимуться до читання іншими профілями після відкриття відповідних маршрутів у Phase 07.
+`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, `friends` для `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Збережені рівні застосовуватимуться до читання іншими профілями після відкриття відповідних маршрутів у Phase 07. Міграція 0008 один раз скидає всі рівні на `private`, новий профіль теж починає з `private` в усіх категоріях.
 
 ## Коди помилок
 

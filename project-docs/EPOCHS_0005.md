@@ -7,7 +7,7 @@
 Лише додає. Жоден рядок `records`, `mod_battles` чи іншої таблиці не видаляється й не змінюється, окрім нового nullable-стовпця `epoch_id`.
 
 - `user_profiles(user_id, display_name, bio, avatar_kind, avatar_id, created_at, updated_at)`. `display_name` NULL означає «ініціали основного акаунта». Обмеження в БД: ім’я 1–32 символи без розмітки й керувальних символів, опис ≤ 280 без `<`, `>` і NUL, аватар — режим ініціалів або id вбудованого набору 1–16, без хендла й завантажень.
-- `user_privacy(user_id, category, level)` — вісім категорій ADR-006 (`profile, games, stats, battles, battle_details, friends, achievements, leaderboard`), рівні `public|friends|private`. Початково Private, `friends` — Friends Only. Тригер `user_defaults` створює рядки разом із користувачем, бекфіл — для наявних.
+- `user_privacy(user_id, category, level)` — вісім категорій ADR-006 (`profile, games, stats, battles, battle_details, friends, achievements, leaderboard`), рівні `public|friends|private`. Початково Private, `friends` — Friends Only (з 0008 усі вісім Private). Тригер `user_defaults` створює рядки разом із користувачем, бекфіл — для наявних.
 - `game_ownership_epochs(id, user_id, region, account_id, game_id, linked_at, unlinked_at)`, `epoch_id` у `records` і `mod_battles`, індекси `epoch_open` (унікальний частковий), `epoch_account`, `epoch_user`, `records_epoch`, `mod_battles_epoch`.
 - Тригери: відкриття й закриття епоха на INSERT/DELETE у `game_accounts`, заборона перетину, незмінність, заборона видалення, штамп `epoch_id`, перевірка належності рядка до свого акаунта.
 - `sessions.reauth_at` не додано. Він потрібен механізму reauth (05.7, ADR-016) і не використовується в 05.3, тож додається там, де з’явиться перший споживач.

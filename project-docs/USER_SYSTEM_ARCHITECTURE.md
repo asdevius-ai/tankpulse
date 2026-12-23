@@ -150,7 +150,7 @@ Public дозволяє перегляд усім, Friends Only — власни
 Загальна статистика | Private, Public лише за явною згодою | ACCEPTED
 Детальна історія боїв | Private | ACCEPTED
 Деталі окремих боїв | Private | ACCEPTED
-Список друзів | Friends Only | ACCEPTED
+Список друзів | Private, до міграції 0008 — Friends Only | ACCEPTED, змінено в Phase 07 ([ADR-023](../DECISIONS.md))
 Досягнення | Private | ACCEPTED
 Участь у глобальному лідерборді | Вимкнена до явного opt-in | ACCEPTED
 
