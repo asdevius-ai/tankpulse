@@ -8,11 +8,13 @@ import { createRequire } from 'node:module';
 import { makeD1, migrations } from './d1-sqlite.mjs';
 import worker from '../worker/src/index.js';
 import { issueSession } from '../worker/src/sessions.js';
+import { HALF } from '../worker/src/auth/quota.js';
 import { EDITION, MAX_GAMES, dayOf } from '../worker/src/ratings.js';
 
 const LIMITS = {
   rating: 1760, // rows read for 200 friends with ready sums: the search for stale rows is part of it
-  firstVisit: 665_000, // rows read for 200 friends of 40 battles a day until nothing is out of date
+  firstVisits: 530_000, // rows of one viewer of 200 friends until nothing is out of date, or until half of the budget
+    // is used: that half, one refresh of the busiest and the reading of the table
   page: 50, // the friend page without the list of friends: rights are part of each statement
   list: 1600, // the same with a list of 200 people
   limitRows: 5, // rows of auth_limits per request
@@ -178,34 +180,39 @@ try {
   assert.ok(plain.limits <= LIMITS.limitRows, `${plain.limits} rows of limits without a refresh`);
   console.log('Rows of limits: %d without a refresh', plain.limits);
   await people(3000, 200, all);
-  await battles(3000, 200, 1400, 40);
-  for (const [label, name, days] of [['the very first time', 'n', 0], ['the next day', 'o', 1]]) {
-    at = time;
-    const who = await viewer(name);
-    await edges(name, 3000, 200);
+  await battles(3000, 200, 1400, 10);
+  await people(4000, 200, all);
+  await battles(4000, 200, 1400, 40);
+  for (const [from, perDay] of [[3000, 10], [4000, 40]]) for (const [label, days] of [['the very first time', 0], ['the next day', 1]]) {
     at = time + days * DAY;
-    await run(`UPDATE sessions SET last_seen_at = ${at}, issued_at = ${at}, expires_at = ${at + DAY} WHERE user_id = '${name}'`);
+    // One viewer after another until nothing is out of date: whoever has used half of the budget of the
+    // day refreshes nobody else, and the next viewer of the same friends goes on.
+    let updating = true;
     let requests = 0;
-    let read = 0;
-    let limits = 0;
-    let most = 0;
-    let written = 0;
-    for (let updating = true; updating; requests++) {
-      assert.ok(requests < Math.ceil(200 / MAX_GAMES), 'more requests than packs');
-      const r = await ask(who, 'ratings/friends');
-      assert.equal(r.status, 200);
-      assert.equal(r.json.rows.length, 201);
-      most = Math.max(most, r.limits);
-      ({ updating } = r.json);
-      read += r.read;
-      limits += r.limits;
-      written += r.written;
+    for (let person = 1; updating; person++) {
+      assert.ok(person <= (perDay > 10 ? 2 : 1), 'more viewers than the plan says');
+      const who = await viewer(`v${from}-${days}-${person}`);
+      await edges(who.id, from, 200);
+      await run(`UPDATE sessions SET last_seen_at = ${at}, issued_at = ${at}, expires_at = ${at + DAY} WHERE user_id = '${who.id}'`);
+      const sum = { requests: 0, read: 0, written: 0, most: 0 };
+      for (let computed = true; updating && computed;) {
+        const r = await ask(who, 'ratings/friends');
+        assert.equal(r.status, 200);
+        assert.equal(r.json.rows.length, 201);
+        ({ updating } = r.json);
+        computed = r.written > r.limits;
+        sum.most = Math.max(sum.most, r.limits);
+        sum.read += r.read;
+        sum.written += r.written;
+        if (computed) sum.requests++;
+      }
+      assert.ok(sum.most <= LIMITS.limitRows, `${sum.most} rows of limits`);
+      assert.ok(sum.read <= LIMITS.firstVisits, `${sum.read} rows read`);
+      if (updating) assert.ok(sum.read >= HALF, `stopped after ${sum.read} rows`);
+      requests += sum.requests;
+      rows.push({ request: `200 friends, ${perDay} battles a day, ${label}, viewer ${person}: ${sum.requests} requests with a refresh${updating ? ', then half of the budget is used' : ''}`, read: sum.read, written: sum.written });
     }
-    console.log('Rows of limits: %d a request at most, %d in all', most, limits);
-    assert.ok(most <= LIMITS.limitRows, `${most} rows of limits`);
-    rows.push({ request: `200 friends, 40 battles a day, ${label}: ${requests} requests`, read, written });
     assert.equal(requests, Math.ceil(200 / MAX_GAMES));
-    assert.ok(read <= LIMITS.firstVisit, `${read} rows read`);
   }
   console.table(rows);
 

@@ -490,6 +490,23 @@ test('the friend page says when the own row is out of date, and hides no failure
   assert.equal((await page(t, alice, bob)).json.updating, false);
 });
 
+test('the page computes nothing for a friend whose statistics are closed, nor for people who are no friends', async () => {
+  const { t, alice, bob, carol } = await world();
+  edge(t, alice, carol, 'pending');
+  await rating(t, alice);
+  await link(t, carol, 7901);
+  battle(t, 7901);
+  battle(t, bob.games[0], { damage: 4000 });
+  await close(t, bob, 'stats');
+  const before = JSON.stringify(t.db.prepare('SELECT * FROM game_ratings ORDER BY account_id').all());
+  const closed = await page(t, alice, bob);
+  assert.deepEqual([closed.status, closed.json.stats, closed.json.updating], [200, null, false]);
+  assert.equal((await page(t, alice, carol)).status, 404);
+  assert.equal(JSON.stringify(t.db.prepare('SELECT * FROM game_ratings ORDER BY account_id').all()), before);
+  await open(t, bob, 'stats');
+  assert.equal((await page(t, alice, bob)).json.stats.b100.damage, 3000);
+});
+
 test('one person may read 120 times a minute, over both routes', async (ctx) => {
   const time = Math.floor(Date.now() / 1000);
   ctx.mock.method(Date, 'now', () => time * 1000);

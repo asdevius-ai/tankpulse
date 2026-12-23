@@ -12,8 +12,9 @@ import { SUM_COLS, lastRecords, visibleRecords } from './stats.js';
 
 const DAY = 86400;
 const LAST = 100;
-// One call computes at most this many games, to stay within the CPU time of a request.
-export const MAX_GAMES = 8;
+// One call computes at most this many games, to stay within the CPU time of a request also when the
+// isolate is new and nothing of this is compiled yet.
+export const MAX_GAMES = 4;
 // Records of 30 days of one busy player, for the reservation of the read budget (ADR-021).
 const MOST_RECORDS = 1500;
 
@@ -106,11 +107,15 @@ function values(day, g) {
 // left the row stale, a parallel refresh may have made it current, an unlink may have removed it. Read
 // the rows again with isCurrent(). Call this only for rows that are not current, and once per request:
 // it takes a place in the read budget and throws 429 rate_limited when there is none. The caller then
-// still has the numbers of before.
+// still has the numbers of before. When the viewer has used half of the budget of the day, only the
+// viewer's own games are computed.
 export async function refreshRatings(env, req, games, time = now()) {
   if (games.length > MAX_GAMES) throw new RangeError('too many games');
   if (!games.length) return 0;
-  await reserve(env, req, { games: games.map((g) => g.account_id), most: MOST_RECORDS });
+  const ids = (list) => list.map((g) => g.account_id);
+  const placed = new Set(await reserve(env, req, { games: ids(games), own: ids(games.filter((g) => g.user_id === env.reads?.userId)), most: MOST_RECORDS }));
+  games = games.filter((g) => placed.has(g.account_id));
+  if (!games.length) return 0;
   const db = env.DB;
   const day = dayOf(time);
   const list = JSON.stringify(games.map((g) => [g.id, g.account_id, g.user_id]));

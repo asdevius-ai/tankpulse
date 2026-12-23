@@ -167,3 +167,36 @@ test('isCurrent: day, edition, windows without battles, battles that leave and t
   check({ day: today, last_ts: today + DAY }, 1, 'today it is still outside');
   check({ day: today + DAY }, 0, 'computed by a clock that runs ahead');
 });
+
+test('after a time with a Worker before 07.3 only a consent that nothing has touched since stays', () => {
+  const again = readFileSync(new URL('../worker/rollback/before_0703_again.sql', import.meta.url), 'utf8');
+  const d = before();
+  d.exec(forward);
+  const BACK = 1000;
+  // stats, when they were changed, name, when the profile was changed, whether the consent stays
+  const people = {
+    untouched: ['friends', 999, 'Ann', 999, true], closed: ['private', 999, 'Bob', 999, false], nameless: ['friends', 999, null, 999, false],
+    reopened: ['friends', 1000, 'Cid', 999, false], renamed: ['friends', 999, 'Dan', 1001, false], both: ['private', 1000, null, 1000, false],
+  };
+  for (const [id, [stats, statsAt, name, nameAt]] of Object.entries(people)) {
+    user(d, id);
+    d.prepare("UPDATE user_privacy SET level = ?, updated_at = ? WHERE user_id = ? AND category = 'stats'").run(stats, statsAt, id);
+    d.prepare("UPDATE user_privacy SET level = 'public', updated_at = 900 WHERE user_id = ? AND category = 'leaderboard'").run(id);
+    d.prepare('UPDATE user_profiles SET display_name = ?, updated_at = ? WHERE user_id = ?').run(name, nameAt, id);
+  }
+  user(d, 'outsider');
+  const others = () => JSON.stringify([rows(d, "SELECT * FROM user_privacy WHERE category <> 'leaderboard' OR user_id = 'outsider'"), rows(d, 'SELECT * FROM user_profiles')]);
+  const kept = others();
+  const consent = () => JSON.stringify(rows(d, "SELECT * FROM user_privacy WHERE category = 'leaderboard'"));
+  const start = consent();
+  assert.throws(() => d.exec(again), /ROLLED_BACK_AT/, 'the time must be filled in');
+  assert.equal(consent(), start);
+  const sql = again.replace(/^--.*$/gm, '').replaceAll('ROLLED_BACK_AT', String(BACK));
+  d.exec(sql);
+  assert.deepEqual(Object.keys(people).map((id) => [id, levels(d, id).leaderboard === 'public']), Object.entries(people).map(([id, p]) => [id, p[4]]));
+  assert.equal(others(), kept);
+  const after = consent();
+  d.exec(sql);
+  assert.equal(consent(), after, 'a repeat changes nothing');
+  integrity(d);
+});

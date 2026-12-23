@@ -10,13 +10,17 @@ import { makeD1, migrations } from './d1-sqlite.mjs';
 import worker from '../worker/src/index.js';
 import { issueSession } from '../worker/src/sessions.js';
 import { refreshMembers } from '../worker/src/members.js';
+import { counter } from '../worker/src/auth/guard.js';
 import { EDITION, MAX_GAMES, dayOf } from '../worker/src/ratings.js';
 
 const LIMITS = {
   perMember: 10, // rows read per member with ready sums
   limitRows: 5, // rows of auth_limits per request
+  visits: 50, // of the rating of all players with 1000 members, all out of date, that leave the own pages open
   search: 8, // rows per member for one search of the cron step
-  cpuMs: 1.7, // median of a whole request on this computer
+  // Median of a whole request on this computer. It only guards against getting slower: eight games a
+  // request took 1.3 here and were too slow on Cloudflare. Whether a pack fits there, staging decides.
+  cpuMs: 1.2,
 };
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)(process.argv[2] || 'miniflare');
 const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {}', d1Databases: ['DB'] }));
@@ -24,7 +28,8 @@ const origin = 'https://app.test';
 const DAY = 86400;
 // Late in the day of UTC, when the windows hold the most battles.
 const time = Math.floor(Date.now() / 1000 / DAY) * DAY + DAY - 900;
-Date.now = () => time * 1000;
+let clock = time;
+Date.now = () => clock * 1000;
 // Without a charge by chance, except where the most a request can write is counted.
 let chance = 0.999999;
 Math.random = () => chance;
@@ -153,13 +158,13 @@ try {
     chance = 0.999999;
     assert.ok(most.limits <= LIMITS.limitRows, `${most.limits} rows of limits`);
     if (size > 100) await measure(`the same, without a charge by chance`, GLOBAL, { stale: 40 });
-    // The cron step: a search that finds nothing, and five members.
+    // The cron step: a search that finds nothing, and a pack.
     for (const stale of [0, 40]) {
       await run('UPDATE game_ratings SET stale = 0', `UPDATE game_ratings SET stale = 1 WHERE account_id BETWEEN 100001 AND ${100_000 + stale}`, "DELETE FROM meta WHERE key = 'rating_cron'");
       log = [];
       await refreshMembers({ ...env, DB: recorder, RATING_CRON: 'enabled' }, time, () => {});
       const read = log.reduce((n, r) => n + r.read, 0);
-      rows.push({ request: `cron step, ${size} members, ${stale ? 'five computed' : 'nothing to do'}`, read, written: log.reduce((n, r) => n + r.written, 0) });
+      rows.push({ request: `cron step, ${size} members, ${stale ? `${MAX_GAMES} computed` : 'nothing to do'}`, read, written: log.reduce((n, r) => n + r.written, 0) });
       if (!stale) assert.ok(read <= LIMITS.search * size + 20, `${read} rows for a search`);
     }
   }
@@ -173,6 +178,35 @@ try {
   await measure(`200 friends, ${MAX_GAMES} of 40 refreshed`, FRIENDS, { stale: 40 });
   await measure('friend page with a list of 200, ready', PAGE);
   await measure('friend page, both sums refreshed', PAGE, { stale: 2 });
+  // A long stay on the rating of all players: everybody else is out of date again before every request,
+  // and the ones with the most battles come first. The viewer's own statistics must stay open. Once in
+  // one isolate and once with a new one for every request, which remembers nothing. A new isolate does
+  // not know of a used-up budget either, so the row in D1 counts.
+  clock = time - 40_000;
+  const daily = await counter(env, 'reads:user', 'u1');
+  const spent = async () => (await DB.prepare('SELECT hits FROM auth_limits WHERE bucket = ?').bind(daily.bucket).first('hits')) ?? 0;
+  const newIsolate = () => ({ prepare: (sql) => DB.prepare(sql), batch: (list) => DB.batch(list) });
+  const isolate = newIsolate();
+  for (const [label, next] of [['one isolate', () => isolate], ['a new isolate each time', newIsolate]]) {
+    await run('DELETE FROM auth_limits', `UPDATE sessions SET last_seen_at = ${clock}, issued_at = ${clock}`);
+    let visits = 0;
+    let others = 0;
+    for (; visits < 500 && await spent() < daily.max; visits++) {
+      await run('UPDATE game_ratings SET stale = 1 WHERE account_id <> 100001', 'UPDATE game_ratings SET day = 0 WHERE account_id BETWEEN 100002 AND 100040');
+      clock += 1;
+      const DBofVisit = next();
+      const visit = await worker.fetch(request(GLOBAL), { ...env, DB: DBofVisit }, {});
+      assert.equal(visit.status, 200);
+      assert.equal((await visit.json()).updating, true);
+      if ((await DB.prepare('SELECT count(*) n FROM game_ratings WHERE stale = 0').first('n')) > 1) others++;
+      if (await spent() >= daily.max) break;
+      const statistics = await worker.fetch(request('/api/me/stats?game=100001&n=100'), { ...env, DB: DBofVisit }, {});
+      assert.equal(statistics.status, 200);
+      await statistics.text();
+    }
+    console.log('A long stay with 1000 stale members, %s: %d requests refresh others, the own statistics answer after %d', label, others, visits);
+    assert.ok(visits >= LIMITS.visits, `the own pages close after ${visits} requests`);
+  }
   console.table(rows);
   console.log('All thresholds hold.');
 } finally {

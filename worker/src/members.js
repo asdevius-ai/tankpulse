@@ -3,9 +3,8 @@
 // 'enabled'. The rating is right without it, only later: reading refreshes as well.
 import { MEMBERS, READY_SUMS, isMember } from './access.js';
 import { metered } from './auth/quota.js';
-import { EDITION, dayOf, isCurrent, refreshRatings } from './ratings.js';
+import { EDITION, MAX_GAMES, dayOf, isCurrent, refreshRatings } from './ratings.js';
 
-const PACK = 5;
 // A cron run has no viewer whose budget of rows it could use, so the step has its own for a day: a
 // tenth of what the free plan gives the whole site. It is kept in `meta`.
 export const ROWS_A_DAY = 500_000;
@@ -22,7 +21,7 @@ const TAKE = `INSERT INTO meta(key, value) VALUES ('rating_cron', json_object('d
 const SETTLE = `UPDATE meta SET value = json_set(value, '$.rows', json_extract(value, '$.rows') + ?2, '$.next', ?3)
   WHERE key = 'rating_cron' AND json_extract(value, '$.day') = ?1`;
 const LONGEST_AGO = `SELECT g.id, g.account_id, u.id AS user_id FROM ${MEMBERS} ${READY_SUMS}
-  WHERE ${isMember} AND NOT ${isCurrent('r', 1, 2)} ORDER BY r.day, r.last_ts LIMIT ${PACK}`;
+  WHERE ${isMember} AND NOT ${isCurrent('r', 1, 2)} ORDER BY r.day, r.last_ts LIMIT ${MAX_GAMES}`;
 
 // `spend` counts subrequests and throws when the run of the poll has too few left. Never throws, and
 // says nothing about members: the log and the summary of the poll are not the place.

@@ -4,7 +4,7 @@
 //    with a reservation for requests that read a whole history, so that parallel ones count too.
 // Neither replaces the exact D1 counters. Every refusal is the same 429 rate_limited.
 import { AuthError, clientNetwork, hex, hmac, now, sha256hex } from './common.js';
-import { audit, counter, isSpent, keep, markSpent, remembered } from './guard.js';
+import { LIMITS, audit, counter, isSpent, keep, markSpent, remembered } from './guard.js';
 
 // --- bursts -------------------------------------------------------------------------------
 
@@ -99,37 +99,53 @@ const SMALL = 2500; // expected rows that need no place
 // at least this many rows for it lets the budget of rows bound those writes too.
 const LEAST = 1000;
 
+// Sums of other people's games serve everybody but are read on the budget of one viewer. They get no
+// place once half of it is used or taken, so that a rating never closes the viewer's own pages.
+export const HALF = LIMITS['reads:user'][0] / 2;
+// The same as a condition inside the statement that looks for games to compute, with the numbers of
+// its two parameters and their values. It only saves reading a table twice; reserve() decides.
+export const pastHalf = (bucket, start) => `EXISTS (SELECT 1 FROM auth_limits WHERE bucket = ?${bucket} AND window_start >= ?${start} AND hits >= ${HALF})`;
+export async function dayOfReader(env, req) {
+  if (!env.reads) return ['', 0];
+  const { bucket, start } = await reader(env, req);
+  return [bucket, start];
+}
+
 const spentNow = 'SELECT 1 FROM auth_limits WHERE bucket = ? AND window_start >= ? AND hits >= ?';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // games: account ids whose records the query scans, at most `most` of each; rows: what it reads besides.
-export async function reserve(env, req, { games = [], most = 2 ** 31, rows = 0 }) {
-  if (!env.reads) return;
-  const expected = `SELECT ?1 + ${ROWS_PER_RECORD} * COALESCE(SUM(min(rec_records, ?2)), 0) AS rows
-    FROM players WHERE account_id IN (SELECT value FROM json_each(?3))`;
-  const args = [rows, most, JSON.stringify(games)];
+// own: with it, only these of the games get a place beyond HALF. Returns the games that have one.
+export async function reserve(env, req, { games = [], own = null, most = 2 ** 31, rows = 0 }) {
+  if (!env.reads) return games;
+  // Open places count as used: many requests at once must not pass HALF together.
+  const overHalf = own ? `COALESCE((SELECT hits FROM auth_limits WHERE bucket = ?7 AND window_start >= ?8), 0)
+    + COALESCE((SELECT hits FROM auth_limits WHERE bucket = ?4 AND window_start >= ?5), 0) >= ${HALF}` : '0';
+  const expected = `SELECT ?1 + ${ROWS_PER_RECORD} * COALESCE(SUM(min(rec_records, ?2)), 0) AS rows, ${overHalf} AS beyond
+    FROM players WHERE account_id IN (SELECT value FROM json_each(${own ? `CASE WHEN ${overHalf} THEN ?6 ELSE ?3 END` : '?3'}))`;
   // Several tabs of one person may ask at the same moment: a place is free again in a blink.
   for (const pause of [150, 450, 0]) {
     const daily = await reader(env, req);
     const open = await reader(env, req, 'reads_open');
+    const args = [rows, most, JSON.stringify(games), open.bucket, open.start, JSON.stringify(own), daily.bucket, daily.start];
     const [used, size, taken] = await env.DB.batch([
       env.DB.prepare(spentNow).bind(daily.bucket, daily.start, daily.max),
-      env.DB.prepare(expected).bind(...args),
+      env.DB.prepare(expected).bind(...args.slice(0, own ? 8 : 3)),
       env.DB.prepare(`INSERT INTO auth_limits(bucket, window_start, hits)
         SELECT ?4, ?5, e.rows FROM (${expected}) e
-        WHERE e.rows >= ${SMALL} AND NOT EXISTS (SELECT 1 FROM auth_limits WHERE bucket = ?7 AND window_start >= ?8 AND hits >= ?9)
+        WHERE e.rows >= ${SMALL} AND NOT EXISTS (SELECT 1 FROM auth_limits WHERE bucket = ?7 AND window_start >= ?8 AND hits >= ?10)
         ON CONFLICT(bucket) DO UPDATE SET
           hits = CASE WHEN window_start >= excluded.window_start THEN hits + excluded.hits ELSE excluded.hits END,
           window_start = max(window_start, excluded.window_start)
-        WHERE window_start < excluded.window_start OR hits < ?6`).bind(...args, open.bucket, open.start, open.max, daily.bucket, daily.start, daily.max),
+        WHERE window_start < excluded.window_start OR hits < ?9`).bind(...args, open.max, daily.max),
     ]);
     if (used.results.length) {
       markSpent(env, daily);
       break;
     }
-    const expectedRows = size.results[0].rows;
+    const { rows: expectedRows, beyond } = size.results[0];
     if (taken.meta.changes) env.reads.open = { ...open, rows: expectedRows };
-    if (taken.meta.changes || expectedRows < SMALL) return;
+    if (taken.meta.changes || expectedRows < SMALL) return beyond ? own : games;
     if (pause) await wait(pause);
   }
   throw new AuthError('rate_limited', 429);

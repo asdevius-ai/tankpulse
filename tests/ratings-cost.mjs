@@ -103,7 +103,8 @@ try {
   const requests = Math.ceil(friends.length / MAX_GAMES);
   for (const [label, viewer, at, perGame] of [['the very first time', 'u1000', time, 3], ['first visit of the next day', 'u1001', time + DAY, 1]]) {
     let sum = { read: 0, written: 0, calls: 0 };
-    for (let i = 0; i < friends.length; i += MAX_GAMES) sum = add(sum, await request(viewer, friends.slice(i, i + MAX_GAMES), at));
+    // Two viewers with these friends: one alone may refresh others with half of the budget only.
+    for (let i = 0; i < friends.length; i += MAX_GAMES) sum = add(sum, await request(viewer + (i < friends.length / 2), friends.slice(i, i + MAX_GAMES), at));
     const limits = (sum.written - friends.length * perGame * LIMITS.written) / requests;
     console.log(`200 friends, ${label}: ${sum.read} rows read, ${sum.written} written (${limits} a request for the budget), ${requests} requests`);
     assert.ok(sum.read <= LIMITS.friendsRead, `${sum.read} rows read`);

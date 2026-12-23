@@ -5,6 +5,7 @@
 import { EVERY_FRIEND, LISTED, MAIN_GAME, MEMBERS, ONE_FRIEND, READY_SUMS, friendShows, hasName, isMember, opened, statsOpen } from '../access.js';
 import { EDITION, MAX_GAMES, dayOf, isCurrent, refreshRatings } from '../ratings.js';
 import { AuthError, now, reply } from './common.js';
+import { dayOfReader, pastHalf } from './quota.js';
 import { CARD_FIELDS, PROFILE_JOIN, PUBLIC_ID, RELATION, RELATION_JOINS, card } from './social.js';
 
 const WINDOWS = ['d7', 'd30', 'b100'];
@@ -30,9 +31,10 @@ const COLUMNS = ['you', 'shared', 'public_id', 'display_name', 'avatar_kind', 'a
   ...WINDOWS.flatMap((w) => IN_RATING.map((c) => `${w}_${c}`))].join(', ');
 const ALL = `SELECT ${COLUMNS} FROM (${FRIENDS})`;
 // Most of the CPU time of a rating is reading the rows. So the first statement of a request gives
-// either only the first ?4 rows to refresh or, when nothing is out of date, the whole table.
+// either only the first ?4 rows to refresh or, when nothing is out of date, the whole table. Past
+// half of the viewer's budget of the day only the own game is refreshed (HALF in quota.js).
 const LATE_OR_ALL = `WITH shown AS MATERIALIZED (${FRIENDS}),
-  late AS MATERIALIZED (SELECT * FROM shown WHERE state < 2 ORDER BY ${LONGEST_AGO} LIMIT ?4)
+  late AS MATERIALIZED (SELECT * FROM shown WHERE state < 2 AND (you OR NOT ${pastHalf(5, 6)}) ORDER BY ${LONGEST_AGO} LIMIT ?4)
   SELECT ${COLUMNS}, ${REFRESH} FROM late
   UNION ALL SELECT ${COLUMNS}, NULL FROM shown WHERE NOT EXISTS (SELECT 1 FROM late)`;
 
@@ -42,7 +44,7 @@ const own = (columns) => `SELECT ${state(3, 4)}, ${columns}
 const theirs = (columns) => `SELECT ${state(3, 4)}, ${columns}
   FROM ${ONE_FRIEND} JOIN ${MAIN_GAME} ${READY_SUMS} WHERE ${friendShows('stats')}`;
 const PAGE_LATE = `SELECT ${REFRESH} FROM (${own(`1 AS you, ${GAME}`)} AND EXISTS (SELECT 1 FROM ${ONE_FRIEND} WHERE ${friendShows()})
-  UNION ALL ${theirs(`0, ${GAME}`)}) WHERE state < 2 ORDER BY ${LONGEST_AGO}`;
+  UNION ALL ${theirs(`0, ${GAME}`)}) WHERE state < 2 AND (you OR NOT ${pastHalf(5, 6)}) ORDER BY ${LONGEST_AGO}`;
 const FRIEND = `SELECT ${CARD_FIELDS}, 'friend' AS relation, f.accepted_at AS since,
     CASE WHEN ${opened('profile')} THEN p.bio END AS bio
   FROM ${ONE_FRIEND} ${PROFILE_JOIN} WHERE ${friendShows()}`;
@@ -73,7 +75,7 @@ const byId = (a, b) => (a.public_id < b.public_id ? -1 : 1);
 
 // Computes the games that a statement above found out of date. It may name only games the viewer may
 // see: the time an answer takes must not tell of others. Without a place in the read budget the old
-// numbers stay.
+// numbers stay, and beyond half of it those of everybody but the viewer.
 async function refresh(env, req, late, time) {
   const games = late.map((r) => JSON.parse(r.refresh)).map(([id, account_id, user_id]) => ({ id, account_id, user_id }));
   try {
@@ -100,7 +102,8 @@ async function rating(env, req, lateOrAll, all, time) {
 export async function friendsRating(req, env, s) {
   const time = now();
   const args = [s.userId, dayOf(time), EDITION];
-  const [found] = await rating(env, req, () => [env.DB.prepare(LATE_OR_ALL).bind(...args, MAX_GAMES)], () => [env.DB.prepare(ALL).bind(...args)], time);
+  const budget = await dayOfReader(env, req);
+  const [found] = await rating(env, req, () => [env.DB.prepare(LATE_OR_ALL).bind(...args, MAX_GAMES, ...budget)], () => [env.DB.prepare(ALL).bind(...args)], time);
   const mine = found.find((r) => r.you);
   if (!mine) throw new AuthError('login_required', 401);
   // Friends without a battle are left out like those who closed their statistics.
@@ -153,7 +156,7 @@ function globalSql(w, sort, late) {
     FROM ${MEMBERS} ${READY_SUMS} WHERE b.user_id = ?1 AND ${isMember})),
   total AS MATERIALIZED (SELECT COALESCE(max(state < 2), 0) AS updating, count(CASE WHEN value > (SELECT value FROM mine) THEN 1 END) AS above FROM board)
   ${late ? `, late AS MATERIALIZED (SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY shown ORDER BY day, last_ts) AS turn
-      FROM (SELECT board.*, game_id IN (SELECT game_id FROM top) AS shown FROM total CROSS JOIN board WHERE updating AND state < 2))
+      FROM (SELECT board.*, game_id IN (SELECT game_id FROM top) AS shown FROM total CROSS JOIN board WHERE updating AND state < 2 AND (you OR NOT ${pastHalf(6, 7)})))
     ORDER BY you DESC, turn, shown DESC LIMIT ?5)
   SELECT NULL AS kind, ${CELLS}, NULL AS above, NULL AS updating, ${REFRESH} FROM late UNION ALL` : ''}
   SELECT 'total' AS kind, ${CELLS}, above, updating, NULL FROM total LEFT JOIN mine ${late ? 'WHERE NOT EXISTS (SELECT 1 FROM late)' : ''}
@@ -167,9 +170,10 @@ export async function globalRating(req, env, s, url) {
     || [...url.searchParams.keys()].sort().some((k, i, all) => !['window', 'sort'].includes(k) || k === all[i - 1])) throw new AuthError('bad_request');
   const time = now();
   const args = [s.userId, dayOf(time), EDITION, time - LAST_BATTLE];
+  const budget = await dayOfReader(env, req);
   const joined = () => env.DB.prepare(JOINED).bind(s.userId);
   const [[viewer], found] = await rating(env, req,
-    () => [joined(), env.DB.prepare(globalSql(window, sort, true)).bind(...args, MAX_GAMES)],
+    () => [joined(), env.DB.prepare(globalSql(window, sort, true)).bind(...args, MAX_GAMES, ...budget)],
     () => [joined(), env.DB.prepare(globalSql(window, sort, false)).bind(...args)], time);
   if (!viewer) throw new AuthError('login_required', 401);
   const [total, ...top] = found;
@@ -196,13 +200,14 @@ export async function friendPage(req, env, s, _url, publicId) {
   const time = now();
   const pair = [s.userId, publicId];
   const windowed = [...pair, dayOf(time), EDITION];
+  const budget = await dayOfReader(env, req);
   const read = () => rows(env, [
     env.DB.prepare(FRIEND).bind(...pair),
     env.DB.prepare(own(numbers(ON_PAGE))).bind(...windowed),
     env.DB.prepare(theirs(numbers(ON_PAGE))).bind(...windowed),
     env.DB.prepare(FRIEND_GAMES).bind(...pair),
     env.DB.prepare(FRIENDS_OF_FRIEND).bind(...pair),
-    env.DB.prepare(PAGE_LATE).bind(...windowed),
+    env.DB.prepare(PAGE_LATE).bind(...windowed, ...budget),
   ]);
   let found = await read();
   const late = found.at(-1);

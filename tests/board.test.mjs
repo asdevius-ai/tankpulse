@@ -10,6 +10,7 @@ import { ROWS_A_DAY, refreshMembers } from '../worker/src/members.js';
 import { userStore } from '../worker/src/users.js';
 import { issueSession } from '../worker/src/sessions.js';
 import { counter } from '../worker/src/auth/guard.js';
+import { HALF } from '../worker/src/auth/quota.js';
 import { EDITION, MAX_GAMES, dayOf } from '../worker/src/ratings.js';
 import { forbiddenKeys, origin, setup, steady, watchStatements } from './harness.mjs';
 
@@ -237,6 +238,58 @@ test('a used-up budget of the day shuts the door; without a place for a refresh 
   assert.deepEqual((await board(t, ann, 'd30', 'wn8', 429)).json, { error: 'rate_limited' });
 });
 
+test('beyond half of the budget of the day only the own game is refreshed, and nothing else is refused', async (ctx) => {
+  let time = dayOf(live()) + 43_200;
+  ctx.mock.method(Date, 'now', () => time * 1000);
+  const t = await setup();
+  const ann = await person(t, 'Ann', { joined: true });
+  const bob = await person(t, 'Bob', { joined: true });
+  t.db.prepare(`INSERT INTO friendships(user_lo,user_hi,status,requested_by,created_at,updated_at,accepted_at) VALUES (?,?,'accepted',?,5,5,5)`)
+    .run(...[ann.userId, bob.userId].sort(), ann.userId);
+  for (const p of [ann, bob]) battles(t, p.games[0], 200);
+  const stale = (p) => t.db.prepare('SELECT stale FROM game_ratings WHERE account_id = ?').get(p.games[0])?.stale;
+  const again = () => { t.db.prepare('UPDATE game_ratings SET stale = 1').run(); t.env.DB = { ...t.env.DB }; }; // another isolate
+  const used = async (daily, open = 0) => {
+    t.db.prepare('DELETE FROM auth_limits').run();
+    for (const [name, hits] of [['reads:user', daily], ['reads_open:user', open]]) {
+      const c = await counter(t.env, name, ann.userId);
+      if (hits) t.db.prepare('INSERT INTO auth_limits(bucket, window_start, hits) VALUES (?,?,?)').run(c.bucket, c.start, hits);
+    }
+  };
+  const ask = async (path) => { const r = await raw(t, ann, '/api/me/' + path); assert.equal(r.status, 200, path); return r.json(); };
+  await board(t, ann);
+  for (const path of ['ratings/global', 'ratings/friends', 'social/friends/' + bob.publicId]) {
+    // One row below the half everybody is refreshed; what is taken by others at the same moment counts.
+    for (const [daily, open, others] of [[HALF - 1, 0, true], [HALF, 0, false], [HALF - 1000, 1000, false], [HALF - 1000, 999, true]]) {
+      await used(daily, open);
+      again();
+      const where = `${path} ${daily} ${open}`;
+      assert.equal((await ask(path)).updating, !others, where);
+      assert.deepEqual([stale(ann), stale(bob)], [0, others ? 0 : 1], where);
+    }
+  }
+  // The day is not over for anything else, also for reading a long history, and past the half a
+  // request looks for the own game only, whichever isolate it meets.
+  await used(HALF);
+  again();
+  await ask('ratings/global');
+  t.db.prepare('UPDATE players SET rec_records = 5000 WHERE account_id = ?').run(ann.games[0]);
+  assert.equal((await ask(`stats?game=${ann.games[0]}&n=5000`)).battles, 200);
+  await ask('ratings/global'); // the changed counter made the own row old
+  const statements = [];
+  const { prepare } = t.env.DB;
+  t.env.DB = { ...t.env.DB, prepare: (sql) => { statements.push(sql); return prepare(sql); } };
+  for (const path of ['ratings/global', 'ratings/friends', 'social/friends/' + bob.publicId]) assert.equal((await ask(path)).updating, true);
+  assert.ok(statements.length && !statements.some((sql) => /INSERT INTO (auth_limits|game_ratings)|FROM records/.test(sql)), 'no second look and no place asked for');
+  battles(t, ann.games[0], 1);
+  await ask('ratings/global');
+  assert.deepEqual([stale(ann), stale(bob)], [0, 1]);
+  // The next day starts anew.
+  time += DAY;
+  t.db.prepare('UPDATE sessions SET last_seen_at = ?1, issued_at = ?1, expires_at = ?1 + 86400').run(time);
+  assert.equal((await ask('ratings/global')).updating, false);
+});
+
 // --- consent ----------------------------------------------------------------------------------
 
 // Everything the request could have written, except the session that was seen.
@@ -258,11 +311,17 @@ test('the consent: every row of the table of the plan, and a refusal writes noth
     ['friends', true, { leaderboard: 'friends' }, 'level_unavailable'],
     ['friends', true, { stats: 'public', leaderboard: 'public' }, 'level_unavailable'],
     ['friends', true, { stats: 'private' }, 200, 'private', 'private'],
+    ['joined', true, { stats: 'private' }, 200, 'private', 'private'],
+    // Together with an opening the request takes another way through the limits.
+    ['joined', true, { stats: 'private', games: 'friends' }, 200, 'private', 'private'],
+    ['joined', true, { profile: 'friends', stats: 'private', friends: 'friends' }, 200, 'private', 'private'],
+    ['joined', true, { games: 'friends' }, 200, 'friends', 'public'],
   ];
   for (const [stats, named, request, answer, statsAfter, boardAfter] of cases) {
     const t = await setup();
     const who = await person(t, 'Ann');
     if (stats === 'friends') await done(t, who, { stats });
+    if (stats === 'joined') await done(t, who, { stats: 'friends', leaderboard: 'public' });
     if (!named) await done(t, who, { display_name: null }, 'profile');
     t.db.prepare('DELETE FROM audit_logs').run();
     const before = snapshot(t);
@@ -563,7 +622,7 @@ test('the cron step is off by default, and without it the poll sends the same st
   assert.equal(t.db.prepare('SELECT count(*) n FROM game_ratings WHERE stale = 0').get().n, 3);
 });
 
-test('the cron step computes up to five members, those counted longest ago, and nobody else', async () => {
+test('the cron step computes a pack of members, those counted longest ago, and nobody else', async () => {
   const t = await setup();
   const env = { ...t.env, RATING_CRON: 'enabled' };
   const people = [];
@@ -576,8 +635,9 @@ test('the cron step computes up to five members, those counted longest ago, and 
   const spent = [];
   const step = (time = live()) => refreshMembers(env, time, (n) => spent.push(n));
   assert.deepEqual(await quiet(step), []);
-  assert.deepEqual(people.map((p) => t.db.prepare('SELECT stale FROM game_ratings WHERE account_id = ?').get(p.games[0]).stale), [1, 1, 0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(people.map((p) => t.db.prepare('SELECT stale FROM game_ratings WHERE account_id = ?').get(p.games[0]).stale), people.map((_, i) => Number(i === 7 || i < 7 - MAX_GAMES)));
   assert.ok(spent[0] >= 5);
+  assert.ok(7 <= 2 * MAX_GAMES);
   await quiet(step);
   assert.equal(staleCount(t), 1);
   // Nothing to do: the next search waits ten minutes.
@@ -588,7 +648,7 @@ test('the cron step computes up to five members, those counted longest ago, and 
   await quiet(step);
   assert.deepEqual([staleCount(t), cronRow(t)], [8, rest]);
   await quiet(() => step(live() + 601));
-  assert.equal(staleCount(t), 3);
+  assert.equal(staleCount(t), 8 - MAX_GAMES);
 });
 
 test('the cron step has a budget of rows for a day, and a run that dies keeps its place', async () => {
