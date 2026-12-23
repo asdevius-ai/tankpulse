@@ -31,7 +31,8 @@ export const isCurrent = (r, day, edition) => `COALESCE(${r}.stale = 0 AND ${r}.
     AND (${r}.d7_first IS NULL OR ${r}.d7_first >= ?${day} - ${6 * DAY})
     AND (${r}.d30_first IS NULL OR ${r}.d30_first >= ?${day} - ${29 * DAY}))), 0)`;
 
-const STORED = ['battles', 'wins', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp', 'wn8'];
+const SUMS = SUM_COLS.filter((c) => c !== 'losses');
+const STORED = [...SUMS, 'wn8'];
 const COLUMNS = ['edition', 'day', 'd7_first', 'd30_first', 'last_ts',
   ...['d7', 'd30', 'b100'].flatMap((w) => STORED.map((c) => `${w}_${c}`))];
 
@@ -41,20 +42,25 @@ const LISTED = `json_each(?1) j JOIN game_accounts g ON g.id = json_extract(j.va
 const PLACE = `INSERT INTO game_ratings(account_id, game_id) SELECT g.account_id, g.id FROM ${LISTED}
   WHERE true ON CONFLICT DO NOTHING`;
 const REVISIONS = `SELECT r.game_id, r.rev FROM ${LISTED} JOIN game_ratings r ON r.game_id = g.id`;
-// 30 days in one scan; the rows of the last 7 are marked.
-const PERIODS = `SELECT tank_id, ts >= ?4 AS recent, ${SUM_COLS.map((c) => `SUM(${c}) AS ${c}`).join(', ')}, MIN(ts) AS first_ts
+// One scan for both periods: the sums of 30 days, and those of the last 7 as week_*. Most of the CPU
+// time of a refresh is reading the answer, so the queries return nothing that is not needed.
+const PERIODS = `SELECT tank_id, ${SUMS.map((c) => `SUM(${c}) AS ${c}, SUM(CASE WHEN ts >= ?4 THEN ${c} ELSE 0 END) AS week_${c}`).join(', ')},
+    MIN(ts) AS first_ts, MIN(CASE WHEN ts >= ?4 THEN ts END) AS week_first_ts
   FROM records WHERE account_id = ?1 AND status = 'final' AND ts >= ?2 AND ts < ?3
-    AND ${visibleRecords('records', 5, '?1')} GROUP BY tank_id, recent`;
-const LATEST = lastNSql(` AND ${visibleRecords('records', 3, '?1')}`);
+    AND ${visibleRecords('records', 5, '?1')} GROUP BY tank_id`;
+const LATEST = `SELECT tank_id, ${SUMS.join(', ')}, last_ts FROM (${lastNSql(` AND ${visibleRecords('records', 3, '?1')}`)})`;
 // Nothing is written when a battle came or the game was unlinked since the read.
 const WRITE = `UPDATE game_ratings SET stale = 0, ${COLUMNS.map((c, i) => `${c} = ?${i + 3}`).join(', ')}
   WHERE game_id = ?1 AND rev = ?2`;
 
+const weekOf = (t) => ({ tank_id: t.tank_id, battles: t.week_battles, wins: t.week_wins, damage: t.week_damage, spotted: t.week_spotted,
+  frags: t.week_frags, def: t.week_def, survived: t.week_survived, xp: t.week_xp });
+// The smallest (sign 1) or largest (sign -1) time of a column, null without any.
+const edge = (rows, column, sign) => rows.reduce((best, t) => (t[column] !== null && (best === null || (t[column] - best) * sign < 0) ? t[column] : best), null);
+
 function values(day, periods, latest) {
-  const week = periods.filter((t) => t.recent);
-  const first = (rows) => rows.reduce((min, t) => (min === null || t.first_ts < min ? t.first_ts : min), null);
-  const last = latest.reduce((max, t) => (max === null || t.last_ts > max ? t.last_ts : max), null);
-  return [EDITION, day, first(week), first(periods), last,
+  const week = periods.filter((t) => t.week_battles > 0).map(weekOf);
+  return [EDITION, day, edge(periods, 'week_first_ts', 1), edge(periods, 'first_ts', 1), edge(latest, 'last_ts', -1),
     ...[week, periods, latest].flatMap((rows) => {
       const sums = summarize(rows, expected.data);
       return STORED.map((c) => (Number.isFinite(sums[c]) ? sums[c] : null));
