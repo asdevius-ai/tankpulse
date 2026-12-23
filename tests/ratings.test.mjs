@@ -227,7 +227,7 @@ test('a matched battle counts at the time the mod sent, also over midnight', asy
   await sameAsOwn(t, who);
 });
 
-test('the set of battles is the one the owner reads: B in; other owners, C, orphans, pending, unmatched out', async () => {
+test('the set of battles is the one the owner reads: B and confirmed C in; other owners, orphans, pending, unmatched out', async () => {
   const t = await setup();
   const a = await person(t, 'a');
   const b = await person(t, 'b');
@@ -235,9 +235,12 @@ test('the set of battles is the one the owner reads: B in; other owners, C, orph
   t.db.prepare('INSERT INTO players(account_id,nickname,added_at) VALUES (?,?,1)').run(ACC, 'P');
   let k = 0;
   const put = (damage, fields = {}) => battle(t, NOON - ++k * 60, { damage, ...fields });
-  // Before the first link: the poll (class B) and a BattleSync battle without an owner (class C).
+  // Before the first link: the poll (class B) and BattleSync battles without an owner (class C), of
+  // which only the confirmed one counts.
   put(1, { detected_at: past });
   put(10, { detected_at: past, source: 'mod' });
+  put(20, { detected_at: past, source: 'mod', status: 'pending' });
+  put(40, { detected_at: past, source: 'mod', status: 'unmatched' });
   await link(t, a, ACC);
   put(100);
   put(200, { source: 'mod' });
@@ -245,6 +248,7 @@ test('the set of battles is the one the owner reads: B in; other owners, C, orph
   put(1000, { source: 'mod', status: 'unmatched' });
   unlink(t, ACC);
   put(10_000); // nobody's
+  put(20_000, { source: 'mod' });
   await link(t, b, ACC);
   put(100_000);
   put(200_000, { source: 'mod' });
@@ -254,12 +258,12 @@ test('the set of battles is the one the owner reads: B in; other owners, C, orph
     assert.deepEqual(WINDOWS.map((w) => r[w + '_damage']), [sum, sum, sum]);
     await sameAsOwn(t, who);
   };
-  await check(b, 300_001);
+  await check(b, 300_011);
   unlink(t, ACC);
   await link(t, a, ACC);
   put(400);
-  await check(a, 701);
-  assert.equal(t.db.prepare('SELECT count(*) n FROM records WHERE account_id = ?').get(ACC).n, 10, 'nothing was deleted');
+  await check(a, 711);
+  assert.equal(t.db.prepare('SELECT count(*) n FROM records WHERE account_id = ?').get(ACC).n, 13, 'nothing was deleted');
 });
 
 test('refreshRatings: up to 15 games at once, second games, repeats, unknown and foreign games', async () => {

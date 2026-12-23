@@ -4,7 +4,7 @@
 // game_accounts row, so a foreign or unknown account id answers the same 404.
 //
 // Which history rows an owner may read is decided by stats.js (visibleRecords/visibleBattles):
-// his own epochs of the game, plus legacy API rows from before the first link while he holds
+// his own epochs of the game, plus confirmed battles from before the first link while he holds
 // the game. Hidden rows never enter a list, a total, an average, a count or an error message.
 import { enabled } from '../sessions.js';
 import { AuthError, b64url, fromB64url, hex, hmac, now, reply } from './common.js';

@@ -63,7 +63,7 @@ async function scenario(t) {
   const b = await seed(t, 'b');
   const ids = {};
   t.db.prepare('INSERT INTO players(account_id,nickname,added_at) VALUES (?,?,1)').run(ACC, 'P' + ACC);
-  // Before the first link: public API rows (class B) and a token-less BattleSync row (class C).
+  // Before the first link: public API rows (class B) and a confirmed token-less BattleSync row (class C).
   ids.legacyApi = apiRecord(t, ACC, live() - 5000, { detected: live() - 5000, damage: 11 });
   ids.legacyMod = modBattle(t, ACC, live() - 4000, { detected: live() - 4000, damage: 99 });
   await t.env.DB.batch(relink(t, a, ACC));
@@ -198,19 +198,19 @@ test('history visibility across owners: A, nobody, B, nobody, A again', async ()
   const stats = (who, q = '') => get(t, who, `/api/me/stats?game=${ACC}${q}`);
   const battles = (who, q = '') => get(t, who, `/api/me/battles?game=${ACC}&limit=100${q}`);
 
-  // A holds the game again: legacy API row (B) + own epochs 1 and 3. Not B's epoch, not the
-  // orphan rows, not the token-less BattleSync row.
+  // A holds the game again: both confirmed rows from before the first link (B and C, ADR-024) + own
+  // epochs 1 and 3. Not B's epoch, not the orphan rows.
   let r = await battles(a);
   assert.equal(r.status, 200);
-  assert.deepEqual(damages(r.json), [11, 21, 22, 51, 52]);
+  assert.deepEqual(damages(r.json), [11, 21, 22, 51, 52, 99]);
   assert.ok(r.json.items.every((i) => !('detected_at' in i) && !('account_id' in i)));
   r = await stats(a);
-  assert.equal(r.json.battles, 5);
-  assert.equal(r.json.tanks.reduce((s, x) => s + x.damage, 0), 11 + 21 + 22 + 51 + 52);
+  assert.equal(r.json.battles, 6);
+  assert.equal(r.json.tanks.reduce((s, x) => s + x.damage, 0), 11 + 21 + 22 + 51 + 52 + 99);
   assert.equal(r.json.scope, 'tankpulse_history');
   const col = (await get(t, a, '/api/me/collection?counts=1')).json.games[0];
-  assert.equal(col.recorded.battles, 5);
-  assert.equal(col.recorded.records, 5);
+  assert.equal(col.recorded.battles, 6);
+  assert.equal(col.recorded.records, 6);
 
   // B has no game now: nothing, and the answer equals an unknown game's answer.
   for (const path of [`/api/me/stats?game=${ACC}`, `/api/me/battles?game=${ACC}`, `/api/me/battles/${ids.b1mod}?game=${ACC}`]) {
@@ -229,22 +229,22 @@ test('history visibility across owners: A, nobody, B, nobody, A again', async ()
   const items = (await battles(a)).json.items;
   assert.deepEqual(items.filter((i) => i.arena).map((i) => i.damage).sort(), [22, 52], 'only readable details are announced');
 
-  // A unlinks: access stops. B links the game: legacy B plus its own epoch only.
+  // A unlinks: access stops. B links the game: the rows from before the first link plus its own epoch only.
   assert.equal((await unlinkRoute(t, a, ACC)).status, 200);
   assert.equal((await get(t, a, `/api/me/battles?game=${ACC}`)).status, 404, 'access stops at unlink');
   assert.equal((await get(t, a, `/api/me/battles/${ids.a1mod}?game=${ACC}`)).status, 404);
   assert.equal((await stats(a)).status, 404);
   await t.env.DB.batch(relink(t, b, ACC));
-  assert.deepEqual(damages((await battles(b)).json), [11, 41, 42]);
-  assert.equal((await stats(b)).json.battles, 3);
+  assert.deepEqual(damages((await battles(b)).json), [11, 41, 42, 99]);
+  assert.equal((await stats(b)).json.battles, 4);
   assert.equal((await get(t, b, `/api/me/battles/${ids.b1mod}?game=${ACC}`)).status, 200);
   for (const arena of [ids.a1mod, ids.a2mod, ids.orphanMod, ids.legacyMod]) assert.equal((await get(t, b, `/api/me/battles/${arena}?game=${ACC}`)).status, 404, arena);
-  assert.equal((await get(t, b, '/api/me/collection?counts=1')).json.games[0].recorded.battles, 3);
+  assert.equal((await get(t, b, '/api/me/collection?counts=1')).json.games[0].recorded.battles, 4);
 
   // A comes back a third time and still gets only its own two epochs plus legacy.
   assert.equal((await unlinkRoute(t, b, ACC)).status, 200);
   await t.env.DB.batch(relink(t, a, ACC));
-  assert.deepEqual(damages((await battles(a)).json), [11, 21, 22, 51, 52]);
+  assert.deepEqual(damages((await battles(a)).json), [11, 21, 22, 51, 52, 99]);
   // Every number a hidden row could reach: totals, period windows, last N.
   r = await stats(a, `&from=${NOW + 25}&to=${NOW + 100}`);
   assert.equal(r.json.battles, 2, 'period window: only A rows between the epochs, B and the orphan excluded');
@@ -259,22 +259,72 @@ test('history visibility across owners: A, nobody, B, nobody, A again', async ()
   assert.deepEqual(t.db.prepare('PRAGMA foreign_key_check').all(), []);
 });
 
-test('class check: legacy API rows (B) only for the current holder; BattleSync without epoch (C) never', async () => {
+test('class check: rows from before the first link (B and confirmed C) only for the current holder', async () => {
   const t = await setup();
   const u = await seed(t, 'u');
   const w = await seed(t, 'w');
   t.db.prepare('INSERT INTO players(account_id,nickname,added_at) VALUES (?,?,1)').run(ACC, 'P' + ACC);
   apiRecord(t, ACC, live() - 900, { detected: live() - 900, damage: 5 });
-  modBattle(t, ACC, live() - 800, { detected: live() - 800, damage: 6 });
+  const legacy = modBattle(t, ACC, live() - 800, { detected: live() - 800, damage: 6 });
   // Not held by anyone: nobody reads the legacy rows through /api/me.
   assert.equal((await get(t, u, `/api/me/stats?game=${ACC}`)).status, 404);
   await t.env.DB.batch(relink(t, u, ACC));
   const r = await get(t, u, `/api/me/battles?game=${ACC}`);
-  assert.deepEqual(r.json.items.map((i) => [i.source, i.damage, i.arena]), [['api', 5, null]], 'class B: read only, no BattleSync detail');
+  assert.deepEqual(r.json.items.map((i) => [i.source, i.damage, i.verified, i.arena]), [['mod', 6, true, null], ['api', 5, true, null]], 'the battle, but no way to its detail');
+  assert.ok(r.json.items.every((i) => !Object.values(i).map(String).includes(legacy)), 'no field gives the arena id');
+  assert.equal((await get(t, u, `/api/me/battles/${legacy}?game=${ACC}`)).status, 404, 'the detail stays closed');
   assert.equal((await get(t, w, `/api/me/battles?game=${ACC}`)).status, 404);
+  assert.equal((await get(t, w, `/api/me/battles/${legacy}?game=${ACC}`)).status, 404);
   // Unmatched / pending mod rows and non-final rows never count.
   t.db.prepare("UPDATE records SET status='unmatched' WHERE source='mod'").run();
   assert.equal((await get(t, u, `/api/me/stats?game=${ACC}`)).json.battles, 1);
+});
+
+test('BattleSync rows without an epoch: only confirmed ones recorded before the first link are read', async () => {
+  const t = await setup();
+  const u = await seed(t, 'u');
+  t.db.prepare('INSERT INTO players(account_id,nickname,added_at) VALUES (?,?,1)').run(ACC, 'P' + ACC);
+  await t.env.DB.batch(relink(t, u, ACC));
+  const first = t.db.prepare('SELECT protected_at p FROM player_state WHERE account_id=?').get(ACC).p;
+  // Written while nobody holds the game, so no row gets an epoch. Each has a tank of its own, so that
+  // the list of tanks shows it too.
+  assert.equal((await unlinkRoute(t, u, ACC)).status, 200);
+  const put = (tank, detected, status, ts = first - 50) => {
+    const arena = modBattle(t, ACC, ts, { detected, damage: tank });
+    t.db.prepare('UPDATE records SET tank_id=?, status=? WHERE arena_unique_id=?').run(tank, status, arena);
+  };
+  put(10, first - 1, 'final');
+  put(11, first, 'final'); // recorded in the second of the link: not before it
+  put(12, first + 5, 'final'); // fought before the link, sent after it
+  put(13, first + 5, 'final', first + 5); // after the link, outside every epoch
+  // Newer than the last battle the API knows: a pending row of an epoch would be shown.
+  put(14, first - 1, 'pending');
+  put(15, first - 1, 'pending', NOW);
+  put(16, first - 1, 'unmatched');
+  put(17, first - 1, 'unmatched', NOW);
+  assert.equal(t.db.prepare('SELECT count(*) n FROM records WHERE account_id=? AND epoch_id IS NULL').get(ACC).n, 8);
+  await t.env.DB.batch(relink(t, u, ACC));
+  const own = modBattle(t, ACC, NOW, { damage: 18 });
+  t.db.prepare("UPDATE records SET tank_id=18, status='pending' WHERE arena_unique_id=?").run(own);
+
+  const read = async (path) => (await get(t, u, path)).json;
+  for (const q of ['', '&sort=damage', '&sort=oldest', '&source=mod', '&result=win']) {
+    assert.deepEqual((await read(`/api/me/battles?game=${ACC}${q}`)).items.map((i) => [i.tank_id, i.verified]).sort(), [[10, true], [18, false]], q);
+  }
+  assert.deepEqual((await read(`/api/me/battles/tanks?game=${ACC}`)).tanks, [10, 18]);
+  for (const q of ['', `&from=0&to=${NOW + 10}`, `&from=${first - 90 * 86400}&to=${first + 86400}`]) {
+    assert.deepEqual((await read(`/api/me/stats?game=${ACC}${q}`)).tanks.map((x) => x.tank_id), [10], q);
+  }
+  assert.equal((await read('/api/me/collection?counts=1')).games[0].recorded.records, 1);
+  assert.deepEqual((await read(`/api/me/battles?game=${ACC}`)).items.filter((i) => i.arena).map((i) => i.tank_id), [18], 'only the own epoch leads to a detail');
+
+  // A row of an epoch stays with its owner, even if its detection time lies before the link: the poll
+  // takes the time at its start.
+  const early = [apiRecord(t, ACC, NOW + 1, { detected: first - 1, tank: 19 }), t.db.prepare('SELECT id FROM records WHERE arena_unique_id=?').get(modBattle(t, ACC, NOW + 2, { detected: first - 1 })).id];
+  for (const id of early) assert.ok(t.db.prepare('SELECT epoch_id e FROM records WHERE id=?').get(id).e);
+  assert.equal((await unlinkRoute(t, u, ACC)).status, 200);
+  const next = await seed(t, 'next', [ACC]);
+  assert.deepEqual((await get(t, next, `/api/me/battles?game=${ACC}`)).json.items.map((i) => i.tank_id), [10]);
 });
 
 test('keyset pagination: no gaps, no repeats, sealed cursor bound to user, game and filter', async () => {
@@ -448,7 +498,7 @@ test('counts come from readable rows, not from the shared players counters', asy
   const text = JSON.stringify([(await get(t, a, '/api/me/games')).json, (await get(t, a, '/api/me/collection?counts=1')).json, (await get(t, a, '/api/auth/me')).json]);
   assert.ok(!text.includes('9999'));
   assert.ok(!text.includes('rec_battles'));
-  assert.equal((await get(t, a, '/api/me/collection?counts=1')).json.games[0].recorded.battles, 5);
+  assert.equal((await get(t, a, '/api/me/collection?counts=1')).json.games[0].recorded.battles, 6);
   assert.ok(!('recorded' in (await get(t, a, '/api/me/collection')).json.games[0]), 'counts are opt-in');
   assert.equal((await get(t, a, '/api/me/collection?counts=2')).status, 400);
 });

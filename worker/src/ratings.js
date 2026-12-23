@@ -20,7 +20,7 @@ const MOST_RECORDS = 1500;
 // What the stored numbers were computed with; rows of another edition are computed again. Raise RULES
 // with every change of the battles that count (visibleRecords, lastNSql, the windows) or of the
 // formula. fetched_at changes whenever the version or any value of the table does.
-const RULES = 1;
+const RULES = 2;
 export const EDITION = `${RULES} ${expected.version} ${expected.fetched_at}`;
 // The windows end with the current UTC day, today included.
 export const dayOf = (time) => time - (time % DAY);

@@ -4,12 +4,14 @@
 
 export const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frags', 'def', 'survived', 'xp'];
 
-// Rows of one game that its current owner may read (ADR-015, owner decision for 05.3):
+// Rows of one game that its current owner may read (ADR-015, amended by ADR-024):
 //  - rows of any epoch the same user held for this game (own history, back after a re-link),
-//  - legacy API rows from before the first link (class B: public WG data, read only).
-// BattleSync rows without an epoch (class C), rows after the first link outside every known
-// epoch (E, F) and every epoch of another user never match. The game must be linked to the user
-// right now: the check is part of the same statement, so an unlink in between closes the door.
+//  - rows recorded before the first link: those of the API (class B: public WG data) and the
+//    BattleSync battles the API confirmed (class C, only final: the own history also asks for
+//    pending rows). Read only, and without battle details: visibleBattles() needs an epoch.
+// Rows after the first link outside every known epoch (E, F) and every epoch of another user never
+// match. The game must be linked to the user right now: the check is part of the same statement,
+// so an unlink in between closes the door.
 // `a` is the table alias, `u` the number of the user-id parameter. `game` is the account of the
 // row; a query that already selects one game passes its parameter instead (`?1`), so SQLite runs
 // each subquery once and not for every row. The query must then also filter a.account_id by it.
@@ -17,7 +19,7 @@ export const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frag
 export const visibleRecords = (a, u, game = `${a}.account_id`) => `(
   EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = ?${u} AND g.region = 'eu' AND g.account_id = ${game})
   AND (${a}.epoch_id IN (SELECT e.id FROM game_ownership_epochs e WHERE e.user_id = ?${u} AND e.account_id = ${game})
-    OR (${a}.epoch_id IS NULL AND ${a}.source = 'api' AND ${a}.arena_unique_id IS NULL
+    OR (${a}.epoch_id IS NULL AND ((${a}.source = 'api' AND ${a}.arena_unique_id IS NULL) OR (${a}.source = 'mod' AND ${a}.status = 'final'))
       AND ${a}.detected_at < (SELECT s.protected_at FROM player_state s WHERE s.account_id = ${game}))))`;
 
 export const visibleBattles = (a, u, game = `${a}.account_id`) => `(
