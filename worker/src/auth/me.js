@@ -390,18 +390,22 @@ async function patchPrivacy(req, env, s) {
     if (!ALLOWED_LEVELS[category].includes(level)) throw new AuthError('level_unavailable', 409);
   }
   // Closing categories is never stopped by the daily cap. It follows an opening, which is counted,
-  // so it is bounded all the same; a request that changes nothing costs nothing.
+  // so it is bounded all the same; a request that changes nothing costs nothing. The levels read
+  // here only choose the limits: another tab may open a category meanwhile, so what is asked to be
+  // private is written in any case.
   const current = Object.fromEntries((await readPrivacy(env, s.userId)).map((c) => [c.category, c.level]));
   const changed = entries.filter(([category, level]) => current[category] !== level);
-  if (!changed.length) return reply(200, { categories: await readPrivacy(env, s.userId) });
   const closing = changed.every(([, level]) => level === 'private');
-  await limit(env, req, [['profile:user', s.userId], ...(closing ? [] : [['daily:user', s.userId]])]);
+  if (changed.length) await limit(env, req, [['profile:user', s.userId], ...(closing ? [] : [['daily:user', s.userId], ['privacy_open:user', s.userId]])]);
+  const levels = Object.fromEntries(closing ? entries.filter(([, level]) => level === 'private') : entries);
   const time = now();
   await env.DB.batch([
-    ...changed.map(([category, level]) => env.DB.prepare(`INSERT INTO user_privacy(user_id, category, level, updated_at)
-      VALUES (?, ?, ?, ?) ON CONFLICT(user_id, category) DO UPDATE SET level = excluded.level, updated_at = excluded.updated_at`)
-      .bind(s.userId, category, level, time)),
-    await auditStatement(env, req, { actor: s.userId, action: 'privacy_update', provider: 'session' }),
+    // One statement that skips equal levels, so parallel repeats write neither rows nor audit.
+    env.DB.prepare(`INSERT INTO user_privacy(user_id, category, level, updated_at)
+      SELECT ?1, j.key, j.value, ?3 FROM json_each(?2) j WHERE true
+      ON CONFLICT(user_id, category) DO UPDATE SET level = excluded.level, updated_at = excluded.updated_at
+      WHERE level <> excluded.level`).bind(s.userId, JSON.stringify(levels), time),
+    await auditStatement(env, req, { actor: s.userId, action: 'privacy_update', provider: 'session' }, { ifChanged: true }),
   ]);
   return reply(200, { categories: await readPrivacy(env, s.userId) });
 }
@@ -423,9 +427,11 @@ const PATCH = {
 };
 
 // Reads of a few rows that the frame of the page needs, with its way to the security section. They
-// and all changes stay open when the budget of rows is used up; a friend request reads thousands.
+// and changes stay open when the budget of rows is used up. Friendships do not: one change reads
+// all relations of both people. Blocking somebody stays possible, with its own daily limit.
 const LIGHT = ['/api/me/profile', '/api/me/games', '/api/me/privacy'];
-const isCapped = (method, path) => (method === 'GET' ? !LIGHT.includes(path) : path === '/api/me/friend-requests');
+const isCapped = (method, path) => (method === 'GET' ? !LIGHT.includes(path)
+  : method !== 'PUT' && /^\/api\/me\/(friend-requests|friends|blocks)(\/|$)/.test(path));
 
 export async function meRoute(req, env, url) {
   const path = url.pathname.replace(/\/+$/, '');

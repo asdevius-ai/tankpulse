@@ -95,6 +95,9 @@ export async function readsLeft(env, req) {
 // reads a few rows and writes none.
 const ROWS_PER_RECORD = 5;
 const SMALL = 2500; // expected rows that need no place
+// A place costs D1 writes even when the query then finds nothing, as with an empty period. Charging
+// at least this many rows for it lets the budget of rows bound those writes too.
+const LEAST = 1000;
 
 const spentNow = 'SELECT 1 FROM auth_limits WHERE bucket = ? AND window_start >= ? AND hits >= ?';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -102,13 +105,13 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 // games: account ids whose records the query scans, at most `most` of each; rows: what it reads besides.
 export async function reserve(env, req, { games = [], most = 2 ** 31, rows = 0 }) {
   if (!env.reads) return;
-  const daily = await reader(env, req);
-  const open = await reader(env, req, 'reads_open');
   const expected = `SELECT ?1 + ${ROWS_PER_RECORD} * COALESCE(SUM(min(rec_records, ?2)), 0) AS rows
     FROM players WHERE account_id IN (SELECT value FROM json_each(?3))`;
   const args = [rows, most, JSON.stringify(games)];
   // Several tabs of one person may ask at the same moment: a place is free again in a blink.
   for (const pause of [150, 450, 0]) {
+    const daily = await reader(env, req);
+    const open = await reader(env, req, 'reads_open');
     const [used, size, taken] = await env.DB.batch([
       env.DB.prepare(spentNow).bind(daily.bucket, daily.start, daily.max),
       env.DB.prepare(expected).bind(...args),
@@ -141,7 +144,7 @@ async function release(env) {
 }
 
 async function charge(env, req) {
-  const { rows } = env.reads;
+  const rows = Math.max(env.reads.rows, env.reads.open ? LEAST : 0);
   // Charged first and released after it: the rows are never missing from both counters.
   for (const step of [() => (rows >= STEP || Math.random() * STEP < rows) && spend(env, req, rows), () => release(env)]) {
     try {

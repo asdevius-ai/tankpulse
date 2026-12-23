@@ -287,7 +287,7 @@ function edgeAction(action) {
   return async (req, env, s, _url, rawId) => {
     const id = block ? await otherId(env, s, rawId) : publicId(rawId);
     if (block) await json(req, []);
-    await limit(env, req, [['social:user', s.userId], ['daily:user', s.userId]]);
+    await limit(env, req, [['social:user', s.userId], [block ? 'block:user' : 'daily:user', s.userId]]);
     const context = `${PAIR_CONTEXT}, decision AS (
       SELECT CASE WHEN target.id IS NULL THEN 'not_found'
         WHEN NOT (${check}) THEN 'unchanged'

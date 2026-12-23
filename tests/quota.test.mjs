@@ -9,7 +9,7 @@ import { clientNetwork } from '../worker/src/auth/common.js';
 import { LIMITS, counter, hit, limit } from '../worker/src/auth/guard.js';
 import { BURST, metered, withinBurst } from '../worker/src/auth/quota.js';
 import { userStore } from '../worker/src/users.js';
-import { issueSession } from '../worker/src/sessions.js';
+import { MAX_SESSIONS, issueSession } from '../worker/src/sessions.js';
 import { deriveKey, googleFlow, origin, owner, registerByEmail, setup } from './harness.mjs';
 
 const from = (ip) => new Request(origin, { headers: { 'CF-Connecting-IP': ip } });
@@ -258,12 +258,12 @@ const PUBLIC = 801; // a game no profile holds
 // Statements that match take a while, as they do in D1, so requests overlap.
 function slow(t, pattern) {
   const { DB } = t.env;
-  const seen = { now: 0, most: 0, all: 0 };
+  const seen = { now: 0, most: 0, all: 0, hold: null };
   const wrap = (st, sql) => ({ st, bind: (...a) => wrap(st.bind(...a), sql), first: (c) => st.first(c), run: () => st.run(), all: async () => {
     if (!pattern.test(sql)) return st.all();
     seen.all++;
     seen.most = Math.max(seen.most, ++seen.now);
-    await new Promise((done) => setTimeout(done, 40));
+    await (seen.hold ?? new Promise((done) => setTimeout(done, 40)));
     seen.now--;
     return st.all();
   } });
@@ -282,16 +282,71 @@ test('parallel reads of a long history are reserved first, a short one and one a
     const seen = slow(t, /DISTINCT r\.tank_id/);
     const tanks = (game) => call(t, who, '/api/me/battles/tanks?game=' + game);
     t.db.prepare('UPDATE players SET rec_records = 40000 WHERE account_id = 701').run();
-    const many = await Promise.all(Array.from({ length: 60 }, () => tanks(701)));
+    // The first queries last until everybody else has been refused, however fast the computer is.
+    // The timer only turns a broken reservation into a failed check instead of a hang.
+    let finish;
+    seen.hold = new Promise((done) => { finish = done; });
+    const timer = setTimeout(finish, 20_000);
+    let refused = 0;
+    const many = await Promise.all(Array.from({ length: 60 }, async () => {
+      const r = await tanks(701);
+      if (r.status === 429 && ++refused === 57) finish();
+      return r;
+    }));
+    clearTimeout(timer);
+    seen.hold = null;
     const served = many.filter((r) => r.status === 200).length;
     assert.equal(seen.most, 3, 'as many at once as fit into the open rows');
-    assert.ok(served >= 3 && served <= 9, `${served} served`);
+    assert.equal(served, 3);
     assert.equal(seen.all, served, 'a refused request never starts the query');
     const open = await counter(t.env, 'reads_open:user', who.userId);
     assert.equal(t.db.prepare('SELECT hits FROM auth_limits WHERE bucket = ?').get(open.bucket).hits, 1, 'every reservation was given back');
     for (let i = 0; i < 15; i++) assert.equal((await tanks(701)).status, 200, 'one after another');
+    assert.ok((await Promise.all(Array.from({ length: 5 }, () => tanks(701)))).every((r) => r.status === 200), 'a short wait finds a free place');
     assert.ok((await Promise.all(Array.from({ length: 30 }, () => tanks(702)))).every((r) => r.status === 200));
     assert.equal(audits(t).length, 0, 'waiting for a free place is not a used-up day');
+  });
+});
+
+test('a place taken for a query that finds nothing is charged, so its writes end with the budget', async () => {
+  const t = await setup();
+  await at(today + 10, async () => {
+    const who = await seed(t, 'a');
+    await t.env.DB.batch(userStore(t.env).linkGame(who.userId, { provider: 'wg', region: 'eu', accountId: 701, nickname: 'P701' }));
+    t.db.prepare("INSERT INTO players(account_id,nickname,active,added_at) VALUES (?,'Public',1,1)").run(PUBLIC);
+    history(t, 701, 600);
+    history(t, PUBLIC, 600);
+    const last = 2 ** 31 - 1;
+    const real = Math.random;
+    Math.random = () => 0.1; // below 1000 / 5000: every such request is charged a step
+    try {
+      for (const [reader, path] of [['ip', `records?account_id=${PUBLIC}&limit=5000&since=${last}`], ['ip', `aggregate?from=${last}`],
+        ['user', `me/stats?game=701&from=${last - 1}&to=${last}`], ['user', `me/battles?game=701&sort=damage&from=${last - 1}&to=${last}`]]) {
+        const c = await counter(t.env, 'reads:' + reader, reader === 'user' ? who.userId : clientNetwork(from('203.0.113.7')));
+        const hits = () => t.db.prepare('SELECT hits FROM auth_limits WHERE bucket = ?').get(c.bucket)?.hits ?? 0;
+        const before = hits();
+        assert.equal((await call(t, reader === 'user' ? who : null, '/api/' + path)).status, 200, path);
+        assert.equal(hits() - before, 5000, path);
+      }
+    } finally {
+      Math.random = real;
+    }
+  });
+});
+
+test('with the budget used up blocking somebody still works, other changes of friendships wait', async () => {
+  const t = await setup();
+  await at(today + 10, async () => {
+    const [who, other] = [await seed(t, 'a'), await seed(t, 'b')];
+    const c = await counter(t.env, 'reads:user', who.userId);
+    t.db.prepare('INSERT INTO auth_limits(bucket, window_start, hits) VALUES (?,?,?)').run(c.bucket, c.start, c.max);
+    const day = await counter(t.env, 'daily:user', who.userId);
+    t.db.prepare('INSERT INTO auth_limits(bucket, window_start, hits) VALUES (?,?,?)').run(day.bucket, day.start, day.max);
+    await call(t, who, '/api/me/collection?counts=1'); // this isolate learns it
+    const path = '/api/me/blocks/' + other.publicId;
+    assert.equal((await call(t, who, path, { method: 'PUT', body: {} })).status, 200);
+    assert.equal((await call(t, who, path, { method: 'DELETE' })).status, 429);
+    assert.equal((await call(t, who, '/api/me/friends/' + other.publicId, { method: 'DELETE' })).status, 429);
   });
 });
 
@@ -404,6 +459,64 @@ test('changing the password has a daily cap that wrong passwords do not use up',
   assert.equal(statuses.right.at(-1), 429);
 });
 
+test('an intruder who knows the password cannot use up the sign-ins of the owner', async () => {
+  const t = await setup();
+  await registerByEmail(t);
+  const key = await deriveKey(owner, 'correct horse battery');
+  const next = await deriveKey(owner, 'brand new horse');
+  const intruder = '198.51.100.9';
+  const mine = '203.0.113.7';
+  const login = (ip, k = key) => t.send('/api/auth/login', { method: 'POST', body: { email: owner, key: k }, ip, headers: { Origin: origin } }).then((r) => r.status);
+  const fill = async (ip) => {
+    const row = t.db.prepare("SELECT user_id, password_hash FROM auth_identities WHERE provider='email'").get();
+    const c = await counter(t.env, 'login_ok:user', [row.user_id, ip, row.password_hash].join('|'));
+    t.db.prepare('INSERT INTO auth_limits(bucket, window_start, hits) VALUES (?,?,?) ON CONFLICT(bucket) DO UPDATE SET hits = excluded.hits').run(c.bucket, c.start, c.max);
+  };
+  await at(today + 10, async () => {
+    t.db.prepare('UPDATE sessions SET last_seen_at=?1, issued_at=?1, expires_at=?1 + 80000').run(today + 10);
+    assert.equal(await login(intruder), 200);
+    await fill(intruder);
+    assert.equal(await login(intruder), 429);
+    assert.equal(await login(mine), 200, 'the owner has an own counter');
+    await fill(mine);
+    assert.equal(await login(mine), 429);
+  });
+  await at(today + 1000, async () => {
+    assert.equal((await t.post('/api/auth/password/change', { current: key, key: next }, true)).status, 200);
+    assert.equal(await login(mine, next), 200, 'a new password starts anew, even from the same network');
+  });
+});
+
+test('sign-ins with a provider have a daily cap per profile and network', async () => {
+  const t = await setup();
+  await at(today + 10, async () => {
+    assert.equal((await googleFlow(t)).code, 'registered');
+    assert.equal((await googleFlow(t)).code, 'signed_in');
+    t.db.prepare(`UPDATE auth_limits SET hits = ? WHERE bucket = ?`).run(LIMITS['login_ok:user'][0],
+      (await counter(t.env, 'login_ok:user', [t.db.prepare('SELECT id FROM users').get().id, '203.0.113.1', 'google'].join('|'))).bucket);
+    assert.equal((await googleFlow(t)).code, 'rate_limited');
+  });
+});
+
+test('a category opened by another tab meanwhile is still closed by the request that asks for it', async () => {
+  const t = await setup();
+  const who = await seed(t, 'a');
+  const level = (c) => t.db.prepare('SELECT level FROM user_privacy WHERE category = ?').get(c)?.level;
+  const patch = (body) => call(t, who, '/api/me/privacy', { method: 'PATCH', body });
+  for (const others of [{}, { battles: 'private' }]) {
+    assert.equal((await patch({ stats: 'private', battles: 'friends' })).status, 200);
+    // The other tab commits between the read of the levels and the write.
+    const { DB } = t.env;
+    t.env.DB = { ...DB, prepare: (sql) => DB.prepare(sql), batch: (list) => {
+      t.db.prepare("UPDATE user_privacy SET level = 'friends' WHERE category = 'stats'").run();
+      return DB.batch(list);
+    } };
+    assert.equal((await patch({ stats: 'private', ...others })).status, 200);
+    t.env.DB = DB;
+    assert.equal(level('stats'), 'private');
+  }
+});
+
 test('one session cannot use up the refreshes of the others, and a used-up limit still stops them', async () => {
   const t = await setup();
   await at(today + 10, async () => {
@@ -428,6 +541,34 @@ test('staging: a signed-in person on the public routes has their own budget ther
   const ask = (headers) => staging().fetch(new Request(origin + '/api/status', { headers: { 'X-Stage-Key': t.env.STAGE_KEY, 'CF-Connecting-IP': '203.0.113.7', ...headers } }), t.env, {});
   assert.equal((await ask({})).status, 429);
   assert.equal((await ask({ Cookie: who.cookie })).status, 200);
+});
+
+test('sign-ins do not pile up open sessions: the ones seen longest ago close, the new one stays', async () => {
+  const t = await setup();
+  const who = await seed(t, 'a');
+  const first = who.cookie;
+  t.db.prepare('UPDATE sessions SET last_seen_at = last_seen_at - 60, issued_at = issued_at - 60').run();
+  const cookies = [];
+  for (let i = 0; i < MAX_SESSIONS + 5; i++) cookies.push((await issueSession(t.env, who.userId)).split(';')[0]);
+  assert.equal(t.db.prepare('SELECT count(*) n FROM sessions WHERE revoked_at IS NULL').get().n, MAX_SESSIONS);
+  assert.equal((await call(t, { cookie: first }, '/api/auth/session')).status, 401);
+  assert.equal((await call(t, { cookie: cookies.at(-1) }, '/api/auth/session')).status, 200);
+  const other = await seed(t, 'b');
+  assert.equal((await call(t, other, '/api/auth/session')).status, 200, 'of other people nothing closes');
+});
+
+test('parallel repeats of closing categories and of a pause leave one audit row each', async () => {
+  const t = await setup();
+  const who = await seed(t, 'a');
+  await t.env.DB.batch(userStore(t.env).linkGame(who.userId, { provider: 'wg', region: 'eu', accountId: 701, nickname: 'P701' }));
+  const patch = (body) => call(t, who, '/api/me/privacy', { method: 'PATCH', body });
+  assert.equal((await patch({ stats: 'friends', battles: 'friends' })).status, 200);
+  t.db.prepare('DELETE FROM audit_logs').run();
+  assert.ok((await Promise.all(Array.from({ length: 20 }, () => patch({ stats: 'private', battles: 'private' })))).every((r) => r.status === 200));
+  assert.ok((await Promise.all(Array.from({ length: 20 }, () => call(t, who, '/api/auth/games/pause', { method: 'POST', body: { region: 'eu', account_id: 701 } }))))
+    .every((r) => r.status === 200));
+  assert.deepEqual(audits(t, "outcome='ok'").map((r) => r.action), ['privacy_update', 'game_pause']);
+  assert.equal(t.db.prepare("SELECT count(*) n FROM user_privacy WHERE level='private' AND category IN ('stats','battles')").get().n, 2);
 });
 
 test('parallel sign-outs write one audit row', async () => {

@@ -20,15 +20,23 @@ export function enabled(env) {
   return env.USER_CORE === 'enabled' && env.AUTH_SESSIONS === 'enabled';
 }
 
+// The account page reads every open session of a user, so sign-ins must not pile them up: the
+// sessions seen longest ago close first.
+export const MAX_SESSIONS = 20;
+
 // Call only after server-side authentication. Never accept a client-supplied user ID.
 export async function issueSession(env, userId) {
   if (!enabled(env)) throw new Error('Sessions disabled');
   const token = randomId();
   const time = now();
-  const result = await env.DB.prepare(`INSERT INTO sessions
+  const hash = await digest(token);
+  const [result] = await env.DB.batch([env.DB.prepare(`INSERT INTO sessions
     (family,id_hash,user_id,issued_at,last_seen_at,expires_at)
     SELECT ?,?,id,?,?,? FROM users WHERE id=? AND status='active'`)
-    .bind(crypto.randomUUID(), await digest(token), time, time, time + lifetime, userId).run();
+    .bind(crypto.randomUUID(), hash, time, time, time + lifetime, userId),
+  env.DB.prepare(`UPDATE sessions SET revoked_at=?1 WHERE id_hash IN (SELECT id_hash FROM sessions
+    WHERE user_id=?2 AND revoked_at IS NULL AND id_hash<>?3 ORDER BY last_seen_at DESC, issued_at DESC LIMIT -1 OFFSET ${MAX_SESSIONS - 1})`)
+    .bind(time, userId, hash)]);
   if (!result.meta.changes) throw new Error('Inactive user');
   return cookie(token, lifetime);
 }

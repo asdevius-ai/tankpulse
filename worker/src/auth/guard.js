@@ -26,6 +26,7 @@ export const LIMITS = {
   'social_lookup:ip': [100, 900],
   'social:user': [60, 900],
   'friend_code_rotate:user': [5, 3600],
+  'block:user': [100, DAY], // stays open when the budget of rows is used up, and reads a thousand
   // Caps on everything that writes: the short windows above add up to a whole day of the D1 Free
   // quota for one account. What a person needs to take an account back does not count in
   // daily:user: signing out, revoking, proving who they are, a new password, removing a way to
@@ -33,7 +34,11 @@ export const LIMITS = {
   'daily:user': [500, DAY],
   'signin:ip': [500, 6 * 3600],
   'identity:user': [20, 3600],
-  'password_ok:user': [50, DAY], // counted after the right password: an intruder without it cannot use it up
+  // Counted after the right password or a provider's proof, per user and client network. An intruder
+  // who knows the password must not use up the owner's; a new password starts the first one anew.
+  'login_ok:user': [100, DAY],
+  'password_ok:user': [50, DAY],
+  'privacy_open:user': [100, DAY], // closing is free, so it is the openings that bound its writes
   'refresh:user': [1000, DAY],
   // D1 rows read, not requests (see quota.js).
   'reads:user': [1_000_000, DAY],

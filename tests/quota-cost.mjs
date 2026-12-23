@@ -4,7 +4,7 @@
 // Usage: node tests/quota-cost.mjs <path-to-miniflare> [worker source directory] [records] [reads|writes|account|address]
 // Point the second argument at an older checkout of worker/src to compare two versions. The parts are
 // independent and can run at the same time. "account" and "address" play one hostile account or one
-// hostile address against all limits for three hours of a moving clock and continue the last hour to a day.
+// hostile address against all limits for a whole day of a moving clock (up to half an hour of real time).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -227,10 +227,8 @@ try {
     const total = { read: 0, written: 0, accepted: 0, refused: 0 };
     const spent = {};
     let refusedWrites = 0;
-    let hour = null;
     try {
-      for (let quarter = 0; quarter < 12; quarter++) {
-        if (quarter === 8) hour = { ...total };
+      for (let quarter = 0; quarter < 96; quarter++) {
         Date.now = () => from + quarter * 900_000 + 1000;
         await raw.prepare('UPDATE sessions SET last_seen_at=?1 - 600, issued_at=?1 - 700, expires_at=?1 + 86000 WHERE revoked_at IS NULL')
           .bind(Math.floor(Date.now() / 1000)).run();
@@ -248,9 +246,8 @@ try {
     } finally {
       Date.now = clock;
     }
-    for (const k of ['read', 'written']) if (!spent[k]) total[k] += (total[k] - hour[k]) * 21;
     const share = (k) => `${total[k]} (${Math.round(total[k] / DAY[k] * 1000) / 10}% of a day${spent[k] ? `, used up after ${spent[k]}` : ''})`;
-    console.log(`${label}, three hours: ${total.accepted} accepted, ${total.refused} refused, ${refusedWrites} rows written by refusals. A day: rows read ${share('read')}, written ${share('written')}`);
+    console.log(`${label}, a whole day: ${total.accepted} accepted, ${total.refused} refused, ${refusedWrites} rows written by refusals. Rows read ${share('read')}, written ${share('written')}`);
   }
   const wholeDay = async () => {
     const at = (path, body, method = 'POST') => (i) => send(main, method, path, typeof body === 'function' ? body(i) : body, '198.51.100.20');
@@ -268,6 +265,7 @@ try {
       at('/api/auth/identities/remove', { id: 'none' }), at('/api/auth/games/tokens/revoke', { id: 'none' }), at('/api/auth/refresh'),
     ], read: [
       at(`${me}battles?game=${GAME}&sort=damage`, undefined, 'GET'), at(`${me}stats?game=${GAME}&from=0`, undefined, 'GET'), at(me + 'friends', undefined, 'GET'),
+      at(`${me}stats?game=${GAME}&from=2147483646&to=2147483647`, undefined, 'GET'),
     ] };
     const visitor = (method, path, body) => (i) => send(null, method, path, body && body(i), '198.51.100.30');
     if (part === 'account') return day('One account', account);
@@ -275,7 +273,7 @@ try {
       visitor('POST', '/api/auth/login', (i) => ({ email: `n${i}@example.test`, key: KEY })), visitor('POST', '/api/auth/google/start', () => ({ purpose: 'login' })),
       visitor('POST', '/api/auth/email/register', (i) => ({ email: `m${i}@example.test` })),
     ], read: [
-      visitor('GET', '/api/aggregate?from=0'), visitor('GET', '/api/status'),
+      visitor('GET', `/api/records?account_id=${PUBLIC_GAME}&limit=5000&since=2147483647`), visitor('GET', '/api/aggregate?from=0'), visitor('GET', '/api/status'),
     ] });
   };
   if (part === 'account' || part === 'address') await wholeDay();

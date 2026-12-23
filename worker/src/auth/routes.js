@@ -4,7 +4,7 @@
 import { userStore } from '../users.js';
 import { cookie as sessionCookie, enabled, idle, issueSession, readSession, rotateSession, sessionRoute } from '../sessions.js';
 import {
-  AuthError, constraintReason, cookieValue, normalizeEmail, now, randomToken, redirect, reply,
+  AuthError, clientNetwork, constraintReason, cookieValue, normalizeEmail, now, randomToken, redirect, reply,
   setCookie, sha256hex,
 } from './common.js';
 import { RECENT, body, session } from './request.js';
@@ -192,6 +192,7 @@ async function login(req, env) {
     await audit(env, req, { actor: row ? row.user_id : null, action: 'login', provider: 'email', outcome: 'denied', reason: 'credentials' });
     throw new AuthError('invalid_credentials', 401);
   }
+  await limit(env, req, [['login_ok:user', [row.user_id, clientNetwork(req), row.password_hash].join('|')]]);
   const cookie = await signIn(req, env, row.user_id);
   await audit(env, req, { actor: row.user_id, action: 'login', provider: 'email' });
   return reply(200, { ok: true }, [cookie]);
@@ -209,7 +210,7 @@ async function changePassword(req, env) {
     await audit(env, req, { actor: s.userId, action: 'password_change', provider: 'email', outcome: 'denied', reason: 'credentials' });
     throw new AuthError('invalid_credentials', 401);
   }
-  await limit(env, req, [['password_ok:user', s.userId]]);
+  await limit(env, req, [['password_ok:user', [s.userId, clientNetwork(req)].join('|')]]);
   // The trigger revokes all sessions, including this one; a fresh session follows.
   await env.DB.batch([
     env.DB.prepare('UPDATE auth_identities SET password_hash=? WHERE id=? AND user_id=?')
@@ -322,7 +323,7 @@ async function reauthPassword(req, env) {
     await audit(env, req, { actor: s.userId, action: 'reauth', provider: 'email', outcome: 'denied', reason: 'credentials' });
     throw new AuthError('invalid_credentials', 401);
   }
-  await limit(env, req, [['password_ok:user', s.userId]]);
+  await limit(env, req, [['password_ok:user', [s.userId, clientNetwork(req)].join('|')]]);
   const cookie = await rotateSession(env, s, identity.id);
   if (!cookie) throw new AuthError('session_mismatch');
   await audit(env, req, { actor: s.userId, action: 'reauth', provider: 'email' });
@@ -340,6 +341,7 @@ async function loginProvider(req, env, proof) {
   const owner = await identityOwner(env, proof);
   if (owner) {
     if (owner.disabled_at !== null || owner.status !== 'active') throw new AuthError('not_allowed');
+    await limit(env, req, [['login_ok:user', [owner.user_id, clientNetwork(req), proof.provider].join('|')]]);
     const cookie = await signIn(req, env, owner.user_id);
     await audit(env, req, { actor: owner.user_id, action: 'login', provider: proof.provider });
     return result('signed_in', [cookie]);

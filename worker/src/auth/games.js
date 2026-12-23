@@ -122,7 +122,7 @@ async function pause(req, env) {
     env.DB.prepare(`UPDATE player_state SET paused_at=?4, pause_reason='manual', paused_by=?1
       WHERE ${scoped} AND (paused_at IS NULL OR pause_reason <> 'manual')`)
       .bind(s.userId, key.region, key.accountId, now()),
-    await auditStatement(env, req, { actor: s.userId, action: 'game_pause', provider: 'wg' }),
+    await auditStatement(env, req, { actor: s.userId, action: 'game_pause', provider: 'wg' }, { ifChanged: true }),
   ]);
   return reply(200, { ok: true });
 }
