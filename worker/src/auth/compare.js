@@ -7,23 +7,44 @@ import { AuthError, now, reply } from './common.js';
 import { CARD_FIELDS, PROFILE_JOIN, PUBLIC_ID, RELATION, RELATION_JOINS, card } from './social.js';
 
 const WINDOWS = ['d7', 'd30', 'b100'];
-const SUMS = ['battles', 'wins', 'damage', 'spotted', 'frags', 'survived', 'xp', 'wn8'];
+const IN_RATING = ['battles', 'wn8', 'wins', 'damage'];
+const ON_PAGE = [...IN_RATING, 'frags', 'spotted', 'survived', 'xp'];
 
-// `day` and `edition` are the numbers of the parameters of isCurrent().
-const sums = (day, edition) => `u.id AS owner_id, g.id AS game_id, g.account_id, r.day, r.last_ts,
-  COALESCE(r.edition, '') <> '' AS counted, ${isCurrent('r', day, edition)} AS current,
-  ${WINDOWS.flatMap((w) => SUMS.map((c) => `r.${w}_${c}`)).join(', ')}`;
-const own = (day, edition) => `SELECT ${CARD_FIELDS}, 'self' AS relation, ${opened('stats')} AS shared, ${sums(day, edition)}
-  FROM users u ${PROFILE_JOIN} LEFT JOIN ${MAIN_GAME} ${READY_SUMS} WHERE u.id = ?1 AND u.status = 'active'`;
+// Where the numbers of a game stand: null without a main account, 0 never counted, 1 out of date,
+// 2 current. `day` and `edition` are the numbers of the parameters of isCurrent().
+const state = (day, edition) => `CASE WHEN g.id IS NULL THEN NULL WHEN ${isCurrent('r', day, edition)} THEN 2
+  ELSE COALESCE(r.edition, '') <> '' END AS state`;
+const numbers = (columns) => WINDOWS.flatMap((w) => columns.map((c) => `r.${w}_${c}`)).join(', ');
+const isStale = (row) => row.state !== null && row.state < 2;
+// The order of a refresh: the viewer's own game first, then those counted longest ago.
+const LONGEST_AGO = 'you DESC, day, last_ts';
+const GAME = 'g.id AS game_id, g.account_id, u.id AS owner_id, r.day, r.last_ts';
+const REFRESH = 'json_array(game_id, account_id, owner_id) AS refresh';
 
-const FRIENDS_SUMS = `SELECT ${CARD_FIELDS}, 'friend' AS relation, ${sums(2, 3)}
-  FROM ${EVERY_FRIEND} ${PROFILE_JOIN} JOIN ${MAIN_GAME} ${READY_SUMS}
-  WHERE ${friendShows('stats')}`;
+const FRIENDS = `SELECT 1 AS you, ${opened('stats')} AS shared, ${CARD_FIELDS}, ${state(2, 3)}, ${numbers(IN_RATING)}, ${GAME}
+    FROM users u ${PROFILE_JOIN} LEFT JOIN ${MAIN_GAME} ${READY_SUMS} WHERE u.id = ?1 AND u.status = 'active'
+  UNION ALL SELECT 0, NULL, ${CARD_FIELDS}, ${state(2, 3)}, ${numbers(IN_RATING)}, ${GAME}
+    FROM ${EVERY_FRIEND} ${PROFILE_JOIN} JOIN ${MAIN_GAME} ${READY_SUMS} WHERE ${friendShows('stats')}`;
+const COLUMNS = ['you', 'shared', 'public_id', 'display_name', 'avatar_kind', 'avatar_id', 'state',
+  ...WINDOWS.flatMap((w) => IN_RATING.map((c) => `${w}_${c}`))].join(', ');
+const ALL = `SELECT ${COLUMNS} FROM (${FRIENDS})`;
+// Most of the CPU time of a rating is reading the rows. So the first statement of a request gives
+// either only the first ?4 rows to refresh or, when nothing is out of date, the whole table.
+const LATE_OR_ALL = `WITH shown AS MATERIALIZED (${FRIENDS}),
+  late AS MATERIALIZED (SELECT * FROM shown WHERE state < 2 ORDER BY ${LONGEST_AGO} LIMIT ?4)
+  SELECT ${COLUMNS}, ${REFRESH} FROM late
+  UNION ALL SELECT ${COLUMNS}, NULL FROM shown WHERE NOT EXISTS (SELECT 1 FROM late)`;
 
+// The page: the own numbers and those of the friend, and before them what of the two is out of date.
+const own = (columns) => `SELECT ${state(3, 4)}, ${columns}
+  FROM users u LEFT JOIN ${MAIN_GAME} ${READY_SUMS} WHERE u.id = ?1 AND u.status = 'active'`;
+const theirs = (columns) => `SELECT ${state(3, 4)}, ${columns}
+  FROM ${ONE_FRIEND} JOIN ${MAIN_GAME} ${READY_SUMS} WHERE ${friendShows('stats')}`;
+const PAGE_LATE = `SELECT ${REFRESH} FROM (${own(`1 AS you, ${GAME}`)} AND EXISTS (SELECT 1 FROM ${ONE_FRIEND} WHERE ${friendShows()})
+  UNION ALL ${theirs(`0, ${GAME}`)}) WHERE state < 2 ORDER BY ${LONGEST_AGO}`;
 const FRIEND = `SELECT ${CARD_FIELDS}, 'friend' AS relation, f.accepted_at AS since,
     CASE WHEN ${opened('profile')} THEN p.bio END AS bio
   FROM ${ONE_FRIEND} ${PROFILE_JOIN} WHERE ${friendShows()}`;
-const FRIEND_SUMS = `SELECT ${sums(3, 4)} FROM ${ONE_FRIEND} JOIN ${MAIN_GAME} ${READY_SUMS} WHERE ${friendShows('stats')}`;
 const FRIEND_GAMES = `SELECT pl.nickname, g.region, g.is_primary
   FROM ${ONE_FRIEND} JOIN game_accounts g ON g.user_id = u.id JOIN players pl ON pl.account_id = g.account_id
   WHERE ${friendShows('games')} ORDER BY g.is_primary DESC, g.slot`;
@@ -35,13 +56,13 @@ const FRIENDS_OF_FRIEND = `WITH friend AS (SELECT u.id FROM ${ONE_FRIEND} WHERE 
 
 // Averages of one battle, winrate and survived in percent, not rounded. null when there is nothing
 // to show: no main account, no battles, or a row that was never counted.
-function windows(row) {
+function windows(row, more) {
   if (!row?.b100_battles) return null;
   return Object.fromEntries(WINDOWS.map((w) => {
     const battles = row[`${w}_battles`];
     const per = (column, factor = 1) => (battles ? (factor * row[`${w}_${column}`]) / battles : null);
-    return [w, { battles, wn8: row[`${w}_wn8`], winrate: per('wins', 100), damage: per('damage'), frags: per('frags'),
-      spotted: per('spotted'), survived: per('survived', 100), xp: per('xp') }];
+    return [w, { battles, wn8: row[`${w}_wn8`], winrate: per('wins', 100), damage: per('damage'),
+      ...(more && { frags: per('frags'), spotted: per('spotted'), survived: per('survived', 100), xp: per('xp') }) }];
   }));
 }
 
@@ -49,43 +70,38 @@ function windows(row) {
 // one more row per person.
 const byId = (a, b) => (a.public_id < b.public_id ? -1 : 1);
 
-const isStale = (row) => row.game_id !== null && !row.current;
-
-// Computes up to MAX_GAMES of the rows that are out of date: the viewer's own first, then those
-// counted longest ago. Give it only rows the viewer may see: the time an answer takes must not tell
-// of others. Without a place in the read budget the old numbers stay.
-async function refresh(env, req, mine, others, time) {
-  const stale = [mine, ...others.toSorted((a, b) => a.day - b.day || a.last_ts - b.last_ts)].filter(isStale).slice(0, MAX_GAMES);
-  if (!stale.length) return false;
+// Computes the games that a statement above found out of date. It may name only games the viewer may
+// see: the time an answer takes must not tell of others. Without a place in the read budget the old
+// numbers stay.
+async function refresh(env, req, late, time) {
+  const games = late.map((r) => JSON.parse(r.refresh)).map(([id, account_id, user_id]) => ({ id, account_id, user_id }));
   try {
-    await refreshRatings(env, req, stale.map((r) => ({ id: r.game_id, account_id: r.account_id, user_id: r.owner_id })), time);
+    await refreshRatings(env, req, games, time);
   } catch (e) {
     if (!(e instanceof AuthError && e.reason === 'rate_limited')) throw e;
   }
-  return true;
 }
 
-async function rows(env, statements) {
-  return (await env.DB.batch(statements)).map((r) => r.results);
+async function rating(env, req, viewer, time) {
+  const args = [viewer, dayOf(time), EDITION];
+  const { results: found } = await env.DB.prepare(LATE_OR_ALL).bind(...args, MAX_GAMES).all();
+  if (!found[0]?.refresh) return found;
+  await refresh(env, req, found, time);
+  return (await env.DB.prepare(ALL).bind(...args).all()).results;
 }
 
 export async function friendsRating(req, env, s) {
   const time = now();
-  const read = async () => {
-    const args = [s.userId, dayOf(time), EDITION];
-    const [[mine], friends] = await rows(env, [env.DB.prepare(own(2, 3)).bind(...args), env.DB.prepare(FRIENDS_SUMS).bind(...args)]);
-    if (!mine) throw new AuthError('login_required', 401);
-    return { mine, friends };
-  };
-  let { mine, friends } = await read();
-  if (await refresh(env, req, mine, friends, time)) ({ mine, friends } = await read());
+  const found = await rating(env, req, s.userId, time);
+  const mine = found.find((r) => r.you);
+  if (!mine) throw new AuthError('login_required', 401);
   // Friends without a battle are left out like those who closed their statistics.
-  const shown = [mine, ...friends.filter((r) => !r.counted || r.b100_battles).sort(byId)];
+  const friends = found.filter((r) => !r.you && (r.state === 0 || r.b100_battles)).sort(byId);
   return reply(200, {
     as_of: time,
-    updating: [mine, ...friends].some(isStale),
+    updating: found.some(isStale),
     shared: Boolean(mine.shared),
-    rows: shown.map((r) => ({ person: card(r), you: r === mine, windows: windows(r) })),
+    rows: [mine, ...friends].map((r) => ({ person: { ...card(r), relation: r.you ? 'self' : 'friend' }, you: Boolean(r.you), windows: windows(r) })),
   });
 }
 
@@ -95,25 +111,26 @@ export async function friendPage(req, env, s, _url, publicId) {
   const time = now();
   const pair = [s.userId, publicId];
   const windowed = [...pair, dayOf(time), EDITION];
-  const numbers = () => [env.DB.prepare(FRIEND).bind(...pair), env.DB.prepare(own(3, 4)).bind(...windowed),
-    env.DB.prepare(FRIEND_SUMS).bind(...windowed)];
-  // Only finds out what to refresh. The whole page is read and decided on again after it.
-  const [[friend], [me], stats] = await rows(env, numbers());
-  if (!friend) throw missing();
-  if (me) await refresh(env, req, me, stats, time);
-  const [[person], [mine], [theirs], games, friends] = await rows(env, [...numbers(),
-    env.DB.prepare(FRIEND_GAMES).bind(...pair), env.DB.prepare(FRIENDS_OF_FRIEND).bind(...pair)]);
+  const { results: late } = await env.DB.prepare(PAGE_LATE).bind(...windowed).all();
+  if (late.length) await refresh(env, req, late, time);
+  const [[person], [mine], [stats], games, friends] = (await env.DB.batch([
+    env.DB.prepare(FRIEND).bind(...pair),
+    env.DB.prepare(own(numbers(ON_PAGE))).bind(...windowed),
+    env.DB.prepare(theirs(numbers(ON_PAGE))).bind(...windowed),
+    env.DB.prepare(FRIEND_GAMES).bind(...pair),
+    env.DB.prepare(FRIENDS_OF_FRIEND).bind(...pair),
+  ])).map((r) => r.results);
   if (!mine) throw new AuthError('login_required', 401);
   if (!person) throw missing();
   // A closed field is null, and so is an open one with nothing in it.
   return reply(200, {
     person: card(person),
     since: person.since,
-    updating: isStale(mine) || Boolean(theirs && isStale(theirs)),
+    updating: isStale(mine) || Boolean(stats && isStale(stats)),
     bio: person.bio || null,
     games: games.length ? games.map((g) => ({ name: g.nickname, region: g.region, primary: Boolean(g.is_primary) })) : null,
-    stats: windows(theirs),
+    stats: windows(stats, true),
     friends: friends.length ? friends.sort(byId).map(card) : null,
-    me: windows(mine),
+    me: windows(mine, true),
   });
 }

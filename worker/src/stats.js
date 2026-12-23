@@ -26,9 +26,10 @@ export const visibleBattles = (a, u, game = `${a}.account_id`) => `(
   EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = ?${u} AND g.region = 'eu' AND g.account_id = ${game})
   AND ${a}.epoch_id IN (SELECT e.id FROM game_ownership_epochs e WHERE e.user_id = ?${u} AND e.account_id = ${game}))`;
 
-// Last N battles: newest records first; the record that crosses N is taken proportionally.
+// Last N battles: newest records first; the record that crosses N is taken proportionally: `f` holds
+// each record with its share k of 1 or less.
 // `scope` is an extra AND-condition on the records table (empty for the public routes).
-export const lastNSql = (scope = '') => `
+export const lastRecords = (scope = '') => `
 WITH r AS (
   SELECT id, tank_id, ts, ${SUM_COLS.join(',')}
   FROM records WHERE account_id = ?1 AND status = 'final'${scope}
@@ -38,7 +39,8 @@ WITH r AS (
 ), f AS (
   SELECT *, CASE WHEN cum <= ?2 THEN 1.0 ELSE (?2 - (cum - battles)) * 1.0 / battles END AS k
   FROM c WHERE cum - battles < ?2
-)
+)`;
+export const lastNSql = (scope = '') => `${lastRecords(scope)}
 SELECT tank_id,
   ${SUM_COLS.map((c) => `SUM(${c} * k) AS ${c}`).join(',\n  ')},
   SUM(CASE WHEN battles = 1 THEN 1 ELSE 0 END) AS single,
