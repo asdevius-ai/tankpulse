@@ -20,7 +20,7 @@
 .me-view .rt-with { min-width: 0; width: min(100%, 280px); }
 @media (max-width: 760px) {
   .me-view .rt-table :is(th, td) { padding-inline: 9px; }
-  .me-view .rt-person { min-width: 128px; gap: 8px; }
+  .me-view .rt-person { min-width: 142px; gap: 8px; }
   .me-view .rt-compare :is(th, td) { padding-inline: 7px; }
   .me-view .rt-compare th { white-space: normal; }
 }

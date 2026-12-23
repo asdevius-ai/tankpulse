@@ -26,9 +26,11 @@ function windowsOf(level, active) {
   return { d7: one(Math.round(month / 4.2), 40), d30: one(month, 0), b100: one(Math.min(100, Math.round(month * 1.7)), 15) };
 }
 const person = (id, name, level, active, since, list = null) => ({ id, name, since, windows: level ? windowsOf(level, active) : null, list });
-const me = { id: 'me', name: 'Тарас Коваль', you: true, windows: windowsOf(1610, 240) };
+const MY_NAME = 'Тарас Коваль';
+const MY_NICKS = ['Demo_Tank_00'];
+const me = { id: 'me', name: MY_NAME, you: true, windows: windowsOf(1610, 240) };
 const friends = [
-  { ...person('1', 'Софія Варта', 2380, 310, '14 листопада 2026 р.', ['Лев Броня', 'Марта Гай', 'Остап Криця', 'Ніна Лісова']), bio: 'Легкі танки й розвідка', games: ['Demo_Tank_01', 'Demo_Tank_02'] },
+  { ...person('1', 'Софія Варта', 2380, 310, '14 листопада 2026 р.', ['Лев Броня', 'Марта Гай', 'Остап Криця', 'Північний Вітер', 'Ніна Лісова']), bio: 'Легкі танки й розвідка', games: ['Demo_Tank_01', 'Demo_Tank_02'] },
   person('2', 'Північний Вітер', 1985, 180, '2 листопада 2026 р.', []),
   person('3', 'Олександра-Вікторія Старокостян', 1760, 420, '28 жовтня 2026 р.', ['Лев Броня']),
   person('4', 'Данило', 1610, 95, '20 жовтня 2026 р.', []),
@@ -38,6 +40,10 @@ const friends = [
   person('8', 'Богдан Ліс', 1890, 14, '5 грудня 2026 р.', []),
   person('9', 'Юрій Дощ', 0, 0, '9 грудня 2026 р.'),
 ];
+// What the viewer already has with the people of a friend's list, the relation of the Phase 06 card.
+const relations = { 'Марта Гай': 'outgoing', 'Остап Криця': 'incoming' };
+const relationOf = (name) => (friends.some((f) => f.name === name) ? 'friend' : relations[name] || 'none');
+const REFUSES = 'Ніна Лісова'; // answers request_unavailable, whatever the reason is
 const first = ['Сірий', 'Тихий', 'Лісовий', 'Сталевий', 'Нічний', 'Швидкий', 'Гірський', 'Вільний', 'Старий', 'Ясний'];
 const second = ['Вовк', 'Яструб', 'Дуб', 'Грім', 'Степ', 'Камінь', 'Вітер', 'Ведмідь', 'Ключ', 'Майстер'];
 const players = Array.from({ length: 260 }, (_, i) => ({ id: 'g' + i, name: `${first[i % 10]} ${second[Math.floor(i / 10) % 10]}${i > 99 ? ' ' + (i + 1) : ''}`, windows: windowsOf(3100 - i * 8.2, 160 + (i * 37) % 300) }));
@@ -47,6 +53,7 @@ const players = Array.from({ length: 260 }, (_, i) => ({ id: 'g' + i, name: `${f
 const state = { window: 'd30', sort: 'wn8', ascending: false, shared: true, list: false, bio: false, nicks: false, joined: false, confirm: '', demo: 'data', note: '' };
 const app = document.getElementById('app');
 const parts = () => location.hash.replace(/^#\/?/, '').split('/');
+const sameNick = () => MY_NICKS.some((nick) => nick.toLowerCase() === me.name.toLowerCase());
 const windowName = () => WINDOWS.find(([key]) => key === state.window)[1];
 
 // ------------------------------------------------------------------ shared blocks, markup of the site
@@ -63,7 +70,7 @@ function avatar(name, size = '') {
   let hue = 0;
   for (const ch of name) hue = (hue * 31 + ch.codePointAt(0)) % 360;
   const words = name.split(/[\s_.-]+/u).filter(Boolean);
-  const initials = words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2);
+  const initials = words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2);
   return `<span class="ava ${size}" style="--h:${hue}" aria-hidden="true">${esc(initials.toUpperCase())}</span>`;
 }
 const note = (name, text) => `<p class="me-note">${icon(name)}<span>${esc(text)}</span></p>`;
@@ -82,7 +89,7 @@ function ranked(people, kind) {
 function row(p, i, { link, few, minimum, waiting, old }) {
   const w = p.windows[state.window];
   const hint = waiting ? 'Рахуємо вперше…' : old ? 'Оновлюємо…' : few ? `${fmt0(w.battles)} з ${fmt0(minimum)} боїв` : p.you && !state.shared && link ? 'Бачите лише ви' : '';
-  const name = `${avatar(p.name, 'sm')}<span><b>${esc(p.name)}</b>${p.you ? ' <span class="tag good">Ви</span>' : ''}${hint ? `<small>${esc(hint)}</small>` : ''}</span>`;
+  const name = `${avatar(p.name, 'sm')}<span><b>${esc(p.name || 'Профіль без імені')}</b>${p.you ? ' <span class="tag good">Ви</span>' : ''}${hint ? `<small>${esc(hint)}</small>` : ''}</span>`;
   const none = '<span class="muted">—</span>';
   return `<tr style="--i:${Math.min(i, 8)}"${p.you ? ' class="current"' : ''}><td class="num">${few || waiting ? none : fmt0(p.place)}</td>
     <th scope="row">${link && !p.you ? `<a class="rt-person" href="#/friend/${esc(p.id)}">${name}</a>` : `<span class="rt-person">${name}</span>`}</th>
@@ -130,9 +137,14 @@ function participation() {
     return `<div class="me-panel"><div class="me-sec"><h2>Ваша участь <span class="tag good"><i class="dot-s"></i>Берете участь</span></h2><div class="me-acts">${acts}</div></div>
       <p class="muted">${w.battles < MINIMUM.global[state.window] ? `Для місця потрібно ${fmt0(MINIMUM.global[state.window])} боїв, зараз ${fmt0(w.battles)}.` : 'Ваш рядок бачать усі, хто увійшов у TankPulse.'}</p></div>`;
   }
+  if (!me.name) {
+    return `<div class="me-panel"><div class="me-sec"><h2>Взяти участь</h2><a class="btn gold" href="#/settings">Задати ім’я</a></div>
+      <p class="muted">Спершу задайте ім’я профілю. У рейтингу його побачать усі, хто увійшов у TankPulse.</p></div>`;
+  }
   return `<div class="me-panel"><div class="me-sec"><h2>Взяти участь</h2></div>
-    <p class="muted">Усі, хто увійшов у TankPulse, побачать такий рядок. Нік у грі, танки й історія боїв лишаться закритими.${state.shared ? '' : ' Статистика також відкриється друзям.'}</p>
+    <p class="muted">Усі, хто увійшов у TankPulse, побачать ваші місце, ім’я, аватар, бої, WN8, вінрейт і середню шкоду за 7 днів, 30 днів та останні 100 боїв. Танки й історія боїв лишаться закритими.${state.shared ? '' : ' Статистика також відкриється друзям.'}</p>
     ${preview}
+    ${sameNick() ? note('alert', `Ваше ім’я збігається з ніком у грі, тож усі побачать нік ${me.name}`) : ''}
     <div class="me-form-foot"><button class="btn gold" type="button" data-act="join">Взяти участь</button><div class="me-acts"><a href="#/settings">Змінити ім’я</a></div></div></div>`;
 }
 
@@ -210,7 +222,15 @@ function comparison(p) {
 
 function friendList(p) {
   const list = state.demo === 'empty' ? [] : p.list || [];
-  const items = list.map((name) => `<li class="friends-person">${avatar(name)}<div class="me-who"><b>${esc(name)}</b></div><div class="me-acts"><button class="btn sm" type="button" data-act="request">Надіслати запит</button></div></li>`).join('');
+  const items = list.map((name) => {
+    const relation = relationOf(name);
+    const friend = friends.find((f) => f.name === name);
+    const button = (act, text, tone = '') => `<button class="btn sm${tone}" type="button" data-act="${act}" data-person="${esc(name)}" aria-label="${text} — ${esc(name)}">${text}</button>`;
+    const acts = { none: button('request', 'Надіслати запит', ' gold'), outgoing: button('cancel', 'Скасувати'), incoming: button('accept', 'Прийняти', ' gold') + button('decline', 'Відхилити') }[relation] || '';
+    const about = { friend: 'У друзях', accepted: 'У друзях', outgoing: 'Очікує відповіді', incoming: 'Запит до вас' }[relation];
+    const who = `<b>${esc(name)}</b>${about ? `<p class="muted small">${about}</p>` : ''}`;
+    return `<li class="friends-person">${avatar(name)}${friend ? `<a class="me-who" href="#/friend/${esc(friend.id)}">${who}</a>` : `<div class="me-who">${who}</div>`}<div class="me-acts">${acts}</div></li>`;
+  }).join('');
   return `<div class="me-panel"><div class="me-sec"><h2>Список друзів</h2></div>${items ? `<ul class="rows">${items}</ul>` : empty('users', 'Поки нікого показати', 'Друг ще не відкрив список або в ньому нікого немає')}
     ${note('info', 'Тут лише ті, хто теж відкрив свій список друзям')}</div>`;
 }
@@ -229,21 +249,27 @@ function settingsSection() {
   const line = (key, title, text, on, labels = ['Лише я', 'Друзі']) => `<div class="me-priv-row"><div><b>${title}</b><small>${text}</small></div><div class="me-seg" role="radiogroup" aria-label="${title}">${labels.map((label, i) =>
     `<label><input type="radio" name="${key}" value="${i}"${Boolean(i) === on ? ' checked' : ''}>${label}</label>`).join('')}</div></div>`;
   const later = [['Історія боїв', 'Список боїв'], ['Деталі боїв', 'Карта, таймлайн, склад'], ['Досягнення', 'Нагороди й рекорди']];
-  return `<div class="me-two"><div class="me-panel"><div class="me-sec"><h2 tabindex="-1">Профіль</h2></div>${empty('user', 'Без змін', 'Ім’я, опис і аватар лишаються такими, як на сайті')}</div>
+  return `<div class="me-two"><div class="me-panel"><div class="me-sec"><h2 tabindex="-1">Профіль</h2></div><form class="me-form" data-profile>
+      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Його бачать друзі й ті, хто може вас знайти${state.joined ? ', а також усі в рейтингу. Без імені ви вийдете з рейтингу' : ''}</span>
+        <input name="name" maxlength="64" value="${esc(me.name)}" placeholder="${esc(MY_NICKS[0])}" autocomplete="off"></label>
+      ${sameNick() ? note('alert', 'Зараз ім’я збігається з ніком у грі') : ''}
+      <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти профіль</button><span class="me-status-line" role="status"></span></div></form>
+    ${note('info', 'Опис і аватар лишаються такими, як на сайті')}</div>
     <form class="me-panel" data-privacy><div class="me-sec"><h2>Приватність</h2></div><div class="me-priv">
       ${line('shared', 'Статистика', 'Рейтинг друзів, порівняння, показники', state.shared)}
       ${line('list', 'Список друзів', 'Друзі бачать ваш список, а ви з’являєтесь у їхніх', state.list)}
       ${line('bio', 'Профіль', 'Опис. Ім’я й аватар друзі бачать завжди', state.bio)}
-      ${line('nicks', 'Ігрові акаунти', 'Ніки й регіони', state.nicks)}
-      ${line('joined', 'Рейтинг усіх гравців', 'Ім’я, аватар і показники бачать усі, хто увійшов', state.joined, ['Ні', 'Так'])}
+      ${line('nicks', 'Ігрові акаунти', `Ніки й регіони${sameNick() ? '. Ваше ім’я зараз збігається з ніком' : ''}`, state.nicks)}
+      ${line('joined', 'Рейтинг усіх гравців', 'Місце, ім’я, аватар, бої, WN8, вінрейт і сер. шкоду бачать усі, хто увійшов', state.joined, ['Ні', 'Так'])}
       ${later.map(([title, text], i) => line('later' + i, title, text, false, ['Лише я'])).join('')}</div>
     ${note('lock', '«Лише я» для статистики прибирає вас з обох рейтингів. Зміни діють одразу після збереження.')}
-    <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button></div></form></div>`;
+    <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
 }
 
 // ------------------------------------------------------------------ drawing
 
 const DEMOS = {
+  global: [['data', 'Дані'], ['nick', 'Ім’я як нік'], ['noname', 'Без імені'], ['closed-me', 'Моя статистика закрита'], ['empty', 'Порожньо'], ['loading', 'Завантаження'], ['error', 'Помилка']],
   ratings: [['data', 'Дані'], ['closed-me', 'Моя статистика закрита'], ['updating', 'Оновлення'], ['few', 'Замало боїв'], ['empty', 'Порожньо'], ['loading', 'Завантаження'], ['error', 'Помилка']],
   friend: [['data', 'Дані'], ['closed', 'Усе закрито'], ['gone', 'Профіль недоступний'], ['empty', 'Порожній список друзів'], ['loading', 'Завантаження'], ['error', 'Помилка']],
 };
@@ -259,11 +285,11 @@ function content() {
 
 let shown = '';
 function draw(entrance) {
-  const [section = 'ratings'] = parts();
+  const [section = 'ratings', page] = parts();
   const current = section === 'friend' ? 'friends' : section || 'ratings';
-  const demos = DEMOS[section === 'friend' ? 'friend' : current] || [];
+  const demos = DEMOS[section === 'friend' ? 'friend' : page === 'global' ? 'global' : current] || [];
   app.dataset.section = current;
-  app.innerHTML = `<header class="me-strip me-identity${entrance === 'all' ? ' rise' : ''}">${avatar(me.name)}<div class="me-id"><h1>${esc(me.name)}</h1><p>Граю вечорами на середніх танках</p>
+  app.innerHTML = `<header class="me-strip me-identity${entrance === 'all' ? ' rise' : ''}">${avatar(me.name)}<div class="me-id"><h1>${esc(me.name || 'Профіль без імені')}</h1><p>Граю вечорами на середніх танках</p>
       <div class="me-meta"><span>${icon('calendar')}З нами з 20 вересня 2026 р.</span></div></div></header>
     <div class="me-navigation${entrance === 'all' ? ' rise' : ''}" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
     `<a href="#/${key}"${key === current ? ' aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span></a>`).join('')}</nav></div>
@@ -291,26 +317,60 @@ app.addEventListener('click', (event) => {
   if (go) { if (!/^x\d/.test(go)) location.hash = '#/' + go; return; }
   if (period) { state.window = period; redraw('.me-stack > :last-of-type .me-table, .me-grid', `[data-window="${period}"]`); }
   if (sort) { state.ascending = state.sort === sort ? !state.ascending : false; state.sort = sort; redraw('.rt-table:last-of-type', `.me-panel:last-of-type [data-sort="${sort}"]`); }
-  if (demo) { state.demo = demo; state.shared = demo !== 'closed-me'; redraw('.me-stack > .me-panel:last-of-type'); }
+  if (demo) {
+    state.demo = demo;
+    state.shared = demo !== 'closed-me';
+    if (['nick', 'noname', 'closed-me'].includes(demo)) state.joined = false;
+    if (['nick', 'noname', 'data'].includes(demo)) me.name = { nick: MY_NICKS[0], noname: '', data: MY_NAME }[demo];
+    redraw('.me-stack > .me-panel:last-of-type');
+  }
   if (act === 'share') { state.shared = true; state.demo = 'data'; state.note = 'Статистику відкрито друзям'; redraw('.me-stack > .me-panel:last-of-type'); }
   if (act === 'join') { state.shared = state.joined = true; state.note = 'Ви берете участь у рейтингу'; redraw('.me-stack > .me-panel:nth-of-type(2)', '[data-act="ask-leave"]'); }
   if (act === 'ask-leave') { state.confirm = 'leave'; redraw('.me-acts', '[data-act="leave"]'); }
   if (act === 'back') { state.confirm = ''; redraw('.me-acts', '[data-act="ask-leave"]'); }
   if (act === 'leave') { state.confirm = ''; state.joined = false; state.note = 'Вас прибрано з рейтингу'; redraw('.me-stack > .me-panel:nth-of-type(2)', '[data-act="join"]'); }
-  if (act === 'request') { button.textContent = 'Запит надіслано'; button.disabled = true; }
+  const { person: name } = button.dataset;
+  if (name) {
+    if (act === 'request' && name === REFUSES) state.note = 'Не вдалося виконати запит';
+    else {
+      relations[name] = { request: 'outgoing', accept: 'accepted', cancel: 'none', decline: 'none' }[act];
+      state.note = { request: 'Запит надіслано', accept: 'Додано в друзі', cancel: 'Запит скасовано', decline: 'Запит прибрано' }[act];
+    }
+    redraw('.rows', `[data-person="${CSS.escape(name)}"]`);
+  }
 });
-app.addEventListener('change', (event) => { if (event.target.matches('[data-with]')) location.hash = `#/friend/${event.target.value}/compare`; });
+let leftByForm = false;
+app.addEventListener('change', (event) => {
+  if (event.target.matches('[data-with]')) location.hash = `#/friend/${event.target.value}/compare`;
+  // Closed statistics leave the ranking of all players: the form shows it before saving.
+  const form = event.target.closest('[data-privacy]');
+  if (!form) return;
+  const { joined } = form.elements;
+  if (event.target.name === 'joined') leftByForm = false;
+  if (event.target.name === 'shared' && event.target.value === '0' && joined.value === '1') { joined.value = '0'; leftByForm = true; }
+  else if (event.target.name === 'shared' && event.target.value === '1' && leftByForm) { joined.value = '1'; leftByForm = false; }
+});
 app.addEventListener('submit', (event) => {
   event.preventDefault();
-  const data = new FormData(event.target);
+  const form = event.target;
+  const data = new FormData(form);
+  const refuse = (text) => { form.querySelector('.me-status-line').textContent = text; };
+  if (form.matches('[data-profile]')) {
+    const name = data.get('name').trim();
+    if (Array.from(name).length > 32 || /[<>]/.test(name)) { refuse('Перевірте довжину й символи в імені'); return; }
+    state.note = state.joined && !name ? 'Збережено. Вас прибрано з рейтингу усіх гравців' : 'Профіль збережено';
+    me.name = name;
+    if (!name) state.joined = false;
+    redraw(null, '[data-profile] [type="submit"]');
+    return;
+  }
   const [shared, list, joined, bio, nicks] = ['shared', 'list', 'joined', 'bio', 'nicks'].map((key) => data.get(key) === '1');
-  // Closing statistics leaves both rankings; joining opens statistics, as the join button says.
-  const closing = state.shared && !shared;
-  state.joined = joined && !closing;
-  state.shared = shared || state.joined;
-  Object.assign(state, { list, bio, nicks });
+  // The server answers 409 to both and changes nothing.
+  if (joined && !shared) { refuse('Нічого не збережено. Для рейтингу усіх гравців відкрийте статистику друзям або виберіть «Ні»'); return; }
+  if (joined && !me.name) { refuse('Нічого не збережено. Для рейтингу усіх гравців задайте ім’я профілю'); return; }
+  Object.assign(state, { shared, joined, list, bio, nicks });
   state.note = 'Приватність збережено';
-  redraw(null, '[type="submit"]');
+  redraw(null, '[data-privacy] [type="submit"]');
 });
 app.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { const menu = event.target.closest('.me-menu[open]'); if (menu) { menu.open = false; menu.querySelector('summary').focus(); } }
@@ -327,7 +387,7 @@ addEventListener('hashchange', () => {
   const inside = shown.split('/')[1] === parts()[0];
   state.demo = 'data';
   state.confirm = '';
-  state.shared = state.shared || false;
+  leftByForm = false;
   draw(inside ? '.me-stack > .me-panel:nth-of-type(2), .me-stack > .me-grid' : 'section');
   if (inside) app.querySelector('.me-tabs .on')?.focus();
   scrollTo(0, 0);
