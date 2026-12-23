@@ -5,7 +5,12 @@
 // classes, event types and new fields may change with the game and are not judged here; the
 // site makes its own typed copy of everything it shows (docs/js/battledata.js).
 
-export const MAX_INFLATED = 3_000_000; // a real battle is about 200 KB, 4-7 times its zlib size
+// The cost grows with the size, and a post stopped by the CPU limit would be sent again and
+// again and hold up the battles after it. So details larger than this (a real battle is up to
+// 50 KB) are stored unchecked, which is safe: the site does not trust stored details anyway.
+export const CHECKED_UP_TO = 100_000;
+// Real details inflate 4-7 times. Something small that inflates to megabytes is not a battle.
+const maxInflated = (zlibSize) => 100_000 + 15 * zlibSize;
 const SLICE = 4096; // zlib expands up to about 1000 times: at most 4 MB per step
 const RESULTS = ['win', 'loss', 'draw', null]; // null: the client gave no winner
 
@@ -88,7 +93,8 @@ function summaryOf(n) {
 
 /** What is wrong with the details of battle b ({arena, accountId, summary, detail}), or null. */
 export async function detailError(b) {
-  const text = await inflate(b.detail, MAX_INFLATED);
+  if (b.detail.length > CHECKED_UP_TO) return null;
+  const text = await inflate(b.detail, maxInflated(b.detail.length));
   if (text === null) return 'detail must be zlib data of a reasonable size';
   let n;
   try {

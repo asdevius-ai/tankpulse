@@ -40,13 +40,13 @@ The mod ([`mod/`](mod/README.md)) sends every battle to `POST /battle`. There ar
 - a 300 KB body and 200 KB of compressed detail;
 - the battle must have ended within the last 7 days;
 - numbers within wide bounds, tighter for random battles, and `tank_id` must be a vehicle's compact descriptor (item type 1 in the low 4 bits), so no list of tanks is needed and a new one is never refused;
-- the detail must inflate to at most 3 MB and be a battle with the same key and the same summary (`worker/src/detail.js` repeats `summary_of()` of the mod's `sender.py`; change them together). Unknown names, classes, event types and new fields are accepted.
+- a detail of up to 100 KB must be a battle with the same key and the same summary and must not inflate far more than real ones do (`worker/src/detail.js` repeats `summary_of()` of the mod's `sender.py`; change them together). Unknown names, classes, event types and new fields are accepted. A larger detail is stored unchecked, because checking it could reach the CPU limit, and the mod would then resend it forever and hold up later battles. The site makes its own typed copy of every detail, so it does not rely on this check.
 
 HTTP 400 and 413 are final for the mod, so these refuse only what the mod cannot produce.
 
 Someone who knows a player's account ID could still store a fake detail for a real battle, or send a battle first under a real arena ID. That battle then has wrong stats, so it stays `unmatched`, and the player's real copy is a duplicate. `players.mod_token_hash` is unused.
 
-Body: `{schema, mod, key: {arena_unique_id, account_id}, summary, detail}`. `summary` holds what a record needs: `tank_id`, `ts` (battle end = `arenaCreateTime + duration`), `bonus_type`, `wins`, `losses`, `damage`, `spotted`, `frags`, `def` (`droppedCapturePoints`), `survived` and `xp`. The WG API's per-battle xp is `subtotalXP`, which was checked against real battles. `detail` is zlib-compressed JSON with the normalized battle (timeline included) and the full results object, about 15–19 KB per battle. The Worker inflates and parses it once to check it (about 2 ms for a 48 KB detail in a local workerd) and stores the bytes as they came.
+Body: `{schema, mod, key: {arena_unique_id, account_id}, summary, detail}`. `summary` holds what a record needs: `tank_id`, `ts` (battle end = `arenaCreateTime + duration`), `bonus_type`, `wins`, `losses`, `damage`, `spotted`, `frags`, `def` (`droppedCapturePoints`), `survived` and `xp`. The WG API's per-battle xp is `subtotalXP`, which was checked against real battles. `detail` is zlib-compressed JSON with the normalized battle (timeline included) and the full results object, about 15–19 KB per battle. The Worker inflates and parses it once to check it (2-3 ms for a 48 KB detail in a local workerd) and stores the bytes as they came.
 
 - Every battle goes into `mod_battles`, keyed by `(arena_unique_id, account_id)`. A resend is answered `200 {duplicate: true}` and changes nothing.
 - A player the site doesn't track gets 403. The mod keeps the battle and tries again every 10 minutes.

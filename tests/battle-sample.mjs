@@ -1,5 +1,5 @@
 // A small made-up battle in the mod's normalized format with every part the page draws, and
-// ways to put a wrong value into any place of it. Shared by the unit and the browser tests.
+// ways to put a wrong value into any place of it.
 
 export const MARK = '"><img src=x onerror="window.__ran=1"><b class="__injected">';
 
