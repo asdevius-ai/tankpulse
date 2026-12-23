@@ -1,0 +1,34 @@
+/* Phase 07 prototype: only what docs/css/{style,profile,friends}.css does not have. Reasons are in README.md. */
+/* One line per person, also for a name of 32 letters; the other cells of .me-table never wrap. */
+.me-view .rt-person { display: flex; align-items: center; gap: 10px; min-width: 150px; max-width: 340px; min-height: 44px; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-size: 14px; letter-spacing: normal; text-transform: none; }
+.me-view .rt-person > span:last-child { min-width: 0; }
+.me-view a:is(.rt-person, .me-who) { color: var(--text); transition: color .2s; }
+.me-view a:is(.rt-person, .me-who):hover b { color: var(--gold); }
+.me-view .rows li > a.me-who { flex: 1; min-height: 44px; align-content: center; }
+.me-view .rt-person small { display: block; color: var(--muted); font-size: 12.5px; }
+.me-view .rt-table :is(th, td) { padding-block: 5px; }
+.me-view .rt-table :is(th, td):first-child { padding-inline-end: 0; width: 1%; }
+.me-view .rt-table thead button { display: inline-flex; align-items: center; min-height: 44px; }
+/* The viewer's own row, like .rows li.current. */
+.me-view .rt-table tr.current > * { background: rgba(93, 211, 158, .06); }
+.me-view .rt-table .rt-gap td { text-align: start; color: var(--faint); }
+/* The person of a friend's page: the avatar of .me-strip, inside a card. */
+.me-view .rt-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.me-view .rt-back { justify-self: start; min-height: 44px; }
+.me-view .rt-back .ico { transform: none; }
+.me-view .rt-field { white-space: nowrap; }
+.me-view .rt-with { min-width: 0; width: min(100%, 280px); }
+@media (max-width: 760px) {
+  .me-view .rt-table :is(th, td) { padding-inline: 9px; }
+  .me-view .rt-person { min-width: 128px; gap: 8px; }
+  .me-view .rt-compare :is(th, td) { padding-inline: 7px; }
+  .me-view .rt-compare th { white-space: normal; }
+}
+/* Switches made of labels: .me-touch raises only the ones made of buttons. */
+.me-view .me-touch .me-seg label { min-height: 44px; }
+.me-view .me-touch .me-priv .me-seg { flex: none; }
+/* Prototype only: the list of states. */
+.rt-demo { margin-top: 24px; color: var(--muted); }
+.rt-demo summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.rt-demo div { display: flex; flex-wrap: wrap; gap: 8px; }
+.rt-demo .btn { min-height: 44px; }

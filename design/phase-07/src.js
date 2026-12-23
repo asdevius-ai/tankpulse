@@ -1,0 +1,332 @@
+// Clickable prototype of Phase 07: synthetic data, no requests. index.html loads the built prototype.js,
+// because browsers refuse ES modules from file://. How to build is in README.md.
+import {
+  accentFor, appear, bandInfo, countUp, esc, fmt0, fmt2, fmtPct, icon, num, play, wn8Html, wn8Ring,
+} from '../../docs/js/ui.js';
+
+const SECTIONS = [
+  ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'], ['friends', 'Друзі', 'users'],
+  ['ratings', 'Рейтинги', 'trophy'], ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'], ['security', 'Безпека', 'shield'],
+];
+const WINDOWS = [['d7', '7 днів'], ['d30', '30 днів'], ['b100', '100 боїв']];
+const MINIMUM = { friends: { d7: 20, d30: 50, b100: 50 }, global: { d7: 50, d30: 100, b100: 100 } };
+const COLUMNS = [['wn8', 'WN8'], ['winrate', 'Вінрейт'], ['damage', 'Шкода'], ['battles', 'Бої']];
+
+// ------------------------------------------------------------------ synthetic data
+
+let seed = 7;
+const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+const between = (a, b) => a + (b - a) * random();
+function windowsOf(level, active) {
+  const one = (battles, shift) => ({
+    battles, wn8: Math.max(120, level * between(0.93, 1.07) + shift), winrate: Math.min(68, 43 + level / 200 + between(-1.5, 1.5)), damage: 500 + level * 0.62 + between(-90, 90),
+    frags: 0.45 + level / 3000, spotted: 0.8 + between(0, 0.9), survived: 20 + level / 130, xp: 380 + level * 0.19,
+  });
+  const month = Math.round(active * between(0.85, 1.1));
+  return { d7: one(Math.round(month / 4.2), 40), d30: one(month, 0), b100: one(Math.min(100, Math.round(month * 1.7)), 15) };
+}
+const person = (id, name, level, active, since, list = null) => ({ id, name, since, windows: level ? windowsOf(level, active) : null, list });
+const me = { id: 'me', name: 'Тарас Коваль', you: true, windows: windowsOf(1610, 240) };
+const friends = [
+  person('1', 'Софія Варта', 2380, 310, '14 листопада 2026 р.', ['Лев Броня', 'Марта Гай', 'Остап Криця', 'Ніна Лісова']),
+  person('2', 'Північний Вітер', 1985, 180, '2 листопада 2026 р.', []),
+  person('3', 'Олександра-Вікторія Старокостян', 1760, 420, '28 жовтня 2026 р.', ['Лев Броня']),
+  person('4', 'Данило', 1610, 95, '20 жовтня 2026 р.', []),
+  person('5', 'Ірина Поле', 1420, 160, '12 жовтня 2026 р.', []),
+  person('6', 'Роман Сталь', 1180, 520, '3 жовтня 2026 р.', []),
+  person('7', 'Тихий Кут', 905, 130, '18 вересня 2026 р.', []),
+  person('8', 'Богдан Ліс', 1890, 14, '5 грудня 2026 р.', []),
+  person('9', 'Юрій Дощ', 0, 0, '9 грудня 2026 р.'),
+];
+const first = ['Сірий', 'Тихий', 'Лісовий', 'Сталевий', 'Нічний', 'Швидкий', 'Гірський', 'Вільний', 'Старий', 'Ясний'];
+const second = ['Вовк', 'Яструб', 'Дуб', 'Грім', 'Степ', 'Камінь', 'Вітер', 'Ведмідь', 'Ключ', 'Майстер'];
+const players = Array.from({ length: 260 }, (_, i) => ({ id: 'g' + i, name: `${first[i % 10]} ${second[Math.floor(i / 10) % 10]}${i > 99 ? ' ' + (i + 1) : ''}`, windows: windowsOf(3100 - i * 8.2, 160 + (i * 37) % 300) }));
+
+// ------------------------------------------------------------------ state and routes
+
+const state = { window: 'd30', sort: 'wn8', ascending: false, shared: true, list: false, joined: false, confirm: '', demo: 'data', note: '' };
+const app = document.getElementById('app');
+const parts = () => location.hash.replace(/^#\/?/, '').split('/');
+const windowName = () => WINDOWS.find(([key]) => key === state.window)[1];
+
+// ------------------------------------------------------------------ shared blocks, markup of the site
+
+const seg = (name, label, items, active) => `<div class="me-seg" role="group" aria-label="${esc(label)}">${items.map(([value, text]) =>
+  `<button type="button" data-${name}="${esc(value)}" class="${value === active ? 'on' : ''}" aria-pressed="${value === active}">${esc(text)}</button>`).join('')}</div>`;
+const tabs = (label, items, active) => `<div class="me-seg me-tabs" role="tablist" aria-label="${esc(label)}">${items.map(([href, text, count]) =>
+  `<button type="button" role="tab" data-go="${esc(href)}" class="${href === active ? 'on' : ''}" aria-selected="${href === active}" tabindex="${href === active ? 0 : -1}">${esc(text)}${count ? ` <span class="count">${esc(count)}</span>` : ''}</button>`).join('')}</div>`;
+const empty = (name, title, text, action = '') => `<div class="me-empty">${icon(name)}<b>${esc(title)}</b><p>${esc(text)}</p>${action}</div>`;
+const loading = (text) => `<div class="me-loading" role="status"><span class="sr-only">${esc(text)}</span>${'<div class="sk" aria-hidden="true"></div>'.repeat(3)}</div>`;
+const failure = (title) => `<div class="me-error">${icon('alert')}<div><p role="alert">${esc(title)}</p><button class="btn sm" type="button" data-demo="data">${icon('refresh')}Спробувати ще раз</button></div></div>`;
+// The markup of avatar() in profile.js, which is not exported: 07.4 gets it as renderAvatar, like friends.js.
+function avatar(name, size = '') {
+  let hue = 0;
+  for (const ch of name) hue = (hue * 31 + ch.codePointAt(0)) % 360;
+  const words = name.split(/[\s_.-]+/u).filter(Boolean);
+  const initials = words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2);
+  return `<span class="ava ${size}" style="--h:${hue}" aria-hidden="true">${esc(initials.toUpperCase())}</span>`;
+}
+const note = (name, text) => `<p class="me-note">${icon(name)}<span>${esc(text)}</span></p>`;
+
+// ------------------------------------------------------------------ rankings
+
+function ranked(people, kind) {
+  const minimum = MINIMUM[kind][state.window];
+  const value = (p) => p.windows[state.window][state.sort];
+  const all = people.filter((p) => p.windows);
+  const enough = all.filter((p) => p.windows[state.window].battles >= minimum).sort((a, b) => value(b) - value(a));
+  enough.forEach((p, i) => { p.place = i && value(p) === value(enough[i - 1]) ? enough[i - 1].place : i + 1; });
+  return { rows: state.ascending ? enough.slice().reverse() : enough, few: all.filter((p) => p.windows[state.window].battles < minimum), minimum };
+}
+
+function row(p, i, { link, few, minimum, waiting }) {
+  const w = p.windows[state.window];
+  const hint = waiting ? 'Оновлюємо…' : few ? `${fmt0(w.battles)} з ${fmt0(minimum)} боїв` : p.you && !state.shared && link ? 'Бачите лише ви' : '';
+  const name = `${avatar(p.name, 'sm')}<span><b>${esc(p.name)}</b>${p.you ? ' <span class="tag good">Ви</span>' : ''}${hint ? `<small>${esc(hint)}</small>` : ''}</span>`;
+  const none = '<span class="muted">—</span>';
+  return `<tr style="--i:${Math.min(i, 8)}"${p.you ? ' class="current"' : ''}><td class="num">${few || waiting ? none : fmt0(p.place)}</td>
+    <th scope="row">${link && !p.you ? `<a class="rt-person" href="#/friend/${esc(p.id)}">${name}</a>` : `<span class="rt-person">${name}</span>`}</th>
+    <td class="num">${waiting ? none : wn8Html(w.wn8, '', 'sm')}</td><td class="num">${waiting ? none : fmtPct(w.winrate)}</td><td class="num">${waiting ? none : fmt0(w.damage)}</td><td class="num">${waiting ? none : fmt0(w.battles)}</td></tr>`;
+}
+
+function table(label, body, still = false) {
+  const head = ([key, text]) => still ? `<th scope="col" class="num">${text}</th>` : `<th scope="col" class="num"${state.sort === key ? ` aria-sort="${state.ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${key}">${text}${state.sort === key ? (state.ascending ? ' ▲' : ' ▼') : ''}</button></th>`;
+  return `<div class="me-table rt-table" tabindex="0" role="region" aria-label="${esc(label)}"><table><thead><tr><th scope="col" class="num"><span aria-hidden="true">№</span><span class="sr-only">Місце</span></th><th scope="col">Гравець</th>${COLUMNS.map(head).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+const ratingsHead = (active) => `<div class="me-panel"><div class="me-sec"><h2 tabindex="-1">Рейтинги</h2></div>
+  ${tabs('Рейтинги', [['ratings', 'Друзі'], ['ratings/global', 'Усі гравці']], active)}</div>`;
+const periods = () => seg('window', 'Період', WINDOWS, state.window);
+const same = 'Враховано лише бої, які TankPulse записав після прив’язки акаунта. На вкладці «Статистика» ви бачите й старіші, тому ваші числа там можуть бути іншими.';
+
+function friendsRating() {
+  let body;
+  if (state.demo === 'loading') body = loading('Завантажуємо рейтинг…');
+  else if (state.demo === 'error') body = failure('Не вдалося завантажити рейтинг');
+  else if (state.demo === 'empty') body = empty('trophy', 'Поки немає з ким змагатися', 'Тут з’являться друзі, які відкрили вам статистику', '<a class="btn" href="#/friends">Перейти до друзів</a>');
+  else {
+    const people = state.demo === 'few' ? [me, friends[7]].map((p) => ({ ...p, windows: Object.fromEntries(WINDOWS.map(([key], i) => [key, { ...p.windows[key], battles: p.you ? 9 + i : 12 + i }])) })) : [me, ...friends];
+    const { rows, few, minimum } = ranked(people, 'friends');
+    const waiting = state.demo === 'updating' ? rows.splice(3, 2) : [];
+    if (waiting.length) rows.forEach((p, i) => { p.place = i + 1; });
+    body = table('Рейтинг друзів', rows.map((p, i) => row(p, i, { link: true })).join('')
+      + waiting.map((p, i) => row(p, rows.length + i, { link: true, waiting: true })).join('')
+      + few.map((p, i) => row(p, rows.length + i, { link: true, few: true, minimum })).join(''))
+      + (few.length ? note('info', `Місце з’являється від ${minimum} боїв за вибраний період`) : '');
+  }
+  const share = state.shared ? '' : `<div class="me-panel"><div class="me-sec"><h2>Друзі не бачать вашої статистики</h2><button class="btn gold" type="button" data-act="share">Відкрити друзям</button></div>
+    <p class="muted">Друзі побачать бої, WN8, вінрейт і середні показники за 7 днів, 30 днів та останні 100 боїв. Закрити можна будь-коли в налаштуваннях.</p></div>`;
+  return `${ratingsHead('ratings')}${share}<div class="me-panel"><div class="me-sec"><h2>Рейтинг друзів</h2>${periods()}</div>${body}${['loading', 'error'].includes(state.demo) ? '' : note('chart', same)}</div>`;
+}
+
+function participation() {
+  const w = me.windows[state.window];
+  const { few, minimum } = ranked([...players, me], 'global');
+  const preview = table('Ваш майбутній рядок', row(me, 0, { few: few.includes(me), minimum }), true);
+  if (state.joined) {
+    const acts = state.confirm === 'leave'
+      ? '<span>Вийти з рейтингу?</span><button class="btn danger" type="button" data-act="leave">Підтвердити</button><button class="btn" type="button" data-act="back">Назад</button>'
+      : '<button class="btn" type="button" data-act="ask-leave">Вийти з рейтингу</button>';
+    return `<div class="me-panel"><div class="me-sec"><h2>Ваша участь <span class="tag good"><i class="dot-s"></i>Берете участь</span></h2><div class="me-acts">${acts}</div></div>
+      <p class="muted">${w.battles < MINIMUM.global[state.window] ? `Для місця потрібно ${fmt0(MINIMUM.global[state.window])} боїв, зараз ${fmt0(w.battles)}.` : 'Ваш рядок бачать усі, хто увійшов у TankPulse.'}</p></div>`;
+  }
+  return `<div class="me-panel"><div class="me-sec"><h2>Взяти участь</h2></div>
+    <p class="muted">Усі, хто увійшов у TankPulse, побачать такий рядок. Нік у грі, танки й історія боїв лишаться закритими.${state.shared ? '' : ' Статистика також відкриється друзям.'}</p>
+    ${preview}
+    <div class="me-form-foot"><button class="btn gold" type="button" data-act="join">Взяти участь</button><div class="me-acts"><a href="#/settings">Змінити ім’я</a></div></div></div>`;
+}
+
+function globalRating() {
+  let body;
+  if (state.demo === 'loading') body = loading('Завантажуємо рейтинг…');
+  else if (state.demo === 'error') body = failure('Не вдалося завантажити рейтинг');
+  else if (state.demo === 'empty') body = empty('trophy', 'Рейтинг ще порожній', 'Тут з’являться гравці, які погодилися взяти участь');
+  else {
+    const { rows, few } = ranked(state.joined ? [...players, me] : players, 'global');
+    const top = rows.slice(0, 100);
+    const mine = state.joined && !few.includes(me) && !top.includes(me);
+    body = table('Рейтинг усіх гравців', top.map((p, i) => row(p, i, {})).join('')
+      + (mine ? `<tr class="rt-gap"><td colspan="6">Ваше місце</td></tr>${row(me, 0, {})}` : ''));
+  }
+  return `${ratingsHead('ratings/global')}${participation()}<div class="me-panel"><div class="me-sec"><h2>Перші 100</h2>${periods()}</div>${body}
+    ${note('info', `Лише ті, хто погодився взяти участь, зіграв від ${MINIMUM.global[state.window]} боїв за період і грав останні 30 днів`)}</div>`;
+}
+
+// ------------------------------------------------------------------ a friend
+
+function friendPage(id, tab = 'stats') {
+  const p = friends.find((f) => f.id === id);
+  if (!p || state.demo === 'gone') {
+    return `<div class="me-panel"><a class="link-b rt-back" href="#/friends">${icon('back')}До друзів</a>${empty('user', 'Профіль недоступний', 'Можливо, ви більше не друзі')}</div>`;
+  }
+  const shown = state.demo === 'closed' ? { ...p, windows: null, list: null } : p;
+  let body;
+  if (state.demo === 'loading') body = `<div class="me-panel">${loading('Завантажуємо профіль…')}</div>`;
+  else if (state.demo === 'error') body = `<div class="me-panel">${failure('Не вдалося завантажити профіль')}</div>`;
+  else body = tab === 'compare' ? comparison(shown) : tab === 'friends' ? friendList(shown) : friendStats(shown);
+  return `<div class="me-panel"><a class="link-b rt-back" href="#/friends">${icon('back')}До друзів</a>
+      <div class="rt-head">${avatar(p.name, 'lg')}<div class="me-who"><h2 tabindex="-1">${esc(p.name)}</h2><p class="muted small">Друзі з ${esc(p.since)}</p></div>
+        <details class="me-menu"><summary class="btn sm" aria-label="Інші дії — ${esc(p.name)}">${icon('dots')}</summary><div><button class="btn danger-t" type="button">Видалити</button><button class="btn danger-t" type="button">Заблокувати</button></div></details></div>
+      ${tabs('Розділи друга', [[`friend/${id}`, 'Статистика'], [`friend/${id}/compare`, 'Порівняння'], [`friend/${id}/friends`, 'Друзі']], `friend/${id}${tab === 'stats' ? '' : '/' + tab}`)}</div>${body}`;
+}
+
+const nothing = () => `<div class="me-panel">${empty('chart', 'Статистики для показу немає', 'Друг ще не відкрив її або поки не має записаних боїв')}</div>`;
+
+const KPI = [['Бої', 'battles', '0'], ['Вінрейт', 'winrate', 'p'], ['Сер. шкода', 'damage', '0'], ['Фраги / бій', 'frags', '2'],
+  ['Засвіти / бій', 'spotted', '2'], ['Виживання', 'survived', 'p'], ['Сер. досвід', 'xp', '0']];
+
+function friendStats(p) {
+  if (!p.windows) return nothing();
+  const w = p.windows[state.window];
+  const band = bandInfo(w.wn8);
+  const minimum = MINIMUM.friends[state.window];
+  return `<div class="me-grid"><section class="me-panel me-hero">${wn8Ring(w.wn8, 'WN8')}<div class="me-hero-txt"><div class="me-eyebrow">${esc(windowName())} · ${fmt0(w.battles)} боїв</div>
+      ${band?.next ? `<div class="bar" style="--c:${accentFor(w.wn8)}"><i style="--w:${(band.progress * 100).toFixed(0)}%"></i></div><p class="muted small">до «${esc(band.next.label)}» ще ${fmt0(band.toNext)}</p>` : ''}
+      ${w.battles < minimum ? `<p class="muted small">Для місця в рейтингу потрібно ${fmt0(minimum)} боїв</p>` : ''}</div></section>
+    <section class="me-panel"><div class="me-sec"><h2>Показники</h2>${periods()}</div><div class="me-kpis fade">${KPI.map(([label, key, format]) =>
+    `<div class="me-kpi"><div class="k">${label}</div><div class="v">${num(w[key], format)}</div></div>`).join('')}</div>
+      ${note('info', 'Враховано лише бої, які TankPulse записав після прив’язки акаунта друга')}</section></div>`;
+}
+
+function comparison(p) {
+  if (!p.windows) return nothing();
+  const mine = me.windows[state.window], theirs = p.windows[state.window];
+  const lines = [['WN8', 'wn8', (v) => wn8Html(v, '', 'sm'), 0], ['Вінрейт', 'winrate', fmtPct, 1], ['Сер. шкода', 'damage', fmt0, 0], ['Фраги / бій', 'frags', fmt2, 2],
+    ['Засвіти / бій', 'spotted', fmt2, 2], ['Виживання', 'survived', fmtPct, 1], ['Сер. досвід', 'xp', fmt0, 0], ['Бої', 'battles', fmt0, null]];
+  const difference = (key, digits) => {
+    if (digits === null) return '';
+    const d = mine[key] - theirs[key];
+    if (Math.abs(d) < 10 ** -digits / 2) return '<span class="dl flat">±0</span>';
+    return `<span class="dl ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${esc(new Intl.NumberFormat('uk-UA', { maximumFractionDigits: digits }).format(Math.abs(d)))}</span>`;
+  };
+  const others = friends.filter((f) => f.windows);
+  return `<div class="me-panel"><div class="me-sec"><h2>Ви й друг</h2>${periods()}</div>
+    <label class="me-field rt-field">Порівняти з <select class="rt-with" data-with>${others.map((f) => `<option value="${esc(f.id)}"${f.id === p.id ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+    <div class="me-table rt-compare" tabindex="0" role="region" aria-label="Порівняння показників"><table><thead><tr><th scope="col">Показник</th><th scope="col" class="num">Ви</th><th scope="col" class="num">Друг</th><th scope="col" class="num">Різниця</th></tr></thead>
+      <tbody>${lines.map(([label, key, format, digits], i) => `<tr style="--i:${i}"><th scope="row">${label}</th><td class="num">${format(mine[key])}</td><td class="num">${format(theirs[key])}</td><td class="num">${difference(key, digits)}</td></tr>`).join('')}</tbody></table></div>
+    ${note('chart', same)}</div>`;
+}
+
+function friendList(p) {
+  const list = state.demo === 'empty' ? [] : p.list || [];
+  const items = list.map((name) => `<li class="friends-person">${avatar(name)}<div class="me-who"><b>${esc(name)}</b></div><div class="me-acts"><button class="btn sm" type="button" data-act="request">Надіслати запит</button></div></li>`).join('');
+  return `<div class="me-panel"><div class="me-sec"><h2>Список друзів</h2></div>${items ? `<ul class="rows">${items}</ul>` : empty('users', 'Поки нікого показати', 'Друг ще не відкрив список або в ньому нікого немає')}
+    ${note('info', 'Тут лише ті, хто теж відкрив свій список друзям')}</div>`;
+}
+
+// ------------------------------------------------------------------ neighbours: how to get there and privacy
+
+function friendsSection() {
+  const rows = friends.map((p) => `<li class="friends-person">${avatar(p.name)}<a class="me-who" href="#/friend/${esc(p.id)}"><b>${esc(p.name)}</b><p class="muted small">Друзі з ${esc(p.since)}</p></a>
+    <div class="me-acts"><details class="me-menu" name="more"><summary class="btn sm" aria-label="Інші дії — ${esc(p.name)}">${icon('dots')}</summary><div><button class="btn danger-t" type="button">Видалити</button><button class="btn danger-t" type="button">Заблокувати</button></div></details></div></li>`).join('');
+  return `<div class="me-panel"><div class="me-sec"><h2 tabindex="-1">Друзі</h2><button class="btn gold" type="button">${icon('search')}Знайти друга</button></div>
+      ${tabs('Розділи друзів', [['friends', 'Друзі', String(friends.length)], ['x1', 'Запити'], ['x2', 'Знайти'], ['x3', 'Заблоковані']], 'friends')}</div>
+    <div class="me-panel"><div class="me-sec"><h2>Список друзів</h2><span class="count">${friends.length}</span></div><ul class="rows">${rows}</ul></div>`;
+}
+
+function settingsSection() {
+  const line = (key, title, text, on, labels = ['Лише я', 'Друзі']) => `<div class="me-priv-row"><div><b>${title}</b><small>${text}</small></div><div class="me-seg" role="radiogroup" aria-label="${title}">${labels.map((label, i) =>
+    `<label><input type="radio" name="${key}" value="${i}"${Boolean(i) === on ? ' checked' : ''}>${label}</label>`).join('')}</div></div>`;
+  const later = [['Профіль', 'Опис'], ['Ігрові акаунти', 'Ніки й регіони'], ['Історія боїв', 'Список боїв'], ['Деталі боїв', 'Карта, таймлайн, склад'], ['Досягнення', 'Нагороди й рекорди']];
+  return `<div class="me-two"><div class="me-panel"><div class="me-sec"><h2 tabindex="-1">Профіль</h2></div>${empty('user', 'Без змін', 'Ім’я, опис і аватар лишаються такими, як на сайті')}</div>
+    <form class="me-panel" data-privacy><div class="me-sec"><h2>Приватність</h2></div><div class="me-priv">
+      ${line('shared', 'Статистика', 'Рейтинг друзів, порівняння, показники', state.shared)}
+      ${line('list', 'Список друзів', 'Друзі бачать ваш список, а ви з’являєтесь у їхніх', state.list)}
+      ${line('joined', 'Рейтинг усіх гравців', 'Ім’я, аватар і показники бачать усі, хто увійшов', state.joined, ['Ні', 'Так'])}
+      ${later.map(([title, text], i) => line('later' + i, title, text, false, ['Лише я'])).join('')}</div>
+    ${note('lock', '«Лише я» для статистики прибирає вас з обох рейтингів. Зміни діють одразу після збереження.')}
+    <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button></div></form></div>`;
+}
+
+// ------------------------------------------------------------------ drawing
+
+const DEMOS = {
+  ratings: [['data', 'Дані'], ['closed-me', 'Моя статистика закрита'], ['updating', 'Оновлення'], ['few', 'Замало боїв'], ['empty', 'Порожньо'], ['loading', 'Завантаження'], ['error', 'Помилка']],
+  friend: [['data', 'Дані'], ['closed', 'Усе закрито'], ['gone', 'Профіль недоступний'], ['empty', 'Порожній список друзів'], ['loading', 'Завантаження'], ['error', 'Помилка']],
+};
+
+function content() {
+  const [section, a, b] = parts();
+  if (section === 'friend') return friendPage(a, b);
+  if (section === 'friends') return friendsSection();
+  if (section === 'settings') return settingsSection();
+  if (section === 'ratings' || !section) return a === 'global' ? globalRating() : friendsRating();
+  return `<div class="me-panel">${empty('info', 'Цієї вкладки в прототипі немає', 'Вона лишається такою, як на сайті')}</div>`;
+}
+
+let shown = '';
+function draw(entrance) {
+  const [section = 'ratings'] = parts();
+  const current = section === 'friend' ? 'friends' : section || 'ratings';
+  const demos = DEMOS[section === 'friend' ? 'friend' : current] || [];
+  app.dataset.section = current;
+  app.innerHTML = `<header class="me-strip me-identity${entrance === 'all' ? ' rise' : ''}">${avatar(me.name)}<div class="me-id"><h1>${esc(me.name)}</h1><p>Граю вечорами на середніх танках</p>
+      <div class="me-meta"><span>${icon('calendar')}З нами з 20 вересня 2026 р.</span></div></div></header>
+    <div class="me-navigation${entrance === 'all' ? ' rise' : ''}" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
+    `<a href="#/${key}"${key === current ? ' aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span></a>`).join('')}</nav></div>
+    <div class="me-content"><section class="me-stack me-touch">${content()}<p class="me-feedback" role="status">${esc(state.note)}</p></section></div>
+    ${demos.length ? `<details class="rt-demo"${state.demo !== 'data' ? ' open' : ''}><summary>Прототип · стан екрана</summary><div>${demos.map(([key, text]) => `<button class="btn" type="button" data-demo="${key}" aria-pressed="${state.demo === key}">${text}</button>`).join('')}</div></details>` : ''}`;
+  state.note = '';
+  const stack = app.querySelector('.me-stack');
+  // The same entrance as reveal() of profile.js when a section opens, one short move for new contents.
+  if (entrance === 'all' || entrance === 'section') {
+    stack.querySelectorAll(':scope > .me-panel, .me-grid > *, .me-two > *').forEach((el, i) => { el.classList.add('rise'); el.style.setProperty('--i', Math.min(i, 8)); });
+    countUp(stack, 900);
+  } else if (entrance) play(stack.querySelector(entrance), appear);
+  shown = location.hash;
+}
+
+function redraw(selector, focus) {
+  draw(selector);
+  if (focus) app.querySelector(focus)?.focus();
+}
+
+app.addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const { window: period, sort, demo, act, go } = button.dataset;
+  if (go) { if (!/^x\d/.test(go)) location.hash = '#/' + go; return; }
+  if (period) { state.window = period; redraw('.me-stack > :last-of-type .me-table, .me-grid', `[data-window="${period}"]`); }
+  if (sort) { state.ascending = state.sort === sort ? !state.ascending : false; state.sort = sort; redraw('.rt-table:last-of-type', `.me-panel:last-of-type [data-sort="${sort}"]`); }
+  if (demo) { state.demo = demo; state.shared = demo !== 'closed-me'; redraw('.me-stack > .me-panel:last-of-type'); }
+  if (act === 'share') { state.shared = true; state.demo = 'data'; state.note = 'Статистику відкрито друзям'; redraw('.me-stack > .me-panel:last-of-type'); }
+  if (act === 'join') { state.shared = state.joined = true; state.note = 'Ви берете участь у рейтингу'; redraw('.me-stack > .me-panel:nth-of-type(2)', '[data-act="ask-leave"]'); }
+  if (act === 'ask-leave') { state.confirm = 'leave'; redraw('.me-acts', '[data-act="leave"]'); }
+  if (act === 'back') { state.confirm = ''; redraw('.me-acts', '[data-act="ask-leave"]'); }
+  if (act === 'leave') { state.confirm = ''; state.joined = false; state.note = 'Вас прибрано з рейтингу'; redraw('.me-stack > .me-panel:nth-of-type(2)', '[data-act="join"]'); }
+  if (act === 'request') { button.textContent = 'Запит надіслано'; button.disabled = true; }
+});
+app.addEventListener('change', (event) => { if (event.target.matches('[data-with]')) location.hash = `#/friend/${event.target.value}/compare`; });
+app.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const data = new FormData(event.target);
+  const [shared, list, joined] = ['shared', 'list', 'joined'].map((key) => data.get(key) === '1');
+  // Closing statistics leaves both rankings; joining opens statistics, as the join button says.
+  const closing = state.shared && !shared;
+  state.joined = joined && !closing;
+  state.shared = shared || state.joined;
+  state.list = list;
+  state.note = 'Приватність збережено';
+  redraw(null, '[type="submit"]');
+});
+app.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { const menu = event.target.closest('.me-menu[open]'); if (menu) { menu.open = false; menu.querySelector('summary').focus(); } }
+  const tab = event.target.closest('[role="tab"]');
+  if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const list = [...tab.parentElement.children];
+  const at = list.indexOf(tab);
+  const next = list[event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1 : (at + (event.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length];
+  event.preventDefault();
+  next.focus();
+  next.click();
+});
+addEventListener('hashchange', () => {
+  const inside = shown.split('/')[1] === parts()[0];
+  state.demo = 'data';
+  state.confirm = '';
+  state.shared = state.shared || false;
+  draw(inside ? '.me-stack > .me-panel:nth-of-type(2), .me-stack > .me-grid' : 'section');
+  if (inside) app.querySelector('.me-tabs .on')?.focus();
+  scrollTo(0, 0);
+});
+draw('all');
