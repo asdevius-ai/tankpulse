@@ -13,6 +13,15 @@
 
 Actual numbers from the live Worker: `GET /api/status` (`last_poll.stats.subrequests`, `wall_ms`). CPU time is in Cloudflare Dashboard → Workers → wn8-tracker → Metrics.
 
+**Protection of the shared quotas ([ADR-021](DECISIONS.md#adr-021)).** The public routes that read D1, `/api/auth/*` and `/api/me/*` pass these layers. The cron poll, `POST /battle` and the admin routes do not.
+
+1. 600 requests a minute per client network before D1: a window in the isolate, plus the optional `RATE_LIMITER` binding ([`quota.js`](worker/src/auth/quota.js)).
+2. Exact counters in `auth_limits` ([`guard.js`](worker/src/auth/guard.js)). One statement counts in all of them or in none. The first refusal of a window writes one audit row, later ones write nothing.
+3. Longer caps: 500 writes a day per user, 500 sign-in attempts in 6 hours per network, 1000 session refreshes a day per user. What an owner needs to take an account back is outside the cap of 500.
+4. A daily budget of D1 rows read: 1,000,000 per user, 750,000 per network without a session. It uses `meta.rows_read` and is charged after the response. Reads of a long history first reserve their expected rows (`reads_open:*`, from `players.rec_records`), so parallel requests cannot pass together.
+
+Layers 2–4 need the user core. Without it the public routes have only the first layer. `EMAIL_SIGNUP=enabled` opens every flow that waits for a letter; any other value closes them. A production binding needs its own `namespace_id`, because a namespace is shared by the whole Cloudflare account.
+
 ## Counter reconciliation
 
 Wargaming serves `account/info` and `tanks/stats` from different caches. Every minute, for each player:
