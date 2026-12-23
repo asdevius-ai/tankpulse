@@ -17,7 +17,8 @@ test('two profiles and an anonymous visitor see only their own profile, games an
   const mine = await apiGet(alice.page, '/api/me/battles?game=970');
   expect(mine.status).toBe(200);
   expect(mine.body.items).toHaveLength(2);
-  expect(JSON.stringify(mine.body)).not.toMatch(/971|P971|g-bob/);
+  // A number of its own: the time of a battle or a random id may contain the same digits.
+  expect(JSON.stringify(mine.body)).not.toMatch(/(?<![0-9a-f])971(?![0-9a-f])|P971|g-bob/);
   expect((await apiGet(alice.page, '/api/me/battles?game=971')).status).toBe(404);
   expect((await apiGet(alice.page, '/api/me/stats?game=971')).status).toBe(404);
   expect((await apiGet(bob.page, '/api/me/battles?game=970')).status).toBe(404);
