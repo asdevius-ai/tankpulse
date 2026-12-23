@@ -69,7 +69,7 @@ export async function setup(extra = {}) {
   const env = {
     DB, APP_ORIGIN: origin, USER_CORE: 'enabled', AUTH_SESSIONS: 'enabled', AUTH_SECRET: 'x'.repeat(40),
     GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', WG_APPLICATION_ID: 'wgid',
-    RESEND_API_KEY: 're_test', EMAIL_ALLOWLIST: owner, ...extra,
+    RESEND_API_KEY: 're_test', EMAIL_ALLOWLIST: owner, EMAIL_SIGNUP: 'enabled', ...extra,
   };
   const p = providers();
   globalThis.fetch = p.fetch;

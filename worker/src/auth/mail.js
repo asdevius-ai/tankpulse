@@ -1,3 +1,5 @@
+import { AuthError } from './common.js';
+
 // Email delivery through the Resend HTTP API. Without a verified domain Resend accepts only
 // its shared sender and the account owner's address, so staging also keeps an allowlist.
 const TEMPLATES = {
@@ -12,6 +14,14 @@ const TEMPLATES = {
 };
 
 const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// Signing up, adding an address and recovering a password all wait for a letter. Until letters
+// reach everyone (a verified domain), they stay closed unless EMAIL_SIGNUP says otherwise, and the
+// refusal is the same for every address. Signing in with an existing password needs no letter.
+export const signupOpen = (env) => env.EMAIL_SIGNUP === 'enabled';
+export function requireMail(env) {
+  if (!signupOpen(env)) throw new AuthError('email_unavailable', 403);
+}
 
 export function deliveryAllowed(env, to) {
   if (env.EMAIL_DELIVERY === 'all') return true;

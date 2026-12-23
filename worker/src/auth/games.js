@@ -67,7 +67,7 @@ const scoped = `account_id IN (SELECT tracked_account_id FROM game_accounts
 async function setPrimary(req, env) {
   const s = await session(req, env);
   const key = gameKey(await body(req));
-  await limit(env, req, [['games:user', s.userId]]);
+  await limit(env, req, [['games:user', s.userId], ['daily:user', s.userId]]);
   await ownedGame(env, s.userId, key);
   // Two statements: SQLite checks the partial unique index row by row, so a one-statement
   // swap can fail. The clear runs only when the target is this user's game.
@@ -90,7 +90,7 @@ async function setPrimary(req, env) {
 async function unlink(req, env) {
   const s = await session(req, env, { recent: true });
   const key = gameKey(await body(req));
-  await limit(env, req, [['games:user', s.userId]]);
+  await limit(env, req, [['games:user', s.userId], ['daily:user', s.userId]]);
   await ownedGame(env, s.userId, key);
   const login = await env.DB.prepare(`SELECT 1 FROM auth_identities WHERE user_id=? AND provider='wg'
     AND namespace=? AND wg_account_id=?`).bind(s.userId, key.region, key.accountId).first();
@@ -110,11 +110,14 @@ async function unlink(req, env) {
   return reply(200, { ok: true });
 }
 
+// Not in the daily cap: it follows a resume, which is, and a repeated pause changes and costs nothing.
 async function pause(req, env) {
   const s = await session(req, env);
   const key = gameKey(await body(req));
-  await limit(env, req, [['games:user', s.userId]]);
   await ownedGame(env, s.userId, key);
+  if (await env.DB.prepare(`SELECT 1 FROM player_state WHERE ${scoped} AND paused_at IS NOT NULL AND pause_reason='manual'`)
+    .bind(s.userId, key.region, key.accountId).first()) return reply(200, { ok: true });
+  await limit(env, req, [['games:user', s.userId]]);
   await env.DB.batch([
     env.DB.prepare(`UPDATE player_state SET paused_at=?4, pause_reason='manual', paused_by=?1
       WHERE ${scoped} AND (paused_at IS NULL OR pause_reason <> 'manual')`)
@@ -129,7 +132,7 @@ async function pause(req, env) {
 async function resume(req, env) {
   const s = await session(req, env);
   const key = gameKey(await body(req));
-  await limit(env, req, [['games:user', s.userId]]);
+  await limit(env, req, [['games:user', s.userId], ['daily:user', s.userId]]);
   await ownedGame(env, s.userId, key);
   await env.DB.batch([
     env.DB.prepare(`UPDATE players SET random_battles=NULL, pending_since=NULL, active=1
@@ -147,7 +150,7 @@ async function resume(req, env) {
 async function createToken(req, env) {
   const s = await session(req, env, { recent: true });
   const key = gameKey(await body(req));
-  await limit(env, req, [['bstoken:user', s.userId]]);
+  await limit(env, req, [['bstoken:user', s.userId], ['daily:user', s.userId]]);
   const game = await ownedGame(env, s.userId, key);
   const token = TOKEN_PREFIX + randomToken();
   const id = crypto.randomUUID();
@@ -174,10 +177,13 @@ async function revokeToken(req, env) {
   const s = await session(req, env);
   const id = (await body(req)).id;
   if (typeof id !== 'string' || id.length > 64) throw new AuthError('bad_request');
+  // Never limited, so an unknown or already revoked id must not cost an audit row.
+  if (!(await env.DB.prepare(`SELECT 1 FROM battlesync_tokens t JOIN game_accounts g ON g.id = t.game_id
+    WHERE t.id=? AND t.revoked_at IS NULL AND g.user_id=?`).bind(id, s.userId).first())) throw new AuthError('not_found', 404);
   const [revoked] = await env.DB.batch([
     env.DB.prepare(`UPDATE battlesync_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL
       AND game_id IN (SELECT id FROM game_accounts WHERE user_id=?)`).bind(now(), id, s.userId),
-    await auditStatement(env, req, { actor: s.userId, action: 'bs_token_revoke', provider: 'wg' }),
+    await auditStatement(env, req, { actor: s.userId, action: 'bs_token_revoke', provider: 'wg' }, { ifChanged: true }),
   ]);
   if (!revoked.meta.changes) throw new AuthError('not_found', 404);
   return reply(200, { ok: true });

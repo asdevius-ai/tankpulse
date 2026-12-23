@@ -1,6 +1,6 @@
 import { handleRequest } from '../worker/src/api.js';
 import { poll } from '../worker/src/poll.js';
-import { b64url, clientIp, cookieValue, hmac, now, safeEqual, setCookie } from '../worker/src/auth/common.js';
+import { b64url, clientNetwork, cookieValue, hmac, now, safeEqual, setCookie } from '../worker/src/auth/common.js';
 import { audit, hit } from '../worker/src/auth/guard.js';
 import { isMePath } from '../worker/src/auth/me.js';
 
@@ -10,7 +10,8 @@ import { isMePath } from '../worker/src/auth/me.js';
 const GATE = '__Host-tankpulse-stage';
 const GATE_TTL = 7 * 86400;
 const AUTH_VARS = ['USER_CORE', 'AUTH_SESSIONS', 'APP_ORIGIN', 'AUTH_SECRET', 'GOOGLE_CLIENT_ID',
-  'GOOGLE_CLIENT_SECRET', 'WG_APPLICATION_ID', 'RESEND_API_KEY', 'EMAIL_FROM', 'EMAIL_ALLOWLIST'];
+  'GOOGLE_CLIENT_SECRET', 'WG_APPLICATION_ID', 'RESEND_API_KEY', 'EMAIL_FROM', 'EMAIL_ALLOWLIST',
+  'EMAIL_SIGNUP', 'RATE_LIMITER'];
 
 // Phase 04 (ADR-012): real WG polling only for the accounts the owner allowed (secret
 // STAGE_POLL_ACCOUNTS, at most two), only while STAGE_POLL_UNTIL is in the future. Cron is
@@ -61,7 +62,7 @@ async function gate(request, env) {
   if (request.method !== 'POST' || request.headers.get('Origin') !== env.APP_ORIGIN) {
     return Response.json({ error: 'not found' }, { status: 404 });
   }
-  if (!(await hit(env, 'stage:ip', clientIp(request)))) return new Response('Забагато спроб', { status: 429 });
+  if (!(await hit(env, 'stage:ip', clientNetwork(request)))) return new Response('Забагато спроб', { status: 429 });
   const form = await request.formData().catch(() => null);
   const key = form && form.get('key');
   if (typeof key !== 'string' || !safeEqual(key, env.STAGE_KEY)) {
@@ -103,7 +104,8 @@ async function route(request, env, ctx, probe) {
   if (request.method !== 'GET' || pathname === '/battle') return missing();
   if (pathname === '/api' || pathname.startsWith('/api/')) {
     if (!/^\/api\/(players|aggregate|status|records|battle)$/.test(pathname)) return missing();
-    return handleRequest(request, { DB: env.DB, USER_CORE: env.USER_CORE }, ctx, {});
+    return handleRequest(request, { DB: env.DB, USER_CORE: env.USER_CORE, AUTH_SECRET: env.AUTH_SECRET,
+      AUTH_SESSIONS: env.AUTH_SESSIONS, APP_ORIGIN: env.APP_ORIGIN, RATE_LIMITER: env.RATE_LIMITER }, ctx, {});
   }
   // Forward no credentials to the asset binding.
   return env.ASSETS.fetch(new Request(request.url));

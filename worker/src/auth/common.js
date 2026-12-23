@@ -23,10 +23,22 @@ export async function sha256(value) {
 
 export const sha256hex = async (value) => hex(await sha256(value));
 
+// Importing the key costs more CPU than a signature, so an isolate keeps the few keys it uses.
+// Only resolved keys are kept: a promise of one request must not be awaited by another.
+const hmacKeys = new Map();
+async function hmacKey(secret) {
+  let key = hmacKeys.get(secret);
+  if (!key) {
+    key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' },
+      false, ['sign']);
+    if (hmacKeys.size >= 8) hmacKeys.clear();
+    hmacKeys.set(secret, key);
+  }
+  return key;
+}
+
 export async function hmac(secret, value) {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' },
-    false, ['sign']);
-  return new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(value)));
+  return new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), encoder.encode(value)));
 }
 
 export function safeEqual(a, b) {
@@ -71,6 +83,23 @@ export function redirect(location, cookies = []) {
 }
 
 export const clientIp = (req) => req.headers.get('CF-Connecting-IP') || 'unknown';
+
+// The address a limit counts. One IPv6 subscriber holds at least a /64, so counting single
+// addresses would give them a fresh limit for every request.
+export function clientNetwork(req) {
+  const ip = clientIp(req).toLowerCase();
+  if (!ip.includes(':')) return ip;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (mapped) return mapped[1];
+  const [head, tail] = ip.split('::');
+  const groups = head ? head.split(':') : [];
+  if (tail !== undefined) {
+    const rest = tail ? tail.split(':') : [];
+    while (groups.length + rest.length < 8) groups.push('0');
+    groups.push(...rest);
+  }
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
 
 export async function readJson(req, max = 4096) {
   if (req.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return null;

@@ -46,7 +46,7 @@ writeFileSync('build.local/wrangler.json', JSON.stringify({
   // WG_APPLICATION_ID, RESEND_API_KEY, the optional EMAIL_ALLOWLIST and STAGE_POLL_ACCOUNTS.
   vars: {
     STAGE: 'phase02', APP_ORIGIN: appOrigin, USER_CORE: 'enabled', AUTH_SESSIONS: 'enabled',
-    EMAIL_FROM: 'TankPulse Staging <onboarding@resend.dev>',
+    EMAIL_FROM: 'TankPulse Staging <onboarding@resend.dev>', EMAIL_SIGNUP: 'enabled',
     STAGE_POLL: pollOn ? 'enabled' : 'disabled', STAGE_POLL_UNTIL: String(cron ? pollUntil : 0),
     STAGE_BATTLESYNC: 'disabled',
   },
@@ -54,6 +54,8 @@ writeFileSync('build.local/wrangler.json', JSON.stringify({
   triggers: { crons: cron ? [cron] : [] },
   assets: { binding: 'ASSETS', directory: assets.slice('build.local/'.length),
     run_worker_first: true, not_found_handling: 'none' },
+  // BURST in worker/src/auth/quota.js. A namespace is shared by the whole account: production needs its own.
+  ratelimits: [{ name: 'RATE_LIMITER', namespace_id: '6201', simple: { limit: 600, period: 60 } }],
   d1_databases: [{ binding: 'DB', database_name: name, database_id,
     migrations_dir: '../../worker/migrations' }],
 }, null, 2));

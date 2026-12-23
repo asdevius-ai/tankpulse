@@ -1,6 +1,9 @@
-// Rate limits, audit records and cleanup for authentication. Counters live in D1 so every
-// Worker instance sees the same totals; each check is one row write.
-import { AuthError, clientIp, hex, hmac, now } from './common.js';
+// Rate limits, audit records and cleanup for authentication. Counters live in D1, so every Worker
+// instance sees the same totals. An accepted check writes its counters, the first refusal of a
+// window also writes one audit row, further refusals write nothing (ADR-021).
+import { AuthError, clientIp, clientNetwork, hex, hmac, now } from './common.js';
+
+const DAY = 86400;
 
 // action: [limit, window seconds]
 export const LIMITS = {
@@ -8,7 +11,7 @@ export const LIMITS = {
   'login:email': [10, 900],
   'mail:ip': [10, 3600],
   'mail:email': [3, 3600],
-  'mail:global': [60, 86400],
+  'mail:global': [60, DAY],
   'oauth:ip': [30, 900],
   'reauth:ip': [30, 900],
   'reauth:user': [10, 900],
@@ -23,6 +26,20 @@ export const LIMITS = {
   'social_lookup:ip': [100, 900],
   'social:user': [60, 900],
   'friend_code_rotate:user': [5, 3600],
+  // Caps on everything that writes: the short windows above add up to a whole day of the D1 Free
+  // quota for one account. What a person needs to take an account back does not count in
+  // daily:user: signing out, revoking, proving who they are, a new password, removing a way to
+  // sign in, pausing a game and closing categories. An intruder must not be able to use it up.
+  'daily:user': [500, DAY],
+  'signin:ip': [500, 6 * 3600],
+  'identity:user': [20, 3600],
+  'password_ok:user': [50, DAY], // counted after the right password: an intruder without it cannot use it up
+  'refresh:user': [1000, DAY],
+  // D1 rows read, not requests (see quota.js).
+  'reads:user': [1_000_000, DAY],
+  'reads:ip': [750_000, DAY],
+  'reads_open:user': [600_000, 60],
+  'reads_open:ip': [600_000, 60],
 };
 
 export function secret(env) {
@@ -30,41 +47,90 @@ export function secret(env) {
   return env.AUTH_SECRET;
 }
 
-async function bucket(env, name, value) {
-  return hex(await hmac(secret(env), `limit:${name}:${value}`));
+// What this isolate remembers about one database: counters known to be used up, local request
+// windows and the last cleanup. Losing it is harmless, D1 holds the truth.
+const memory = new WeakMap();
+export function remembered(env) {
+  const DB = env.DB.source ?? env.DB;
+  if (!memory.has(DB)) memory.set(DB, { spent: new Map(), windows: new Map(), cleanedAt: 0 });
+  return memory.get(DB);
 }
 
-export async function hit(env, name, value) {
+export function keep(map, key, value, max = 5000) {
+  map.delete(key);
+  if (map.size >= max) map.delete(map.keys().next().value); // the oldest entry
+  map.set(key, value);
+}
+
+export async function counter(env, name, value) {
   const [max, period] = LIMITS[name];
   const time = now();
   const start = time - (time % period);
-  const row = await env.DB.prepare(`INSERT INTO auth_limits(bucket,window_start,hits) VALUES (?,?,1)
-    ON CONFLICT(bucket) DO UPDATE SET
-      hits = CASE WHEN window_start = excluded.window_start THEN hits + 1 ELSE 1 END,
-      window_start = excluded.window_start
-    RETURNING hits`).bind(await bucket(env, name, value), start).first();
-  return row.hits <= max;
+  return { bucket: hex(await hmac(secret(env), `limit:${name}:${value}`)), start, max, end: start + period };
 }
 
-// Throws after recording the refusal. Check every dimension so a busy IP cannot hide an account.
+export const isSpent = (env, { bucket }) => (remembered(env).spent.get(bucket) ?? 0) > now();
+export const markSpent = (env, { bucket, end }) => keep(remembered(env).spent, bucket, end);
+
+const want = (n) => `WITH want(bucket, start, max) AS (VALUES ${Array(n).fill('(?,?,?)').join(',')})`;
+const current = 'FROM want w JOIN auth_limits l ON l.bucket = w.bucket AND l.window_start >= w.start';
+
+// Counts one request in every counter, or in none when any of them is used up. One statement, so
+// parallel requests cannot pass the limit together. A late request of the previous window never
+// moves a counter back.
+async function take(env, counters) {
+  if (counters.some((c) => isSpent(env, c))) return false;
+  const { meta } = await env.DB.prepare(`INSERT INTO auth_limits(bucket, window_start, hits)
+    ${want(counters.length)}
+    SELECT bucket, start, 1 FROM want WHERE NOT EXISTS (SELECT 1 ${current} WHERE l.hits >= w.max)
+    ON CONFLICT(bucket) DO UPDATE SET
+      hits = CASE WHEN window_start >= excluded.window_start THEN hits + 1 ELSE 1 END,
+      window_start = max(window_start, excluded.window_start)`)
+    .bind(...counters.flatMap((c) => [c.bucket, c.start, c.max])).run();
+  return meta.changes > 0;
+}
+
+export async function hit(env, name, value) {
+  return take(env, [await counter(env, name, value)]);
+}
+
+// The audit row belongs to the step from max to max + 1, which happens once per window.
+async function refuse(env, req, counters, action) {
+  const args = counters.flatMap((c) => [c.bucket, c.start, c.max]);
+  try {
+    const [, , used] = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO audit_logs(id, action, outcome, reason, ip_hash, created_at)
+        ${want(counters.length)} SELECT ?, ?, 'denied', 'rate_limited', ?, ?
+        WHERE EXISTS (SELECT 1 ${current} WHERE l.hits = w.max)`)
+        .bind(...args, crypto.randomUUID(), action, await ipHash(env, req), now()),
+      env.DB.prepare(`UPDATE auth_limits SET hits = hits + 1 WHERE bucket IN
+        (${want(counters.length)} SELECT w.bucket ${current} WHERE l.hits = w.max)`).bind(...args),
+      env.DB.prepare(`${want(counters.length)} SELECT w.bucket ${current} WHERE l.hits > w.max`).bind(...args),
+    ]);
+    const spent = new Set(used.results.map((r) => r.bucket));
+    for (const c of counters) if (spent.has(c.bucket)) markSpent(env, c);
+  } catch (e) {
+    console.error('audit failed', e && e.name);
+  }
+}
+
+// checks: [name, value]; without a value the client network is counted.
 export async function limit(env, req, checks) {
-  let ok = true;
-  for (const [name, value] of checks) {
-    if (!(await hit(env, name, value === undefined ? clientIp(req) : value))) ok = false;
-  }
-  if (!ok) {
-    await audit(env, req, { action: checks[0][0].split(':')[0], outcome: 'denied', reason: 'rate_limited' });
-    throw new AuthError('rate_limited', 429);
-  }
+  const counters = await Promise.all(checks.map(([name, value]) => counter(env, name, value ?? clientNetwork(req))));
+  if (await take(env, counters)) return;
+  if (!counters.some((c) => isSpent(env, c))) await refuse(env, req, counters, checks[0][0].split(':')[0]);
+  throw new AuthError('rate_limited', 429);
 }
 
 export async function ipHash(env, req) {
   return hex(await hmac(secret(env), 'ip:' + clientIp(req))).slice(0, 16);
 }
 
-export async function auditStatement(env, req, { actor = null, action, provider = null, outcome = 'ok', reason = null }) {
+// ifChanged: only when the statement before it in the batch changed a row, so parallel repeats of
+// an action without a limit write nothing.
+export async function auditStatement(env, req, { actor = null, action, provider = null, outcome = 'ok', reason = null }, { ifChanged = false } = {}) {
   return env.DB.prepare(`INSERT INTO audit_logs(id,actor_id,action,provider,outcome,reason,ip_hash,created_at)
-    VALUES (?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(), actor, action, provider, outcome, reason,
+    SELECT ?,?,?,?,?,?,?,? ${ifChanged ? 'WHERE changes() > 0' : ''}`).bind(crypto.randomUUID(), actor, action, provider, outcome, reason,
     await ipHash(env, req), now());
 }
 
@@ -76,7 +142,15 @@ export async function audit(env, req, entry) {
   }
 }
 
-// Bounded cleanup on start routes; staging and production have no auth cron.
+// Bounded cleanup on start routes; staging and production have no auth cron. Once a minute per
+// isolate is enough and keeps its CPU away from most sign-ins.
+export async function cleanupDue(env) {
+  const own = remembered(env);
+  if (now() - own.cleanedAt < 60) return;
+  own.cleanedAt = now();
+  await cleanup(env);
+}
+
 export async function cleanup(env) {
   const time = now();
   await env.DB.batch([

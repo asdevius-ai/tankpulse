@@ -52,7 +52,7 @@ async function lookup(req, env, s) {
   const { code } = await json(req, ['code']);
   const key = typeof code === 'string' ? code.replace(/[\s-]/gu, '') : '';
   if (!/^[0-9a-fA-F]{12}$/.test(key)) fail('bad_request');
-  await limit(env, req, [['social_lookup:user', s.userId], ['social_lookup:ip']]);
+  await limit(env, req, [['social_lookup:user', s.userId], ['social_lookup:ip'], ['daily:user', s.userId]]);
   const person = await env.DB.prepare(`SELECT ${CARD_FIELDS}, ${RELATION} AS relation
     FROM user_social_settings settings JOIN users u ON u.id = settings.user_id
     ${PROFILE_JOIN} ${RELATION_JOINS}
@@ -61,14 +61,11 @@ async function lookup(req, env, s) {
   return person ? reply(200, { person: card(person) }) : reply(404, { error: 'not_found' });
 }
 
-async function search(req, env, s, url, _id, softLimit) {
-  // The only GET that spends a D1 counter: a link on another site must not use up the viewer's searches.
-  if (['cross-site', 'same-site'].includes(req.headers.get('Sec-Fetch-Site'))) fail('forbidden', 403);
+async function search(req, env, s, url) {
   const q = url.searchParams.get('q');
   const key = q !== null && q.length <= 64 && searchKey(q);
   if (!key) fail('bad_request');
-  softLimit(s.userId);
-  await limit(env, req, [['social_lookup:user', s.userId], ['social_lookup:ip']]);
+  await limit(env, req, [['social_lookup:user', s.userId], ['social_lookup:ip'], ['daily:user', s.userId]]);
   const { results } = await env.DB.prepare(`SELECT ${CARD_FIELDS}, ${RELATION} AS relation
     FROM user_social_settings settings JOIN users u ON u.id = settings.user_id
     ${PROFILE_JOIN} ${RELATION_JOINS}
@@ -84,8 +81,7 @@ const VIEWER_EDGES = `SELECT user_hi AS other_id, status, requested_by, updated_
   SELECT user_lo, status, requested_by, updated_at, accepted_at
     FROM friendships WHERE user_hi = ?1 AND status <> 'declined'`;
 
-async function summary(req, env, s, _url, _id, softLimit) {
-  softLimit(s.userId);
+async function summary(req, env, s) {
   const totals = await env.DB.prepare(`WITH edges AS (${VIEWER_EDGES})
     SELECT count(*) FILTER (WHERE edges.status = 'pending' AND requested_by <> ?1) AS incoming,
            count(*) FILTER (WHERE edges.status = 'pending' AND requested_by = ?1) AS outgoing,
@@ -94,10 +90,9 @@ async function summary(req, env, s, _url, _id, softLimit) {
   return reply(200, totals);
 }
 
-async function requests(req, env, s, url, _id, softLimit) {
+async function requests(req, env, s, url) {
   const direction = url.searchParams.get('direction');
   if (!['incoming', 'outgoing'].includes(direction)) fail('bad_request');
-  softLimit(s.userId);
   const { results } = await env.DB.prepare(`WITH edges AS (${VIEWER_EDGES})
     SELECT ${CARD_FIELDS}, ?2 AS relation, edges.updated_at AS requested_at
     FROM edges JOIN users u ON u.id = edges.other_id AND u.status = 'active' ${PROFILE_JOIN}
@@ -106,8 +101,7 @@ async function requests(req, env, s, url, _id, softLimit) {
   return reply(200, { requests: results.map((row) => ({ person: card(row), requested_at: row.requested_at })) });
 }
 
-async function friends(req, env, s, _url, _id, softLimit) {
-  softLimit(s.userId);
+async function friends(req, env, s) {
   const { results } = await env.DB.prepare(`WITH edges AS (${VIEWER_EDGES})
     SELECT ${CARD_FIELDS}, 'friend' AS relation, edges.accepted_at AS since
     FROM edges JOIN users u ON u.id = edges.other_id AND u.status = 'active' ${PROFILE_JOIN}
@@ -115,8 +109,7 @@ async function friends(req, env, s, _url, _id, softLimit) {
   return reply(200, { friends: results.map((row) => ({ person: card(row), since: row.since })) });
 }
 
-async function blocks(req, env, s, _url, _id, softLimit) {
-  softLimit(s.userId);
+async function blocks(req, env, s) {
   // A viewer can block by public id alone. An entry must not grant access to the profile.
   const { results } = await env.DB.prepare(`SELECT u.public_id, b.created_at AS since
     FROM user_blocks b JOIN users u ON u.id = b.blocked_id AND u.status = 'active'
@@ -193,7 +186,7 @@ const ACCEPT = `UPDATE friendships SET status = 'accepted', accepted_at = ?3, up
 async function sendRequest(req, env, s) {
   const { to } = await json(req, ['to']);
   const id = await otherId(env, s, to);
-  await limit(env, req, [['friend_request:user', s.userId], ['friend_request:ip']]);
+  await limit(env, req, [['friend_request:user', s.userId], ['friend_request:ip'], ['daily:user', s.userId]]);
   const context = `${PAIR_CONTEXT}, decision AS (
     SELECT CASE
       WHEN actor.display_name IS NULL THEN 'profile_name_required'
@@ -249,7 +242,7 @@ function pendingAction(command) {
   return async (req, env, s, _url, rawId) => {
     const id = publicId(rawId);
     if (command !== 'cancel') await json(req, []);
-    await limit(env, req, [['social:user', s.userId]]);
+    await limit(env, req, [['social:user', s.userId], ['daily:user', s.userId]]);
     const context = `${PAIR_CONTEXT}, decision AS (
       SELECT CASE
         WHEN pair.status = 'pending' AND ${where} THEN
@@ -294,7 +287,7 @@ function edgeAction(action) {
   return async (req, env, s, _url, rawId) => {
     const id = block ? await otherId(env, s, rawId) : publicId(rawId);
     if (block) await json(req, []);
-    await limit(env, req, [['social:user', s.userId]]);
+    await limit(env, req, [['social:user', s.userId], ['daily:user', s.userId]]);
     const context = `${PAIR_CONTEXT}, decision AS (
       SELECT CASE WHEN target.id IS NULL THEN 'not_found'
         WHEN NOT (${check}) THEN 'unchanged'
@@ -322,8 +315,7 @@ async function readSettings(env, userId) {
   return { ...row, friend_code: formatCode(row.friend_code) };
 }
 
-async function settings(req, env, s, _url, _id, softLimit) {
-  softLimit(s.userId);
+async function settings(req, env, s) {
   return reply(200, await readSettings(env, s.userId));
 }
 
@@ -332,7 +324,7 @@ async function patchSettings(req, env, s) {
   if (!Object.keys(input).length
     || ('discoverability' in input && !['hidden', 'code', 'search'].includes(input.discoverability))
     || ('request_policy' in input && !['everyone', 'nobody'].includes(input.request_policy))) fail('bad_request');
-  await limit(env, req, [['social:user', s.userId]]);
+  await limit(env, req, [['social:user', s.userId], ['daily:user', s.userId]]);
   const discoverability = input.discoverability ?? null;
   // Only turning search on needs a name. Someone who cleared it later can still save the other setting.
   // Profiles from before migration 0007 have no key until the first name edit or search opt-in.
@@ -362,7 +354,7 @@ async function patchSettings(req, env, s) {
 
 async function rotate(req, env, s) {
   await json(req, []);
-  await limit(env, req, [['friend_code_rotate:user', s.userId]]);
+  await limit(env, req, [['friend_code_rotate:user', s.userId], ['daily:user', s.userId]]);
   const context = `WITH input AS (SELECT ?1 AS actor_id, ?2 AS code, ?3 AS at), decision AS (
     SELECT CASE WHEN friend_code = input.code THEN 'collision' ELSE 'change' END AS result
     FROM input JOIN users u ON u.id = input.actor_id AND u.status = 'active'

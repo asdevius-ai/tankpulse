@@ -9,6 +9,7 @@
 import { enabled } from '../sessions.js';
 import { AuthError, b64url, fromB64url, hex, hmac, now, reply } from './common.js';
 import { auditStatement, limit, secret } from './guard.js';
+import { reserve, softLimit, withinBurst } from './quota.js';
 import { body, session } from './request.js';
 import { gameRows, shapeGames } from './games.js';
 import { VISIBLE_PENDING } from '../mod.js';
@@ -34,24 +35,6 @@ export const DEFAULT_LEVELS = {
   friends: 'friends', achievements: 'private', leaderboard: 'private',
 };
 const ALLOWED_LEVELS = Object.fromEntries(CATEGORIES.map((c) => [c, c === 'leaderboard' ? ['private'] : ['private', 'friends']]));
-
-// --- request limits -------------------------------------------------------------------
-// Reads are not counted in D1: a counter write per read would cost more than the read. This is
-// a best-effort per-isolate window, so a burst from one user is cut on the isolate that serves
-// it; Cloudflare's platform limits stay the outer wall. Writes use the shared D1 counters.
-const READ_LIMIT = 120;
-const READ_WINDOW = 60;
-const windows = new Map();
-function softLimit(userId) {
-  const time = now();
-  const w = windows.get(userId);
-  if (!w || time - w.start >= READ_WINDOW) {
-    if (windows.size > 5000) windows.clear();
-    windows.set(userId, { start: time, hits: 1 });
-    return;
-  }
-  if (++w.hits > READ_LIMIT) throw new AuthError('rate_limited', 429);
-}
 
 // --- parameters -------------------------------------------------------------------------
 function intParam(url, name, { min, max, fallback }) {
@@ -140,7 +123,7 @@ async function patchProfile(req, env, s) {
   if ('display_name' in input) change.display_name = displayName(input.display_name);
   if ('bio' in input) change.bio = biography(input.bio);
   if ('avatar' in input) change.avatar = avatar(input.avatar);
-  await limit(env, req, [['profile:user', s.userId]]);
+  await limit(env, req, [['profile:user', s.userId], ['daily:user', s.userId]]);
   const time = now();
   await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO user_profiles(user_id, created_at, updated_at) VALUES (?1, ?2, ?2)`).bind(s.userId, time),
@@ -174,6 +157,10 @@ async function getGames(req, env, s) {
 async function getCollection(req, env, s, url) {
   const counts = url.searchParams.get('counts');
   if (counts !== null && counts !== '1') throw new AuthError('bad_request');
+  if (counts) {
+    const { results } = await env.DB.prepare('SELECT account_id FROM game_accounts WHERE user_id = ?').bind(s.userId).all();
+    await reserve(env, req, { games: results.map((r) => r.account_id) });
+  }
   const [games, tokens, recorded] = await env.DB.batch([
     ...gameRows(env, s.userId),
     counts
@@ -214,12 +201,13 @@ async function getStats(req, env, s, url) {
   let mode;
   let stmt;
   let trend;
+  let most;
   if (period) {
     const from = intParam(url, 'from', { min: 0, max: 2 ** 31, fallback: 0 });
     const to = intParam(url, 'to', { min: 0, max: 2 ** 31, fallback: 2 ** 31 });
     if (from >= to || (daily && to - from > 91 * 86400)) throw new AuthError('bad_request');
     mode = { type: 'period', from, to };
-    const filter = `AND ${visibleRecords('records', 4)} AND (?5 IS NULL OR tank_id = ?5)`;
+    const filter = `AND ${visibleRecords('records', 4, '?1')} AND (?5 IS NULL OR tank_id = ?5)`;
     const args = [accountId, from, to, s.userId, tank];
     stmt = env.DB.prepare(periodSql(` ${filter}`)).bind(...args);
     if (daily) {
@@ -231,9 +219,11 @@ async function getStats(req, env, s, url) {
   } else {
     const n = intParam(url, 'n', { min: 1, max: MAX_LAST_N, fallback: 100 });
     mode = { type: 'last', n };
-    stmt = env.DB.prepare(lastNSql(` AND ${visibleRecords('records', 3)} AND (?4 IS NULL OR tank_id = ?4)`)).bind(accountId, n, s.userId, tank);
+    if (tank === null) most = n; // the filter may look through everything to find n battles
+    stmt = env.DB.prepare(lastNSql(` AND ${visibleRecords('records', 3, '?1')} AND (?4 IS NULL OR tank_id = ?4)`)).bind(accountId, n, s.userId, tank);
   }
   const game = await ownGame(env, s.userId, accountId);
+  await reserve(env, req, { games: [accountId], most });
   const [aggregate, timeline] = await env.DB.batch(trend ? [stmt, trend] : [stmt]);
   return reply(200, {
     game: { account_id: game.account_id, nickname: game.nickname },
@@ -291,11 +281,12 @@ const BATTLE_RESULTS = new Map([
   ['draw', 'r.battles = 1 AND r.wins = 0 AND r.losses = 0'],
 ]);
 const BATTLE_SCOPE = `FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
-  WHERE r.account_id = ?2 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND ${visibleRecords('r', 1)}`;
+  WHERE r.account_id = ?2 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND ${visibleRecords('r', 1, '?2')}`;
 
 async function getBattleTanks(req, env, s, url) {
   const accountId = gameParam(url);
   await ownGame(env, s.userId, accountId);
+  await reserve(env, req, { games: [accountId] });
   const { results } = await env.DB.prepare(`SELECT DISTINCT r.tank_id ${BATTLE_SCOPE} ORDER BY r.tank_id`)
     .bind(s.userId, accountId).all();
   return reply(200, { tanks: results.map((r) => r.tank_id) });
@@ -324,6 +315,8 @@ async function getBattles(req, env, s, url) {
     before = { value: c.v, id: c.id };
   }
   await ownGame(env, s.userId, accountId);
+  // Newest or oldest first without a filter follows the index; anything else may read the whole period.
+  if (sort === 'damage' || tank !== null || result !== 'all' || source !== 'all') await reserve(env, req, { games: [accountId] });
   const { results } = await env.DB.prepare(`SELECT r.id, r.tank_id, r.ts, ${SUM_COLS.map((c) => 'r.' + c).join(', ')},
       r.source, r.status, r.arena_unique_id, ${sortColumn} AS sort_value,
       EXISTS (SELECT 1 FROM mod_battles m WHERE r.arena_unique_id IS NOT NULL AND m.arena_unique_id = r.arena_unique_id
@@ -337,20 +330,16 @@ async function getBattles(req, env, s, url) {
     .all();
   const page = results.slice(0, limitN);
   const last = page[page.length - 1];
-  const idKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const items = [];
-  for (const r of page) {
-    const opaque = hex(new Uint8Array(await crypto.subtle.sign('HMAC', idKey, new TextEncoder().encode(`rec:${s.userId}:${r.id}`)))).slice(0, 16);
-    items.push({
-      id: opaque,
-      tank_id: r.tank_id,
-      ts: r.ts,
-      ...Object.fromEntries(SUM_COLS.map((c) => [c, r[c]])),
-      source: r.source,
-      verified: r.status === 'final',
-      arena: r.has_detail ? r.arena_unique_id : null,
-    });
-  }
+  const ids = await Promise.all(page.map((r) => hmac(secret(env), `rec:${s.userId}:${r.id}`)));
+  const items = page.map((r, i) => ({
+    id: hex(ids[i].subarray(0, 8)),
+    tank_id: r.tank_id,
+    ts: r.ts,
+    ...Object.fromEntries(SUM_COLS.map((c) => [c, r[c]])),
+    source: r.source,
+    verified: r.status === 'final',
+    arena: r.has_detail ? r.arena_unique_id : null,
+  }));
   return reply(200, {
     game: accountId,
     items,
@@ -400,10 +389,16 @@ async function patchPrivacy(req, env, s) {
     // Public and anything else not offered yet: a refusal that names no other state.
     if (!ALLOWED_LEVELS[category].includes(level)) throw new AuthError('level_unavailable', 409);
   }
-  await limit(env, req, [['profile:user', s.userId]]);
+  // Closing categories is never stopped by the daily cap. It follows an opening, which is counted,
+  // so it is bounded all the same; a request that changes nothing costs nothing.
+  const current = Object.fromEntries((await readPrivacy(env, s.userId)).map((c) => [c.category, c.level]));
+  const changed = entries.filter(([category, level]) => current[category] !== level);
+  if (!changed.length) return reply(200, { categories: await readPrivacy(env, s.userId) });
+  const closing = changed.every(([, level]) => level === 'private');
+  await limit(env, req, [['profile:user', s.userId], ...(closing ? [] : [['daily:user', s.userId]])]);
   const time = now();
   await env.DB.batch([
-    ...entries.map(([category, level]) => env.DB.prepare(`INSERT INTO user_privacy(user_id, category, level, updated_at)
+    ...changed.map(([category, level]) => env.DB.prepare(`INSERT INTO user_privacy(user_id, category, level, updated_at)
       VALUES (?, ?, ?, ?) ON CONFLICT(user_id, category) DO UPDATE SET level = excluded.level, updated_at = excluded.updated_at`)
       .bind(s.userId, category, level, time)),
     await auditStatement(env, req, { actor: s.userId, action: 'privacy_update', provider: 'session' }),
@@ -427,6 +422,11 @@ const PATCH = {
   '/api/me/privacy': patchPrivacy,
 };
 
+// Reads of a few rows that the frame of the page needs, with its way to the security section. They
+// and all changes stay open when the budget of rows is used up; a friend request reads thousands.
+const LIGHT = ['/api/me/profile', '/api/me/games', '/api/me/privacy'];
+const isCapped = (method, path) => (method === 'GET' ? !LIGHT.includes(path) : path === '/api/me/friend-requests');
+
 export async function meRoute(req, env, url) {
   const path = url.pathname.replace(/\/+$/, '');
   if (!enabled(env) || url.protocol !== 'https:' || !env.APP_ORIGIN || url.origin !== env.APP_ORIGIN) {
@@ -444,9 +444,12 @@ export async function meRoute(req, env, url) {
     if (detail && req.method !== 'GET') return reply(405, { error: 'method_not_allowed' });
     const write = req.method !== 'GET';
     if (write && req.headers.get('Origin') !== env.APP_ORIGIN) return reply(403, { error: 'forbidden' });
-    const s = await session(req, env, { csrf: write });
-    if (!write && !social) softLimit(s.userId);
-    if (social) return await handler(req, env, s, url, social.id, softLimit);
+    // A link on another site must not use up the reads or the searches of the person who follows it.
+    if (!write && ['cross-site', 'same-site'].includes(req.headers.get('Sec-Fetch-Site'))) return reply(403, { error: 'forbidden' });
+    if (!(await withinBurst(env, req))) return reply(429, { error: 'rate_limited' });
+    const s = await session(req, env, { csrf: write, capped: isCapped(req.method, path) });
+    if (!write) softLimit(env, s.userId);
+    if (social) return await handler(req, env, s, url, social.id);
     return detail ? await getBattle(req, env, s, url, detail[1]) : await handler(req, env, s, url);
   } catch (e) {
     if (e instanceof AuthError) return reply(e.status, { error: e.reason });

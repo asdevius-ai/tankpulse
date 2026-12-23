@@ -5,6 +5,8 @@ import { makeD1, migrations } from './d1-sqlite.mjs';
 import worker from '../worker/src/index.js';
 import { poll } from '../worker/src/poll.js';
 import { userStore } from '../worker/src/users.js';
+import { LIMITS, auditStatement, limit } from '../worker/src/auth/guard.js';
+import { reserve, withReadBudget } from '../worker/src/auth/quota.js';
 import { issueSession, readSession, rotateSession } from '../worker/src/sessions.js';
 
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)(process.argv[2] || 'miniflare');
@@ -191,6 +193,60 @@ try {
   }
   assert.ok((await epochRows()).length > 8);
   console.log('Passed: concurrent link/unlink/write keep one open epoch, no overlap, no foreign stamping');
+
+  // Limits (ADR-021): requests of many isolates at once pass exactly `max` times, a refusal takes
+  // nothing from the other counter, and once the window is marked refusals write no rows.
+  const limited = { DB, AUTH_SECRET: 'x'.repeat(40) };
+  const isolate = () => ({ ...limited, DB: { prepare: (sql) => DB.prepare(sql), batch: (list) => DB.batch(list) } });
+  const from = (ip) => new Request('https://app.test', { headers: { 'CF-Connecting-IP': ip } });
+  const [max] = LIMITS['login:email'];
+  while (Date.now() / 1000 % 900 > 885) await new Promise((done) => setTimeout(done, 1000)); // stay inside one window
+  await DB.batch([DB.prepare('DELETE FROM auth_limits'), DB.prepare('DELETE FROM audit_logs')]);
+  const attempt = (i) => limit(isolate(), from('203.0.113.' + i), [['login:ip'], ['login:email', 'a@example.test']]).then(() => 1, (e) => {
+    assert.equal(e.reason, 'rate_limited');
+    return 0;
+  });
+  const passed = (await Promise.all(Array.from({ length: max * 5 }, (_, i) => attempt(i)))).reduce((sum, n) => sum + n);
+  assert.equal(passed, max);
+  assert.equal(await DB.prepare('SELECT count(*) n FROM audit_logs').first('n'), 1);
+  assert.equal(await DB.prepare('SELECT count(*) n FROM auth_limits').first('n'), max + 1, 'one address counter and one per accepted network');
+  let rows = 0;
+  const count = (r) => { rows += r.meta.rows_written; return r; };
+  const wrap = (st) => ({ st, bind: (...args) => wrap(st.bind(...args)), run: async () => count(await st.run()), all: async () => count(await st.all()) });
+  const metered = { ...limited, DB: { prepare: (sql) => wrap(DB.prepare(sql)), batch: async (list) => (await DB.batch(list.map((x) => x.st))).map(count) } };
+  for (let i = 0; i < 5; i++) {
+    await assert.rejects(limit(metered, from('203.0.113.200'), [['login:ip'], ['login:email', 'a@example.test']]), { reason: 'rate_limited' });
+  }
+  assert.equal(rows, 0);
+  console.log('Passed: parallel rate limits, all or nothing, refusals without writes');
+
+  // Long reads that start at once in many isolates pass only up to the limit of open rows and give
+  // their places back.
+  const [open] = LIMITS['reads_open:ip'];
+  while (Date.now() / 1000 % 60 > 50) await new Promise((done) => setTimeout(done, 1000)); // stay inside one window
+  const longRead = () => withReadBudget(isolate(), from('203.0.113.201'), null, async (env) => {
+    try {
+      await reserve(env, from('203.0.113.201'), { rows: open / 4 });
+    } catch (e) {
+      assert.equal(e.reason, 'rate_limited');
+      return 0;
+    }
+    await new Promise((done) => setTimeout(done, 1500));
+    return 1;
+  });
+  const sum = (list) => list.reduce((n, x) => n + x);
+  assert.equal(sum(await Promise.all(Array.from({ length: 30 }, longRead))), 4);
+  assert.equal(sum(await Promise.all(Array.from({ length: 3 }, longRead))), 3);
+
+  // An action without a limit leaves one audit row however many requests do it at once.
+  await DB.prepare('DELETE FROM audit_logs').run();
+  await issueSession({ DB, USER_CORE: 'enabled', AUTH_SESSIONS: 'enabled', APP_ORIGIN: 'https://app.test' }, e1.userId);
+  await Promise.all(Array.from({ length: 20 }, async () => DB.batch([
+    DB.prepare('UPDATE sessions SET revoked_at=1 WHERE user_id=? AND revoked_at IS NULL').bind(e1.userId),
+    await auditStatement(limited, from('203.0.113.202'), { actor: e1.userId, action: 'logout_all' }, { ifChanged: true }),
+  ])));
+  assert.equal(await DB.prepare('SELECT count(*) n FROM audit_logs').first('n'), 1);
+  console.log('Passed: parallel long reads are bounded, parallel repeats write one audit row');
 
 } finally {
   await mf.dispose();

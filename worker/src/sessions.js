@@ -1,6 +1,11 @@
+import { counter } from './auth/guard.js';
+import { withinBurst } from './auth/quota.js';
+
 export const name = '__Host-tankpulse';
 const lifetime = 86400;
 export const idle = 1800;
+// A session seen this recently is not written again; the client refreshes every 5 minutes.
+const REFRESH_AFTER = 240;
 const now = () => Math.floor(Date.now() / 1000);
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const randomId = () => hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -66,7 +71,8 @@ export async function readSession(req, env) {
   const row = await env.DB.prepare(`SELECT * FROM sessions WHERE ${live}`)
     .bind(hash, time, time - idle).first();
   if (!row) return null;
-  return { hash, family: row.family, userId: row.user_id, issuedAt: row.issued_at,
+  if (env.reads) env.reads.userId = row.user_id;
+  return { hash, family: row.family, userId: row.user_id, issuedAt: row.issued_at, seenAt: row.last_seen_at,
     reauthAt: row.reauth_at ?? row.issued_at, csrf: await digest('csrf:' + token) };
 }
 
@@ -82,20 +88,41 @@ export async function sessionRoute(req, env, url) {
     const read = url.pathname === '/api/auth/session';
     if (req.method !== (read ? 'GET' : 'POST')) return reply(405);
     if (!read && req.headers.get('Origin') !== env.APP_ORIGIN) return reply(403);
+    // Signing out is never refused by a limit.
+    if (url.pathname !== '/api/auth/logout' && !(await withinBurst(env, req))) return reply(429, { error: 'rate_limited' });
     const session = await readSession(req, env);
     if (!session) return reply(401);
     if (read) return reply(200, { csrf: session.csrf });
     if (req.headers.get('X-CSRF-Token') !== session.csrf) return reply(403);
     if (url.pathname === '/api/auth/refresh') {
       const time = now();
-      const result = await env.DB.prepare(`UPDATE sessions SET last_seen_at=? WHERE ${live}`)
-        .bind(time, session.hash, time, time - idle).run();
-      return reply(result.meta.changes ? 204 : 401);
+      if (time - session.seenAt < REFRESH_AFTER) return reply(204);
+      if (!env.AUTH_SECRET) {
+        const result = await env.DB.prepare(`UPDATE sessions SET last_seen_at=? WHERE ${live}`)
+          .bind(time, session.hash, time, time - idle).run();
+        return reply(result.meta.changes ? 204 : 401);
+      }
+      // Only a refresh that wrote something counts: one session, however often it asks, cannot use
+      // up the daily limit of the others.
+      const c = await counter(env, 'refresh:user', session.userId);
+      const [seen] = await env.DB.batch([
+        env.DB.prepare(`UPDATE sessions SET last_seen_at=? WHERE ${live} AND last_seen_at<=?
+          AND NOT EXISTS (SELECT 1 FROM auth_limits WHERE bucket=? AND window_start>=? AND hits>=?)`)
+          .bind(time, session.hash, time, time - idle, time - REFRESH_AFTER, c.bucket, c.start, c.max),
+        env.DB.prepare(`INSERT INTO auth_limits(bucket, window_start, hits) SELECT ?, ?, 1 WHERE changes() > 0
+          ON CONFLICT(bucket) DO UPDATE SET
+            hits = CASE WHEN window_start >= excluded.window_start THEN hits + 1 ELSE 1 END,
+            window_start = max(window_start, excluded.window_start)`).bind(c.bucket, c.start),
+      ]);
+      if (seen.meta.changes) return reply(204);
+      const latest = await readSession(req, env); // refreshed or revoked meanwhile, or the limit
+      if (!latest) return reply(401);
+      return time - latest.seenAt < REFRESH_AFTER ? reply(204) : reply(429, { error: 'rate_limited' });
     }
     await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE family=? AND revoked_at IS NULL')
       .bind(now(), session.family).run();
     return reply(204, null, true);
-  } catch {
+  } catch (e) {
     return reply(503);
   }
 }

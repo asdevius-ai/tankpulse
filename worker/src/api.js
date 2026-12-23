@@ -5,7 +5,9 @@ import { authRoute, isAuthPath } from './auth/routes.js';
 import { VISIBLE_PENDING, handleBattle } from './mod.js';
 import { SUM_COLS, lastNSql, periodSql } from './stats.js';
 import { isMePath, meRoute } from './auth/me.js';
-
+import { readsLeft, reserve, withReadBudget, withinBurst } from './auth/quota.js';
+import { AuthError } from './auth/common.js';
+import { readSession } from './sessions.js';
 
 function corsHeaders(req, env) {
   const origin = req.headers.get('Origin');
@@ -45,13 +47,23 @@ async function ownedAccount(env, accountId) {
 
 // Poll summaries name every polled account (active[], "id: message" errors) and are served by
 // /api/players and /api/status. With the user core on, protected accounts are dropped from them.
-async function ownedIds(env) {
+// Only the ids a text really names are looked up: reading the whole table would make every open
+// page cost as many rows as there are linked games.
+const numbers = (text) => String(text).match(/\d+/g) || [];
+async function ownedIds(env, texts) {
   if (!privateOwned(env)) return new Set();
-  const { results } = await env.DB.prepare(`SELECT account_id AS id FROM player_state`).all();
+  const named = [...new Set(texts.flatMap(numbers).map(Number))].filter(Number.isSafeInteger);
+  if (!named.length) return new Set();
+  const { results } = await env.DB.prepare(`SELECT account_id AS id FROM player_state
+    WHERE account_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(named)).all();
   return new Set(results.map((r) => String(r.id)));
 }
+const pollTexts = (summary) => (summary && typeof summary === 'object' ? [
+  ...(Array.isArray(summary.active) ? summary.active.map((a) => a && a.account_id) : []),
+  ...(summary.stats && Array.isArray(summary.stats.errors) ? summary.stats.errors : []),
+] : []);
 
-const mentions = (text, owned) => (String(text).match(/\d+/g) || []).some((n) => owned.has(n));
+const mentions = (text, owned) => numbers(text).some((n) => owned.has(n));
 
 function hidePoll(summary, owned) {
   if (!owned.size || !summary || typeof summary !== 'object') return summary;
@@ -97,7 +109,7 @@ async function activePlayers(env, accountId) {
 const LAST_N_SQL = lastNSql();
 const PERIOD_SQL = periodSql();
 
-async function aggregate(env, url) {
+async function aggregate(req, env, url) {
   const accountId = url.searchParams.get('account_id');
   const players = await activePlayers(env, accountId);
   if (!players.length) return { mode: null, players: [] };
@@ -108,10 +120,12 @@ async function aggregate(env, url) {
     const from = int(url.searchParams.get('from'), 0, 0, 2 ** 31);
     const to = int(url.searchParams.get('to'), 2 ** 31, 0, 2 ** 31);
     mode = { type: 'period', from, to };
+    await reserve(env, req, { games: players.map((p) => p.account_id) });
     stmts = players.map((p) => env.DB.prepare(PERIOD_SQL).bind(p.account_id, from, to));
   } else {
     const n = int(url.searchParams.get('n'), 100, 1, 100000);
     mode = { type: 'last', n };
+    await reserve(env, req, { games: players.map((p) => p.account_id), most: n });
     stmts = players.map((p) => env.DB.prepare(LAST_N_SQL).bind(p.account_id, n));
   }
   const res = await env.DB.batch(stmts); // one subrequest for all players
@@ -132,7 +146,7 @@ async function aggregate(env, url) {
   };
 }
 
-async function records(env, url) {
+async function records(req, env, url) {
   const accountId = int(url.searchParams.get('account_id'), 0, 0, 2 ** 53);
   if (!accountId) return json({ error: 'account_id required' }, 400);
   if (await ownedAccount(env, accountId)) return json({ error: 'not found' }, 404, { 'Cache-Control': 'private, no-store' });
@@ -140,6 +154,7 @@ async function records(env, url) {
   const beforeTs = int(url.searchParams.get('before_ts'), 2 ** 31, 0, 2 ** 31);
   const beforeId = int(url.searchParams.get('before_id'), 2 ** 53, 0, 2 ** 53);
   const since = int(url.searchParams.get('since'), 0, 0, 2 ** 31);
+  await reserve(env, req, { games: [accountId], most: limit });
   const { results } = await env.DB.prepare(
     `SELECT r.id, r.tank_id, r.ts, ${SUM_COLS.map((c) => 'r.' + c).join(',')}, r.acct_seen_at, r.detected_at, r.source, r.arena_unique_id, r.status
      FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
@@ -178,21 +193,27 @@ function pct(a, p) {
   return s[Math.min(s.length - 1, Math.floor(s.length * p))];
 }
 
-async function status(env) {
-  const owned = await ownedIds(env);
+async function status(req, env) {
+  await reserve(env, req, { rows: 2500 });
   const [meta, lat, ev] = await env.DB.batch([
     env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'"),
+    // With the user core on, a visitor can ask for this as often as for any other page: look at the
+    // last records, where those of one week sit, and not at all of them.
     env.DB.prepare(
-      'SELECT detected_at - ts AS total, acct_seen_at - ts AS acct, detected_at - acct_seen_at AS tanks FROM records WHERE battles=1 AND source=\'api\' AND ts > ? ORDER BY id DESC LIMIT 500',
+      'SELECT detected_at - ts AS total, acct_seen_at - ts AS acct, detected_at - acct_seen_at AS tanks FROM records WHERE ' +
+        (privateOwned(env) ? 'id > (SELECT max(id) FROM records) - 2000 AND ' : '') +
+        'battles=1 AND source=\'api\' AND ts > ? ORDER BY id DESC LIMIT 500',
     ).bind(Math.floor(Date.now() / 1000) - 7 * 86400),
     env.DB.prepare("SELECT ts, account_id, kind, detail FROM events WHERE kind != 'poll'" +
       (privateOwned(env) ? ` AND (account_id IS NULL OR account_id NOT IN (${PROTECTED}))` : '') +
       ' ORDER BY id DESC LIMIT 20'),
   ]);
+  const lastPoll = meta.results[0] ? JSON.parse(meta.results[0].value) : null;
+  const owned = await ownedIds(env, [...pollTexts(lastPoll), ...ev.results.map((e) => e.detail)]);
   const rows = lat.results;
   const pick = (k) => rows.map((r) => r[k]).filter((v) => v != null);
   return {
-    last_poll: meta.results[0] ? hidePoll(JSON.parse(meta.results[0].value), owned) : null,
+    last_poll: hidePoll(lastPoll, owned),
     latency_s: {
       sample: rows.length,
       battle_to_record: { median: median(pick('total')), p90: pct(pick('total'), 0.9) },
@@ -226,12 +247,37 @@ async function addPlayer(env, nickname) {
 
 // --- router -----------------------------------------------------------------
 
+// Public routes that read the database. Admin, POST /battle and the poll are not limited here.
+const PUBLIC_READS = ['/api/players', '/api/aggregate', '/api/records', '/api/battle', '/api/status'];
+
 export async function handleRequest(req, env, ctx, { poll }) {
   const url = new URL(req.url);
-  if (isAuthPath(url.pathname)) return authRoute(req, env, url);
-  if (isMePath(url.pathname)) return meRoute(req, env, url);
-  const cors = corsHeaders(req, env);
+  if (isAuthPath(url.pathname)) return withReadBudget(env, req, ctx, (own) => authRoute(req, own, url));
+  if (isMePath(url.pathname)) return withReadBudget(env, req, ctx, (own) => meRoute(req, own, url));
   const path = url.pathname.replace(/\/+$/, '') || '/';
+  if (req.method !== 'GET' || !PUBLIC_READS.includes(path)) return route(req, env, url, path, poll);
+  const refuse = (status, error) => json({ error }, status, { 'Cache-Control': 'private, no-store', ...corsHeaders(req, env) });
+  if (!(await withinBurst(env, req))) return refuse(429, 'rate_limited');
+  // Without the user core there are no counters in the database (migration 0003).
+  if (!privateOwned(env)) return route(req, env, url, path, poll);
+  // A page of another site must not use up the budget of its visitors and of everyone who shares
+  // their address. Sites that may read the API are named in ALLOWED_ORIGINS.
+  if (['cross-site', 'same-site'].includes(req.headers.get('Sec-Fetch-Site'))
+    && !corsHeaders(req, env)['Access-Control-Allow-Origin']) return refuse(403, 'forbidden');
+  return withReadBudget(env, req, ctx, async (own) => {
+    try {
+      if (req.headers.has('Cookie')) await readSession(req, own); // a signed-in person has their own budget
+      if (!(await readsLeft(own, req))) return refuse(429, 'rate_limited');
+    } catch (e) {
+      console.error('public route failed', e && e.name);
+      return refuse(500, 'internal error');
+    }
+    return route(req, own, url, path, poll);
+  });
+}
+
+async function route(req, env, url, path, poll) {
+  const cors = corsHeaders(req, env);
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
@@ -240,28 +286,28 @@ export async function handleRequest(req, env, ctx, { poll }) {
       const cache = { 'Cache-Control': 'public, max-age=20', ...cors };
       if (path === '/' || path === '/api') return json({ name: 'wn8-tracker', endpoints: ['/api/players', '/api/aggregate', '/api/records', '/api/battle', '/api/status'] }, 200, cors);
       if (path === '/api/players') {
-        const [players, meta, last, owned] = await Promise.all([
+        const [players, meta, last] = await Promise.all([
           activePlayers(env),
           env.DB.prepare("SELECT value FROM meta WHERE key='last_poll'").first(),
           env.DB.prepare("SELECT detected_at FROM records WHERE status = 'final'" +
             (privateOwned(env) ? ` AND account_id NOT IN (${PROTECTED})` : '') +
             ' ORDER BY id DESC LIMIT 1').first(),
-          ownedIds(env),
         ]);
-        const lp = meta ? hidePoll(JSON.parse(meta.value), owned) : null;
+        const summary = meta ? JSON.parse(meta.value) : null;
+        const lp = hidePoll(summary, await ownedIds(env, pollTexts(summary)));
         return json(
           { players, last_check: lp ? lp.at : null, last_data: last ? last.detected_at : null, last_errors: lp ? lp.stats.errors : [] },
           200,
           cache,
         );
       }
-      if (path === '/api/aggregate') return json(await aggregate(env, url), 200, cache);
+      if (path === '/api/aggregate') return json(await aggregate(req, env, url), 200, cache);
       if (path === '/api/records') {
-        const r = await records(env, url);
+        const r = await records(req, env, url);
         return r instanceof Response ? r : json(r, 200, cache);
       }
       if (path === '/api/battle') return battleDetail(env, url, cors);
-      if (path === '/api/status') return json(await status(env), 200, cache);
+      if (path === '/api/status') return json(await status(req, env), 200, cache);
     }
 
     // Admin: add / deactivate players, run a poll manually.
@@ -285,6 +331,7 @@ export async function handleRequest(req, env, ctx, { poll }) {
 
     return json({ error: 'not found' }, 404, cors);
   } catch (e) {
+    if (e instanceof AuthError) return json({ error: e.reason }, e.status, { 'Cache-Control': 'private, no-store', ...cors });
     console.error(e);
     // With the user core on, internal messages (SQL, WG errors) may name accounts: keep them out.
     return json({ error: privateOwned(env) ? 'internal error' : e.message }, 500, cors);

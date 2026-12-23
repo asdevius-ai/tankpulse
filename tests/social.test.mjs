@@ -412,7 +412,8 @@ test('search and lookup share the actor rate limit, and rotation has its own rat
   for (let i = 0; i < 5; i++) assert.equal((await post(t, a, 'social/friend-code/rotate')).status, 200);
   expect(await post(t, a, 'social/friend-code/rotate'), 429, { error: 'rate_limited' });
   const denied = t.db.prepare("SELECT action FROM audit_logs WHERE outcome = 'denied' AND reason = 'rate_limited' ORDER BY action").all();
-  assert.deepEqual(denied.map((r) => r.action), ['friend_code_rotate', 'social_lookup', 'social_lookup']);
+  // One audit row per used-up counter and window: later refusals must not cost writes (ADR-021).
+  assert.deepEqual(denied.map((r) => r.action), ['friend_code_rotate', 'social_lookup']);
 });
 
 test('social cards use the profile allowlist and search is bounded and stable', async () => {

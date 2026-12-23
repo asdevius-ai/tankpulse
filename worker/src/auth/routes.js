@@ -9,9 +9,10 @@ import {
 } from './common.js';
 import { RECENT, body, session } from './request.js';
 import { GAME_ROUTES, gameRows, shapeGames } from './games.js';
-import { audit, auditStatement, cleanup, limit } from './guard.js';
+import { audit, auditStatement, cleanupDue, limit } from './guard.js';
+import { withinBurst } from './quota.js';
 import { CLIENT_KDF, hashPassword, validKey, verifyPassword } from './password.js';
-import { sendMail } from './mail.js';
+import { requireMail, sendMail, signupOpen } from './mail.js';
 import { googleEnabled, googleStart, googleVerify, wgEnabled, wgStart, wgVerify } from './providers.js';
 
 const ATTEMPT = '__Host-tankpulse-attempt';
@@ -50,8 +51,13 @@ async function emailIdentity(env, email) {
     .bind(email).first();
 }
 
+// Checked before the address is looked up, with the same counters for a known and an unknown one:
+// a refusal must not tell whether a profile exists.
+const mailLimit = (req, env, email, userId) => limit(env, req, [
+  ['mail:ip'], ['mail:email', email], ['mail:global', 'all'], ['signin:ip'], ...(userId ? [['daily:user', userId]] : []),
+]);
+
 async function mailAttempt(req, env, { purpose, email, userId = null, kind }) {
-  await limit(env, req, [['mail:ip'], ['mail:email', email], ['mail:global', 'all']]);
   const token = randomToken();
   const time = now();
   let link = `${env.APP_ORIGIN}/#/auth/login`;
@@ -69,8 +75,10 @@ async function mailAttempt(req, env, { purpose, email, userId = null, kind }) {
 }
 
 async function register(req, env) {
+  requireMail(env);
   const email = emailField((await body(req)).email);
-  await cleanup(env);
+  await mailLimit(req, env, email);
+  await cleanupDue(env);
   const known = await emailIdentity(env, email);
   await mailAttempt(req, env, known
     ? { purpose: 'register', email, kind: 'exists' }
@@ -79,20 +87,23 @@ async function register(req, env) {
 }
 
 async function forgot(req, env) {
+  requireMail(env);
   const email = emailField((await body(req)).email);
+  await mailLimit(req, env, email);
   const known = await emailIdentity(env, email);
   if (known && known.status === 'active') {
     await mailAttempt(req, env, { purpose: 'reset', email, userId: known.user_id, kind: 'reset' });
   } else {
-    await limit(env, req, [['mail:ip'], ['mail:email', email]]);
     await audit(env, req, { action: 'mail_reset', provider: 'email', outcome: 'ok', reason: 'unknown' });
   }
   return reply(202, { ok: true });
 }
 
 async function linkEmail(req, env) {
+  requireMail(env);
   const s = await session(req, env, { recent: true });
   const email = emailField((await body(req)).email);
+  await mailLimit(req, env, email, s.userId);
   const known = await emailIdentity(env, email);
   await mailAttempt(req, env, known
     ? { purpose: 'link_email', email, userId: s.userId, kind: 'exists' }
@@ -106,18 +117,20 @@ const tokenHash = (token) => {
 };
 
 async function inspect(req, env) {
-  await limit(env, req, [['oauth:ip']]);
+  await limit(env, req, [['oauth:ip'], ['signin:ip']]);
   const row = await env.DB.prepare(`SELECT purpose, subject FROM auth_attempts
     WHERE id_hash=? AND provider='email' AND used_at IS NULL AND expires_at>?`)
     .bind(await tokenHash((await body(req)).token), now()).first();
   if (!row) throw new AuthError('invalid_token');
+  if (row.purpose !== 'reset') requireMail(env);
   return reply(200, { purpose: row.purpose, email: row.subject });
 }
 
+// The row holds the address, so a spent link is deleted at once and not left for the cleanup.
 async function consumeEmail(env, hash) {
-  const row = await env.DB.prepare(`UPDATE auth_attempts SET used_at=?
+  const row = await env.DB.prepare(`DELETE FROM auth_attempts
     WHERE id_hash=? AND provider='email' AND used_at IS NULL AND expires_at>?
-    RETURNING purpose, subject, user_id`).bind(now(), hash, now()).first();
+    RETURNING purpose, subject, user_id`).bind(hash, now()).first();
   if (!row) throw new AuthError('invalid_token');
   return row;
 }
@@ -125,9 +138,11 @@ async function consumeEmail(env, hash) {
 async function complete(req, env) {
   const input = await body(req);
   if (!validKey(input.key)) throw new AuthError('bad_request');
-  await limit(env, req, [['oauth:ip']]);
+  await limit(env, req, [['oauth:ip'], ['signin:ip']]);
   const hash = await tokenHash(input.token);
   const pending = await env.DB.prepare('SELECT purpose, user_id FROM auth_attempts WHERE id_hash=?').bind(hash).first();
+  // Sign-up may have been closed after the letter was sent: refuse without spending the link.
+  if (pending && pending.purpose !== 'reset') requireMail(env);
   // Linking needs the same signed-in user; check before the token is spent.
   const s = pending && pending.purpose === 'link_email' ? await session(req, env) : null;
   if (s && s.userId !== pending.user_id) throw new AuthError('session_mismatch', 403);
@@ -170,7 +185,7 @@ async function complete(req, env) {
 async function login(req, env) {
   const input = await body(req);
   const email = emailField(input.email);
-  await limit(env, req, [['login:ip'], ['login:email', email]]);
+  await limit(env, req, [['login:ip'], ['login:email', email], ['signin:ip']]);
   const row = await emailIdentity(env, email);
   const ok = await verifyPassword(env, row && row.password_hash, input.key);
   if (!ok || row.status !== 'active') {
@@ -194,6 +209,7 @@ async function changePassword(req, env) {
     await audit(env, req, { actor: s.userId, action: 'password_change', provider: 'email', outcome: 'denied', reason: 'credentials' });
     throw new AuthError('invalid_credentials', 401);
   }
+  await limit(env, req, [['password_ok:user', s.userId]]);
   // The trigger revokes all sessions, including this one; a fresh session follows.
   await env.DB.batch([
     env.DB.prepare('UPDATE auth_identities SET password_hash=? WHERE id=? AND user_id=?')
@@ -211,8 +227,8 @@ async function startProvider(req, env, provider, reauth = false) {
   const purpose = input.purpose === 'link' || reauth ? 'link' : 'login';
   const s = purpose === 'link' ? await session(req, env, { recent: !reauth }) : null;
   const identity = reauth ? await reauthIdentity(env, s, input.identity_id, provider) : null;
-  await limit(env, req, [['oauth:ip']]);
-  await cleanup(env);
+  await limit(env, req, [['oauth:ip'], ['signin:ip'], ...(s && !reauth ? [['daily:user', s.userId]] : [])]);
+  await cleanupDue(env);
   const browser = randomToken();
   const state = randomToken();
   const url = provider === 'google' ? await googleStart(env, state, browser) : await wgStart(env, state);
@@ -306,6 +322,7 @@ async function reauthPassword(req, env) {
     await audit(env, req, { actor: s.userId, action: 'reauth', provider: 'email', outcome: 'denied', reason: 'credentials' });
     throw new AuthError('invalid_credentials', 401);
   }
+  await limit(env, req, [['password_ok:user', s.userId]]);
   const cookie = await rotateSession(env, s, identity.id);
   if (!cookie) throw new AuthError('session_mismatch');
   await audit(env, req, { actor: s.userId, action: 'reauth', provider: 'email' });
@@ -393,6 +410,11 @@ async function removeIdentity(req, env) {
   const s = await session(req, env, { recent: true });
   const id = (await body(req)).id;
   if (typeof id !== 'string' || id.length > 64) throw new AuthError('bad_request');
+  // Look first: an unknown id must not cost audit rows.
+  if (!(await env.DB.prepare('SELECT 1 FROM auth_identities WHERE id=? AND user_id=?').bind(id, s.userId).first())) {
+    throw new AuthError('not_found', 404);
+  }
+  await limit(env, req, [['identity:user', s.userId]]);
   try {
     const [removed] = await env.DB.batch([
       env.DB.prepare('DELETE FROM auth_identities WHERE id=? AND user_id=?').bind(id, s.userId),
@@ -426,7 +448,7 @@ async function logoutAll(req, env) {
   const s = await session(req, env);
   await env.DB.batch([
     env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').bind(now(), s.userId),
-    await auditStatement(env, req, { actor: s.userId, action: 'logout_all', provider: 'session' }),
+    await auditStatement(env, req, { actor: s.userId, action: 'logout_all', provider: 'session' }, { ifChanged: true }),
   ]);
   return reply(204, null, [clearSession]);
 }
@@ -434,6 +456,7 @@ async function logoutAll(req, env) {
 function config(env) {
   return reply(200, {
     email: Boolean(env.AUTH_SECRET),
+    email_signup: signupOpen(env),
     google: googleEnabled(env),
     wg: wgEnabled(env),
     kdf: CLIENT_KDF,
@@ -459,6 +482,9 @@ const POST = {
   ...GAME_ROUTES,
 };
 
+// Signing out is never refused by a limit, and the settings of the page cost nothing.
+const UNLIMITED = ['/api/auth/logout-all', '/api/auth/config'];
+
 export const isAuthPath = (path) => path.startsWith('/api/auth/');
 
 export async function authRoute(req, env, url) {
@@ -470,6 +496,7 @@ export async function authRoute(req, env, url) {
     return reply(404, { error: 'not_found' });
   }
   try {
+    if (!UNLIMITED.includes(path) && !(await withinBurst(env, req))) throw new AuthError('rate_limited', 429);
     if (req.method === 'GET') {
       if (path === '/api/auth/config') return config(env);
       if (path === '/api/auth/me') return await me(req, env);

@@ -10,16 +10,18 @@ export const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frag
 // BattleSync rows without an epoch (class C), rows after the first link outside every known
 // epoch (E, F) and every epoch of another user never match. The game must be linked to the user
 // right now: the check is part of the same statement, so an unlink in between closes the door.
-// `a` is the table alias, `u` the number of the user-id parameter; the game is a.account_id.
-export const visibleRecords = (a, u) => `(
-  EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = ?${u} AND g.region = 'eu' AND g.account_id = ${a}.account_id)
-  AND (${a}.epoch_id IN (SELECT e.id FROM game_ownership_epochs e WHERE e.user_id = ?${u} AND e.account_id = ${a}.account_id)
+// `a` is the table alias, `u` the number of the user-id parameter. `game` is the account of the
+// row; a query that already selects one game passes its parameter instead (`?1`), so SQLite runs
+// each subquery once and not for every row. The query must then also filter a.account_id by it.
+export const visibleRecords = (a, u, game = `${a}.account_id`) => `(
+  EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = ?${u} AND g.region = 'eu' AND g.account_id = ${game})
+  AND (${a}.epoch_id IN (SELECT e.id FROM game_ownership_epochs e WHERE e.user_id = ?${u} AND e.account_id = ${game})
     OR (${a}.epoch_id IS NULL AND ${a}.source = 'api' AND ${a}.arena_unique_id IS NULL
-      AND ${a}.detected_at < (SELECT s.protected_at FROM player_state s WHERE s.account_id = ${a}.account_id))))`;
+      AND ${a}.detected_at < (SELECT s.protected_at FROM player_state s WHERE s.account_id = ${game}))))`;
 
-export const visibleBattles = (a, u) => `(
-  EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = ?${u} AND g.region = 'eu' AND g.account_id = ${a}.account_id)
-  AND ${a}.epoch_id IN (SELECT e.id FROM game_ownership_epochs e WHERE e.user_id = ?${u} AND e.account_id = ${a}.account_id))`;
+export const visibleBattles = (a, u, game = `${a}.account_id`) => `(
+  EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = ?${u} AND g.region = 'eu' AND g.account_id = ${game})
+  AND ${a}.epoch_id IN (SELECT e.id FROM game_ownership_epochs e WHERE e.user_id = ?${u} AND e.account_id = ${game}))`;
 
 // Last N battles: newest records first; the record that crosses N is taken proportionally.
 // `scope` is an extra AND-condition on the records table (empty for the public routes).
