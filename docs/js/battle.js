@@ -1,11 +1,13 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
-// The Worker returns the mod's zlib bytes as they are; the browser inflates them here.
-import { CONFIG } from './config.js?v=my04zqu7';
-import { summarize } from './wn8.js?v=my04zqu7';
-import { battleMap } from './battlemap.js?v=my04zqu7';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my04zqu7';
+// The Worker returns the mod's zlib bytes as they are; battledata.js inflates them and makes the typed copy used here.
+import { CONFIG } from './config.js?v=my0d5u3h';
+import { summarize } from './wn8.js?v=my0d5u3h';
+import { readBattle } from './battledata.js?v=my0d5u3h';
+import { battleMap } from './battlemap.js?v=my0d5u3h';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my0d5u3h';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
+const BAD_DATA = 'Детальні результати цього бою пошкоджені, показати їх не можна.';
 const cache = new Map();
 
 function loadBattle(acc, arena) {
@@ -23,8 +25,12 @@ function loadBattle(acc, arena) {
       }
       if (res.status === 404) throw new Error('Для цього бою немає детальних результатів: його записано без BattleSync.');
       if (!res.ok) throw new Error(NET_ERR);
-      const text = await new Response(res.body.pipeThrough(new DecompressionStream('deflate'))).text();
-      return JSON.parse(text).normalized;
+      const bytes = await res.arrayBuffer().catch(() => {
+        throw new Error(NET_ERR);
+      });
+      return readBattle(new Uint8Array(bytes)).catch(() => {
+        throw new Error(BAD_DATA);
+      });
     })();
     p.catch(() => cache.delete(k));
     cache.set(k, p);
@@ -32,14 +38,15 @@ function loadBattle(acc, arena) {
   return cache.get(k);
 }
 
-const MODES = { RANDOM: 'Випадковий бій', RANKED: 'Ранговий бій', TRAINING: 'Тренувальний бій', COMP7: 'Натиск', MAPBOX: 'Мапбокс', EPIC_RANDOM: 'Генеральний бій' };
-const FINISH = { EXTERMINATION: 'усіх знищено', BASE: 'базу захоплено', TIMEOUT: 'час вийшов', FAILURE: 'технічна помилка', TECHNICAL: 'технічна причина' };
+const MODES = { __proto__: null, RANDOM: 'Випадковий бій', RANKED: 'Ранговий бій', TRAINING: 'Тренувальний бій', COMP7: 'Натиск', MAPBOX: 'Мапбокс', EPIC_RANDOM: 'Генеральний бій' };
+const FINISH = { __proto__: null, EXTERMINATION: 'усіх знищено', BASE: 'базу захоплено', TIMEOUT: 'час вийшов', FAILURE: 'технічна помилка', TECHNICAL: 'технічна причина' };
 const DEVICES = {
+  __proto__: null,
   engine: 'двигун', ammoBay: 'боєукладка', fuelTank: 'паливний бак', radio: 'радіостанція', track: 'гусениця', gun: 'гармата',
   turretRotator: 'механізм повороту башти', surveyingDevice: 'прилади спостереження', wheel: 'колесо', leftTrack: 'гусениця', rightTrack: 'гусениця',
   commander: 'командир', driver: 'механік-водій', radioman: 'радист', gunner: 'навідник', loader: 'заряджаючий',
 };
-const RES = { win: ['win', 'Перемога'], loss: ['loss', 'Поразка'], draw: ['draw', 'Нічия'] };
+const RES = { __proto__: null, win: ['win', 'Перемога'], loss: ['loss', 'Поразка'], draw: ['draw', 'Нічия'] };
 
 const mmss = (s) => (s == null || !Number.isFinite(s) ? '—' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`);
 const battlesCount = (n) => `${fmt0(n)} ${n % 10 === 1 && n % 100 !== 11 ? 'бій' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'бої' : 'боїв'}`;
@@ -201,7 +208,7 @@ export async function viewBattle(ctx, acc, arena, view) {
   const myTeam = b.team;
   const players = n.players || [];
   const myRow = players.find((p) => String(p.account_id) === String(acc));
-  const [resCls, resLabel] = RES[b.result] || ['draw', b.result || '—'];
+  const [resCls, resLabel] = RES[b.result] || ['draw', '—'];
 
   const tankCell = (t) => (t && state.veh[t.tank_id] ? tankHtml(state.veh, t.tank_id) : `<span class="tank"><span class="tier-b">${tierRoman(t?.tier) || '?'}</span><span class="tn">${esc(t?.short_name || t?.user_name || '?')}</span></span>`);
 
@@ -228,7 +235,7 @@ export async function viewBattle(ctx, acc, arena, view) {
   app.innerHTML = `${back}
     <div class="page-head rise"><div>
       <div class="eyebrow">${icon('tank')}${esc(mode)} · BattleSync</div>
-      <h1 class="bd-title">${tankCell(n.tank)} <span class="res ${resCls}">${resLabel}</span>${me.survived ? `<span class="surv" title="Вижив">${icon('heart')}</span>` : ''}</h1>
+      <h1 class="bd-title">${tankCell(n.tank)} <span class="res ${resCls}">${esc(resLabel)}</span>${me.survived ? `<span class="surv" title="Вижив">${icon('heart')}</span>` : ''}</h1>
       <div class="sub bd-sub"><span>${icon('flag')}${esc(b.map?.display || b.map?.name || '—')}</span><span>${icon('calendar')}${fmtTimeFull(b.start_time)}</span><span>${icon('clock')}${mmss(b.duration)}${FINISH[b.finish_reason_name] ? ` · ${FINISH[b.finish_reason_name]}` : ''}</span></div>
     </div>${wn8 != null ? `<div class="bd-wn8"><span class="muted small">WN8 за бій</span>${wn8Html(wn8)}</div>` : ''}</div>
     <div class="cards">
@@ -245,7 +252,7 @@ export async function viewBattle(ctx, acc, arena, view) {
     </div>
     ${sc ? economyHtml(sc) : ''}
     <div class="section rise" style="--i:6"><div class="section-head"><h2>Противники, з якими я взаємодіяв</h2></div><div id="bd-targets"></div></div>
-    <div class="section rise" style="--i:7"><div class="section-head"><h2>Моя команда <span class="res ${resCls}">${resLabel}</span></h2></div><div id="bd-t1"></div></div>
+    <div class="section rise" style="--i:7"><div class="section-head"><h2>Моя команда <span class="res ${resCls}">${esc(resLabel)}</span></h2></div><div id="bd-t1"></div></div>
     <div class="section rise" style="--i:8"><div class="section-head"><h2>Противники</h2></div><div id="bd-t2"></div></div>
     <div class="section rise" style="--i:9"><div class="section-head"><h2>Карта бою</h2><span class="small muted">що було на моїй мінікарті, і хронологія поруч</span></div><div id="bd-map"></div></div>`;
   countUp(app);
