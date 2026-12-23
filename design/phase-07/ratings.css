@@ -14,6 +14,8 @@
 .me-view .rt-table .rt-gap td { text-align: start; color: var(--faint); }
 /* The person of a friend's page: the avatar of .me-strip, inside a card. */
 .me-view .rt-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+/* Four tabs do not fit 320 px: the last one would hide behind the edge. */
+.me-view .rt-head + .me-tabs { flex-wrap: wrap; }
 .me-view .rt-back { justify-self: start; min-height: 44px; }
 .me-view .rt-back .ico { transform: none; }
 .me-view .rt-field { white-space: nowrap; }
@@ -23,6 +25,15 @@
   .me-view .rt-person { min-width: 142px; gap: 8px; }
   .me-view .rt-compare :is(th, td) { padding-inline: 7px; }
   .me-view .rt-compare th { white-space: normal; }
+}
+/* The history of a friend is .me-blist without the source and the details of a battle. */
+.me-view .rt-history .me-bhead button { display: inline-flex; align-items: center; min-height: 44px; }
+.me-view .rt-history .me-bhead { padding-block: 0; }
+@media (min-width: 761px) {
+  .me-view .rt-history :is(.me-bhead, .me-battle) { grid-template-columns: 64px minmax(150px, 1.4fr) minmax(130px, 1fr) 80px 64px 74px 76px 64px; }
+}
+@media (max-width: 760px) {
+  .me-view .rt-history .me-battle { grid-template-areas: 'k k w w' 'r r t t' 'd f s x'; }
 }
 /* Switches made of labels: .me-touch raises only the ones made of buttons. */
 .me-view .me-touch .me-seg label { min-height: 44px; }
