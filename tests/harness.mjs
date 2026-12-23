@@ -117,6 +117,22 @@ export function watchStatements(t) {
   return { statements, scans };
 }
 
+// No answer about other people may hold these keys, at any depth. `allowed` names the exceptions of
+// one route by their full path, with * for the places of an array. An id is only that of an avatar.
+const FORBIDDEN = /^(id|friend_code|request_policy|discoverability|email|subject|password.*|token.*|session.*|csrf.*|account_id|nickname|user_id|display_name|bio|search_key|requested_by|retry_after|declined.*|status|region|primary_game|blocked_by|wg_.*)$/i;
+export function forbiddenKeys(value, allowed = [], path = []) {
+  if (!value || typeof value !== 'object') return;
+  for (const [key, nested] of Object.entries(value)) {
+    const location = [...path, Array.isArray(value) ? '*' : key];
+    const name = location.join('.');
+    if (!(key === 'id' && path.at(-1) === 'avatar') && !allowed.includes(name)) assert.doesNotMatch(key, FORBIDDEN, name);
+    forbiddenKeys(nested, allowed, location);
+  }
+}
+
+// The text of an answer without its random ids and its clock, in which any short number may occur.
+export const steady = (text) => text.replace(/"(public_id|as_of)":("[^"]*"|\d+)/g, '');
+
 export async function registerByEmail(t, email = owner, password = 'correct horse battery') {
   assert.equal((await t.post('/api/auth/email/register', { email: ' Owner@Example.test ' })).status, 202);
   const token = t.linkFrom(t.mail.at(-1));

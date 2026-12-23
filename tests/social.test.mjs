@@ -5,27 +5,12 @@ import { cleanup } from '../worker/src/auth/guard.js';
 import { issueSession } from '../worker/src/sessions.js';
 import { userStore } from '../worker/src/users.js';
 import { readFileSync } from 'node:fs';
-import { origin, setup, watchStatements } from './harness.mjs';
+import { forbiddenKeys, origin, setup, watchStatements } from './harness.mjs';
 
 const unknown = '00000000-0000-4000-8000-000000000001';
 const unavailable = { error: 'request_unavailable' };
 const notPending = { error: 'not_pending', relation: 'none' };
 const day = 86400;
-
-function privateFields(value, allowCode, path = []) {
-  if (!value || typeof value !== 'object') return;
-  for (const [key, nested] of Object.entries(value)) {
-    const location = [...path, key];
-    if (key === 'id') {
-      assert.equal(path.at(-1), 'avatar', location.join('.'));
-    } else if (['friend_code', 'request_policy', 'discoverability'].includes(key)) {
-      assert.ok(allowCode && path.length === 0, location.join('.'));
-    } else {
-      assert.doesNotMatch(key, /^(email|subject|password.*|token.*|session.*|csrf.*|account_id|nickname|user_id|display_name|bio|search_key|requested_by|retry_after|declined.*|status|region|primary_game|blocked_by|wg_.*)$/i, location.join('.'));
-    }
-    privateFields(nested, allowCode, location);
-  }
-}
 
 async function request(env, path, init) {
   return worker.fetch(new Request(origin + path, init), env, {});
@@ -49,7 +34,7 @@ async function call(t, who, path, { method = 'GET', body, csrf = true, site = or
     assert.equal(res.headers.get('Access-Control-Allow-Origin'), null, path);
     assert.equal(res.headers.has('Retry-After'), false, path);
     if (json !== null) assert.match(res.headers.get('Content-Type'), /^application\/json\b/i, path);
-    privateFields(json, path === 'social/settings' || path === 'social/friend-code/rotate');
+    forbiddenKeys(json, path === 'social/settings' || path === 'social/friend-code/rotate' ? ['friend_code', 'request_policy', 'discoverability'] : []);
   }
   return { status: res.status, json, bytes, headers: ['Content-Type', 'Cache-Control', 'Content-Length'].map((h) => res.headers.get(h)) };
 }

@@ -503,8 +503,8 @@ test('a category opened by another tab meanwhile is still closed by the request 
   const who = await seed(t, 'a');
   const level = (c) => t.db.prepare('SELECT level FROM user_privacy WHERE category = ?').get(c)?.level;
   const patch = (body) => call(t, who, '/api/me/privacy', { method: 'PATCH', body });
-  for (const others of [{}, { battles: 'private' }]) {
-    assert.equal((await patch({ stats: 'private', battles: 'friends' })).status, 200);
+  for (const others of [{}, { games: 'private' }]) {
+    assert.equal((await patch({ stats: 'private', games: 'friends' })).status, 200);
     // The other tab commits between the read of the levels and the write.
     const { DB } = t.env;
     t.env.DB = { ...DB, prepare: (sql) => DB.prepare(sql), batch: (list) => {
@@ -562,13 +562,13 @@ test('parallel repeats of closing categories and of a pause leave one audit row 
   const who = await seed(t, 'a');
   await t.env.DB.batch(userStore(t.env).linkGame(who.userId, { provider: 'wg', region: 'eu', accountId: 701, nickname: 'P701' }));
   const patch = (body) => call(t, who, '/api/me/privacy', { method: 'PATCH', body });
-  assert.equal((await patch({ stats: 'friends', battles: 'friends' })).status, 200);
+  assert.equal((await patch({ stats: 'friends', games: 'friends' })).status, 200);
   t.db.prepare('DELETE FROM audit_logs').run();
-  assert.ok((await Promise.all(Array.from({ length: 20 }, () => patch({ stats: 'private', battles: 'private' })))).every((r) => r.status === 200));
+  assert.ok((await Promise.all(Array.from({ length: 20 }, () => patch({ stats: 'private', games: 'private' })))).every((r) => r.status === 200));
   assert.ok((await Promise.all(Array.from({ length: 20 }, () => call(t, who, '/api/auth/games/pause', { method: 'POST', body: { region: 'eu', account_id: 701 } }))))
     .every((r) => r.status === 200));
   assert.deepEqual(audits(t, "outcome='ok'").map((r) => r.action), ['privacy_update', 'game_pause']);
-  assert.equal(t.db.prepare("SELECT count(*) n FROM user_privacy WHERE level='private' AND category IN ('stats','battles')").get().n, 2);
+  assert.equal(t.db.prepare("SELECT count(*) n FROM user_privacy WHERE level='private' AND category IN ('stats','games')").get().n, 2);
 });
 
 test('parallel sign-outs write one audit row', async () => {

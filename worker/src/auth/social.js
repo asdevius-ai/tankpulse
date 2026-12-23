@@ -3,7 +3,7 @@ import { AuthError, hex, now, reply } from './common.js';
 import { ipHash, limit } from './guard.js';
 import { body } from './request.js';
 
-const PUBLIC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const PUBLIC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fail = (code, status = 400) => { throw new AuthError(code, status); };
 
 async function json(req, keys) {
@@ -24,10 +24,10 @@ async function otherId(env, s, value) {
   return id;
 }
 
-const CARD_FIELDS = 'u.public_id, p.display_name, p.avatar_kind, p.avatar_id';
-const PROFILE_JOIN = 'LEFT JOIN user_profiles p ON p.user_id = u.id';
+export const CARD_FIELDS = 'u.public_id, p.display_name, p.avatar_kind, p.avatar_id';
+export const PROFILE_JOIN = 'LEFT JOIN user_profiles p ON p.user_id = u.id';
 
-function card(row) {
+export function card(row) {
   return {
     public_id: row.public_id,
     name: row.display_name,
@@ -39,13 +39,13 @@ function card(row) {
 
 // Only the viewer's own block can appear in relation. A reverse block removes active edges
 // in the insertion transaction, so discovery queries never need to look up that block.
-const RELATION = `CASE WHEN u.id = ?1 THEN 'self'
+export const RELATION = `CASE WHEN u.id = ?1 THEN 'self'
   WHEN b.blocker_id IS NOT NULL THEN 'blocked'
   WHEN f.status = 'accepted' THEN 'friend'
   WHEN f.status = 'pending' AND f.requested_by = ?1 THEN 'outgoing'
   WHEN f.status = 'pending' THEN 'incoming'
   ELSE 'none' END`;
-const RELATION_JOINS = `LEFT JOIN user_blocks b ON b.blocker_id = ?1 AND b.blocked_id = u.id
+export const RELATION_JOINS = `LEFT JOIN user_blocks b ON b.blocker_id = ?1 AND b.blocked_id = u.id
   LEFT JOIN friendships f ON f.user_lo = min(?1, u.id) AND f.user_hi = max(?1, u.id)`;
 
 async function lookup(req, env, s) {

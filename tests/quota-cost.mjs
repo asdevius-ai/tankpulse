@@ -258,7 +258,7 @@ try {
       (i) => send(main, i % 2 ? 'DELETE' : 'PUT', me + 'blocks/' + other.publicId, i % 2 ? undefined : {}, '198.51.100.20'),
       at(me + 'friend-requests', { to: near[400].publicId }), at(me + 'profile', (i) => ({ bio: 'b' + i }), 'PATCH'),
       (i) => send(main, 'POST', '/api/auth/games/' + (i % 2 ? 'resume' : 'pause'), { region: 'eu', account_id: GAME }, '198.51.100.20'),
-      at(me + 'privacy', (i) => Object.fromEntries(['profile', 'games', 'stats', 'battles', 'battle_details', 'friends', 'achievements'].map((c) => [c, i % 2 ? 'private' : 'friends'])), 'PATCH'),
+      at(me + 'privacy', (i) => Object.fromEntries(['profile', 'games', 'stats', 'friends'].map((c) => [c, i % 2 ? 'private' : 'friends'])), 'PATCH'),
       at(me + 'people/search?q=nobody', undefined, 'GET'), at(me + 'social/friend-code/rotate', {}),
       at('/api/auth/password/change', { current: KEY, key: KEY }), at('/api/auth/reauth/password', { identity_id: identity, key: KEY }),
       at('/api/auth/password/change', { current: 'A'.repeat(43), key: KEY }), at('/api/auth/reauth/password', { identity_id: identity, key: 'A'.repeat(43) }),

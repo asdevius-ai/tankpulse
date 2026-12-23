@@ -15,6 +15,8 @@ import { gameRows, shapeGames } from './games.js';
 import { VISIBLE_PENDING } from '../mod.js';
 import { SUM_COLS, lastNSql, periodSql, totals, visibleBattles, visibleRecords } from '../stats.js';
 import { initialsOf, profileName, searchKey } from '../social-policy.js';
+import { FRIEND_CATEGORIES } from '../access.js';
+import { friendPage, friendsRating } from './compare.js';
 import { socialHandler } from './social.js';
 
 export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me/');
@@ -26,15 +28,14 @@ const MAX_DAILY_CELLS = 2500;
 const BIO_MAX = 280;
 const AVATARS = 16;
 
-// Levels a category may take in Phase 05: there is no public read route and no friends graph
-// yet, so Public is refused (it needs the explicit consent flow of Phase 06-07), and the
-// leaderboard stays off until its own opt-in exists.
 export const CATEGORIES = ['profile', 'games', 'stats', 'battles', 'battle_details', 'friends', 'achievements', 'leaderboard'];
 export const DEFAULT_LEVELS = {
   profile: 'private', games: 'private', stats: 'private', battles: 'private', battle_details: 'private',
   friends: 'private', achievements: 'private', leaderboard: 'private',
 };
-const ALLOWED_LEVELS = Object.fromEntries(CATEGORIES.map((c) => [c, c === 'leaderboard' ? ['private'] : ['private', 'friends']]));
+// Only what friends can read already may be opened to them: a level chosen before that would open
+// the category later without a new decision. There is no public route, so Public is refused.
+const ALLOWED_LEVELS = Object.fromEntries(CATEGORIES.map((c) => [c, FRIEND_CATEGORIES.includes(c) ? ['private', 'friends'] : ['private']]));
 
 // --- parameters -------------------------------------------------------------------------
 function intParam(url, name, { min, max, fallback }) {
@@ -420,6 +421,7 @@ const GET = {
   '/api/me/battles': getBattles,
   '/api/me/battles/tanks': getBattleTanks,
   '/api/me/privacy': getPrivacy,
+  '/api/me/ratings/friends': friendsRating,
 };
 const PATCH = {
   '/api/me/profile': patchProfile,
@@ -441,7 +443,8 @@ export async function meRoute(req, env, url) {
   try {
     const detail = /^\/api\/me\/battles\/(\d{1,20})$/.exec(path);
     const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
-    const social = socialHandler(req.method, path);
+    const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)$/.exec(path);
+    const social = friend ? { handler: friendPage, id: friend[1] } : socialHandler(req.method, path);
     const handler = social?.handler || (routes && routes[path]);
     if (!handler && !detail) {
       const status = social?.status ?? (routes ? 404 : 405);
