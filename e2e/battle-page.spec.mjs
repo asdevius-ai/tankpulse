@@ -120,10 +120,11 @@ test('battle page: hostile player data stays inert in names, links and attribute
   const { errors } = await open(page, calls);
   await expect(page.locator('#bd-t2')).toContainText('<img src=x onerror="window.__xss=1">');
   await expect(page.locator('#bd-t2 img[src="x"]')).toHaveCount(0);
-  // The hostile id is one attribute value, not a second attribute.
-  const links = await page.locator('#bd-t2 a.cell-player').evaluateAll((as) => as.map((a) => ({ href: a.getAttribute('href'), attrs: a.getAttributeNames() })));
-  const evil = links.find((l) => l.href.includes('onmouseover'));
-  expect(evil.attrs.sort()).toEqual(['class', 'href', 'title']);
+  // An id that is not a number is no id: the name stays, without a link and without WN8.
+  const links = await page.locator('#bd-t2 a.cell-player').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+  expect(links).toEqual(['#/overall/3', '#/overall/4', '#/overall/5']);
+  await expect(page.locator('#bd-t2 [onmouseover]')).toHaveCount(0);
+  expect(calls.wg.sort()).toEqual(['2', '3', '4', '5']);
   expect(await page.evaluate(() => window.__xss)).toBeUndefined();
   expect(errors).toEqual([]);
 });
