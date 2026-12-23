@@ -2,7 +2,7 @@
 
 ## Поточна сесія
 
-Claude Code (Opus) · Підготовка до production після Phase 06, не Phase 07 · IN_REVIEW · codex/tankpulse-foundation · база 11c5c31, код 0068bea, 85a8dd4, 44fd135, ee09583, 7b1dbcd.
+Claude Code (Opus) · Підготовка до production після Phase 06, не Phase 07 · COMPLETED на рівні розробки · codex/tankpulse-foundation · база 11c5c31, код 0068bea, 85a8dd4, 44fd135, ee09583, 7b1dbcd.
 
 Мета. Безкоштовна частина умов перед production за рішенням власника від 2026-12-22 («давай зараз зробимо все що можна безкоштовно»). Phase 06 лишається COMPLETED, Phase 07 — PLANNED.
 
@@ -18,7 +18,9 @@ Claude Code (Opus) · Підготовка до production після Phase 06, 
 
 Рішення власника перед production. Прийняти ці ризики, підключити домен чи платний план. Запускати без пошти чи чекати на домен. Для production потрібен binding `RATE_LIMITER` з власним `namespace_id`.
 
-Наступна дія — рев'ю цієї роботи. Phase 07 лише за новою командою.
+Незалежне рев'ю 2026-12-23 пройдено на `afbccf7`, відкритих зауважень до коду немає. Повторено Node, гонки, Playwright і сканер, перевірено staging (версія, дані, закритий доступ без ключа), production Worker не змінювався.
+
+Наступна дія — чекати команди власника. Phase 07 лише за новою командою.
 
 ## Phase 06 — закрито
 
