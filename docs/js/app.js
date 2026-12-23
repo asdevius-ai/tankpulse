@@ -1,11 +1,11 @@
-import { CONFIG } from './config.js?v=mxwjwtwe';
-import { rollingWn8, summarize } from './wn8.js?v=mxwjwtwe';
+import { CONFIG } from './config.js?v=my0d1s3u';
+import { rollingWn8, summarize } from './wn8.js?v=my0d1s3u';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=mxwjwtwe';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=mxwjwtwe';
-import { viewBattle } from './battle.js?v=mxwjwtwe';
+} from './ui.js?v=my0d1s3u';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my0d1s3u';
+import { viewBattle } from './battle.js?v=my0d1s3u';
 
 const app = document.getElementById('app');
 const state = {
@@ -590,7 +590,7 @@ function resultHtml(r) {
 }
 
 // Battles the client mod sent (source 'mod') open their full results on click.
-const battleHref = (acc, r) => (acc && r.source === 'mod' && r.arena_unique_id ? `#/battle/${acc}/${r.arena_unique_id}` : null);
+const battleHref = (acc, r) => (acc && r.source === 'mod' && /^\d{1,20}$/.test(r.arena_unique_id) ? `#/battle/${acc}/${r.arena_unique_id}` : null);
 
 function historyList(el, records, more, onDay, acc) {
   let shown = 50;
