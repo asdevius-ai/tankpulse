@@ -423,7 +423,7 @@ test('BattleSync: linked accounts need a live token of their owner, legacy accou
   assert.deepEqual(await battle(env, battleBody(A, 9)), untracked);
   // A tracked account that was never linked keeps the token-less behaviour of production.
   w.add(1, 4);
-  const legacy = await battle(env, battleBody(1, 10, NOW - 50, { tank_id: 5 }));
+  const legacy = await battle(env, battleBody(1, 10, NOW - 50, { tank_id: 17 }));
   assert.equal(legacy.status, 200);
   assert.equal(legacy.body.duplicate, false);
 });
@@ -456,7 +456,7 @@ test('BattleSync token checks are skipped entirely with the user core off', asyn
   const DB = makeD1();
   DB.raw.exec(fixture);
   const env = { DB };
-  const res = await battle(env, battleBody(1, 77, NOW - 50, { tank_id: 5 }), 'bs1_' + 'x'.repeat(43));
+  const res = await battle(env, battleBody(1, 77, NOW - 50, { tank_id: 17 }), 'bs1_' + 'x'.repeat(43));
   assert.equal(res.status, 200);
 });
 

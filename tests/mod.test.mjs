@@ -2,6 +2,7 @@
 // database with the Worker's own schema and SQL.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
 import { makeD1, migrations } from './d1-sqlite.mjs';
 import { readFileSync } from 'node:fs';
 import { handleRequest } from '../worker/src/api.js';
@@ -85,18 +86,26 @@ async function call(env, method, path, { body, headers = {} } = {}) {
 }
 
 
+// What the mod sends as detail: zlib JSON {normalized, raw}, here only the parts the server reads.
+const zip = (v) => deflateSync(Buffer.from(typeof v === 'string' ? v : JSON.stringify(v))).toString('base64');
+const normalizedOf = (key, s) => ({
+  key,
+  battle: { start_time: s.ts - 300, duration: 300, bonus_type: s.bonus_type, result: s.wins ? 'win' : s.losses ? 'loss' : 'draw', team: 1 },
+  tank: { tank_id: s.tank_id },
+  me: { damage_dealt: s.damage, spotted: s.spotted, frags: s.frags, dropped_capture_points: s.def, survived: s.survived === 1 },
+  economy: { xp_subtotal: s.xp },
+  players: [{ vehicle_id: 1, account_id: key.account_id, name: 'Me' }],
+  targets: [],
+  timeline: { meta: {}, events: [], tracks: {} },
+});
+
 let arenaSeq = 2_347_748_951_083_979_000n;
 function battle(stats, { tank = 7281, end = T0, bonus = 1, acc = ACC } = {}) {
   arenaSeq += 1n;
   const s = { wins: 0, losses: 1, damage: 0, spotted: 0, frags: 0, def: 0, survived: 0, xp: 0, ...stats };
-  return {
-    schema: 1,
-    mod: '0.2.0',
-    key: { arena_unique_id: String(arenaSeq), account_id: acc },
-    summary: { tank_id: tank, ts: end, bonus_type: bonus, ...s },
-    detail: Buffer.from('compressed detail').toString('base64'),
-    stats: s,
-  };
+  const key = { arena_unique_id: String(arenaSeq), account_id: acc };
+  const summary = { tank_id: tank, ts: end, bonus_type: bonus, ...s };
+  return { schema: 1, mod: '0.2.0', key, summary, detail: zip({ normalized: normalizedOf(key, summary), raw: {} }), stats: s };
 }
 
 const send = (env, b) => call(env, 'POST', '/battle', { body: { ...b, stats: undefined } });
@@ -204,12 +213,13 @@ test('stats that do not match leave the mod battle out of the stats', async () =
 
 test('a non-random battle is stored but never touches records', async () => {
   const { env, DB } = await setup();
-  const r = await send(env, battle({ damage: 500 }, { bonus: 2 }));
+  const b = battle({ damage: 500 }, { bonus: 2 });
+  const r = await send(env, b);
   assert.equal(r.status, 200);
   assert.equal(r.body.recorded, false);
   assert.equal(records(DB).length, 0);
   const mb = rows(DB, 'SELECT bonus_type, length(detail) AS n FROM mod_battles');
-  assert.deepEqual(mb, [{ bonus_type: 2, n: 17 }]);
+  assert.deepEqual(mb, [{ bonus_type: 2, n: Buffer.from(b.detail, 'base64').length }]);
 });
 
 test('no tokens: only tracked players, recent battles, sane bodies, limited rate', async () => {
@@ -284,10 +294,10 @@ test('a player the poller has not seen play yet still gets unverified battles sh
 
 test('the site can read back the full results of a mod battle, and only those', async () => {
   const { env, state } = await setup();
-  const { deflateSync } = await import('node:zlib');
-  const full = { normalized: { battle: { map: { display: 'Малинівка' } }, me: { damage_dealt: 3187 } }, raw: { personal: {} } };
   const b = battle({ damage: 3187, xp: 501 });
-  b.detail = deflateSync(Buffer.from(JSON.stringify(full))).toString('base64'); // what the mod sends: zlib, as Python's zlib.compress
+  const full = { normalized: normalizedOf(b.key, b.summary), raw: { personal: {} } };
+  full.normalized.battle.map = { display: 'Малинівка' };
+  b.detail = zip(full); // what the mod sends: zlib, as Python's zlib.compress
   state.play(ACC, 7281, b.stats, T0);
   await poll(env, T0 + 60);
   await send(env, b);
@@ -310,4 +320,100 @@ test('the site can read back the full results of a mod battle, and only those', 
   assert.equal((await get(`account_id=${ACC}&arena=123`)).status, 404);
   assert.equal((await get(`account_id=${ACC}&arena=1;drop`)).status, 400);
   assert.equal((await get(`arena=${b.key.arena_unique_id}`)).status, 400);
+});
+
+// --- what the server refuses -----------------------------------------------------------------
+
+test('numbers no battle can have are refused, high but possible ones are not', async () => {
+  const { env, DB } = await setup();
+  const refused = [
+    [{ damage: 999_999_999_999 }], [{ damage: 100_001 }], [{ frags: 61 }], [{ spotted: 61 }], [{ def: 10_001 }], [{ xp: 100_001 }],
+    [{}, { tank: 123_456_789 }], [{}, { tank: 0 }], [{}, { tank: 7282 }], [{}, { tank: 2 ** 24 + 1 }],
+    [{ damage: 100_000_001 }, { bonus: 2 }], [{ xp: 10_000_001 }, { bonus: 2 }], [{}, { bonus: 100_001 }], [{}, { bonus: 2, tank: 5 }],
+    [{ damage: 1.5 }], [{ damage: -1 }], [{ damage: '5' }], [{ damage: null }], [{ damage: [5] }],
+  ];
+  for (const [stats, opts] of refused) assert.equal((await send(env, battle(stats, opts))).status, 400, JSON.stringify([stats, opts]));
+  assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 0);
+  assert.equal(records(DB).length, 0);
+  const accepted = [
+    [{ damage: 45_000, frags: 15, spotted: 15, def: 500, xp: 15_000 }],
+    [{}, { tank: 2 ** 20 + 1 }], // a vehicle no list knows yet
+    [{ losses: 0 }], // a draw
+    [{ damage: 3_000_000, frags: 200, spotted: 90 }, { bonus: 40 }], // an event mode
+    [{}, { bonus: 2, tank: 0 }], // no vehicle of the player in the results
+    [{ damage: 0 }],
+  ];
+  for (const [stats, opts] of accepted) assert.equal((await send(env, battle(stats, opts))).status, 200, JSON.stringify([stats, opts]));
+  // Without details, as the API always allowed.
+  assert.equal((await send(env, { ...battle({ damage: 7 }), detail: undefined })).status, 200);
+});
+
+test('details that are not this battle are refused', async () => {
+  const { env, DB } = await setup();
+  const status = async (change, stats = { damage: 1000 }) => {
+    const b = battle(stats);
+    const n = normalizedOf(b.key, b.summary);
+    b.detail = change(n, b) ?? zip({ normalized: n, raw: {} });
+    return (await send(env, b)).status;
+  };
+  const refused = {
+    'not zlib': () => Buffer.from('plain text').toString('base64'),
+    empty: () => '',
+    'cut off': (n) => Buffer.from(zip({ normalized: n }), 'base64').subarray(0, -20).toString('base64'),
+    'not JSON': () => zip('<html>'),
+    'JSON of another kind': () => zip('null'),
+    'no normalized part': () => zip({ raw: {} }),
+    'normalized is a list': () => zip({ normalized: [] }),
+    'no key': (n) => void delete n.key,
+    'another arena': (n) => void (n.key = { ...n.key, arena_unique_id: '1' }),
+    'another player': (n) => void (n.key = { ...n.key, account_id: OTHER }),
+    'unknown result': (n) => void (n.battle.result = '<b>won</b>'),
+    'result is a list': (n) => void (n.battle.result = ['loss']),
+    'another result': (n) => void (n.battle.result = 'win'),
+    'another damage': (n) => void (n.me.damage_dealt = 1001),
+    'another tank': (n) => void (n.tank.tank_id = 1),
+    'another time': (n) => void (n.battle.duration += 1),
+    'another xp': (n) => void (n.economy = null),
+    'me is a string': (n) => void (n.me = 'x'),
+    'players is an object': (n) => void (n.players = {}),
+    'a player is a string': (n) => void (n.players = ['x']),
+    'targets is a string': (n) => void (n.targets = 'x'),
+    'timeline is a list': (n) => void (n.timeline = []),
+    'events is an object': (n) => void (n.timeline.events = {}),
+    'tracks is a list': (n) => void (n.timeline.tracks = []),
+  };
+  for (const [name, change] of Object.entries(refused)) assert.equal(await status(change, { damage: 1000, xp: 10 }), 400, name);
+  assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 0);
+
+  // What the mod does send: no winner known, no recording, new fields and names, numbers it rounds.
+  const accepted = {
+    'no winner': [(n) => void (n.battle.result = null), { losses: 0 }],
+    'no timeline': [(n) => void ((n.timeline = null), (n.timeline_missing = true))],
+    'no economy': [(n) => void (n.economy = {})],
+    'missing numbers': [(n) => void ((n.me.damage_dealt = null), delete n.me.spotted), {}],
+    'new fields': [(n) => void ((n.battle.weather = { rain: [1] }), (n.players[0].tank = { class: 'hoverTank' }))],
+    'a fraction': [(n) => void (n.me.damage_dealt = 1000.7)],
+  };
+  for (const [name, [change, stats]] of Object.entries(accepted)) assert.equal(await status(change, stats), 200, name);
+});
+
+test('details that inflate to a huge size are refused without inflating them all', async () => {
+  const { env, DB } = await setup();
+  const b = battle({ damage: 10 });
+  const n = normalizedOf(b.key, b.summary);
+  b.detail = zip(JSON.stringify({ normalized: n }) + ' '.repeat(120_000_000));
+  assert.ok(b.detail.length < 200_000);
+  assert.equal((await send(env, b)).status, 400);
+  assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 0);
+  // Several times a real battle (about 200 KB) is fine.
+  b.detail = zip({ normalized: n, raw: { x: Array.from({ length: 150_000 }, (_, i) => i % 977) } });
+  assert.equal((await send(env, b)).status, 200);
+});
+
+test('untracked players and the rate limit are answered before the details are read', async () => {
+  const { env } = await setup();
+  const junk = Buffer.from('junk').toString('base64');
+  assert.equal((await send(env, { ...battle({}, { acc: 777 }), detail: junk })).status, 403);
+  for (let i = 0; i < LIMIT_HOUR; i++) await send(env, battle({}, { bonus: 2 }));
+  assert.equal((await send(env, { ...battle({}), detail: junk })).status, 429);
 });
