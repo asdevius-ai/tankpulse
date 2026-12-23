@@ -1,0 +1,75 @@
+// Phase 07.2: what one person opens in the settings form is what a friend's session can read, and
+// nothing after it is closed. The pages of a friend come later, so the friend asks the API.
+import { test, expect } from './fixtures.mjs';
+import { addRecord, apiGet, apiSend } from './support/helpers.mjs';
+
+const ROWS = { Профіль: true, 'Ігрові акаунти': true, Статистика: true, 'Історія боїв': false, 'Деталі боїв': false, Друзі: true, Досягнення: false, Рейтинги: false };
+
+test('the settings form opens four categories to a friend and closes them again', async ({ app, seed, open }) => {
+  const bob = await seed({ google: 'g-access-bob', games: [985] });
+  const alice = await open(await seed({ google: 'g-access-alice' }));
+  const stranger = await open(await seed({ google: 'g-access-stranger' }));
+  const { page } = await open(bob);
+  addRecord(app, 985);
+  const aliceId = (await apiSend(alice.page, 'POST', '/api/me/people/lookup', { code: (await apiGet(alice.page, '/api/me/social/settings')).body.friend_code })).body.person.public_id;
+  expect((await apiSend(alice.page, 'PATCH', '/api/me/profile', { display_name: 'Alice' })).status).toBe(200);
+  expect((await apiSend(page, 'PATCH', '/api/me/profile', { display_name: 'Bob', bio: 'Synthetic bio' })).status).toBe(200);
+  expect((await apiSend(alice.page, 'POST', '/api/me/friend-requests', { to: bob.publicId })).status).toBe(201);
+  expect((await apiSend(page, 'POST', `/api/me/friend-requests/${aliceId}/accept`, {})).status).toBe(200);
+  const seen = async () => {
+    const { status, body } = await apiGet(alice.page, '/api/me/social/friends/' + bob.publicId);
+    expect(status).toBe(200);
+    return [body.bio, body.games && body.games[0].name, body.stats && body.stats.d30.battles, body.friends];
+  };
+  const inRating = async () => (await apiGet(alice.page, '/api/me/ratings/friends')).body.rows.map((r) => r.person.name);
+  expect(await seen()).toEqual([null, null, null, null]);
+  expect(await inRating()).toEqual(['Alice']);
+
+  await page.goto('/#/me/settings');
+  const form = page.locator('[data-privacy]');
+  const choice = (name) => form.getByRole('radiogroup', { name, exact: true });
+  for (const [name, friends] of Object.entries(ROWS)) {
+    await expect(choice(name).getByLabel('Лише я')).toBeChecked();
+    await expect(choice(name).getByRole('radio')).toHaveCount(friends ? 2 : 1);
+  }
+  const save = async () => {
+    await form.getByRole('button', { name: 'Зберегти приватність' }).click();
+    await expect(form.getByRole('status')).toHaveText('Зміни збережено.');
+  };
+  for (const [name, friends] of Object.entries(ROWS)) if (friends) await choice(name).getByLabel('Друзі').check();
+  await save();
+  // Bob's only friend is Alice, who is not shown to herself: an empty list looks like a closed one.
+  expect(await seen()).toEqual(['Synthetic bio', 'P985', 1, null]);
+  expect(await inRating()).toEqual(['Alice', 'Bob']);
+  expect((await apiGet(stranger.page, '/api/me/social/friends/' + bob.publicId)).status).toBe(404);
+  expect((await apiGet((await open()).page, '/api/me/social/friends/' + bob.publicId)).status).toBe(401);
+
+  // A tab left open does not open again what another one closed: only the changed row is sent.
+  const other = await page.context().newPage();
+  await other.goto('/#/me/settings');
+  const row = (name) => other.locator('[data-privacy]').getByRole('radiogroup', { name, exact: true });
+  await expect(row('Статистика').getByLabel('Друзі')).toBeChecked();
+  expect((await apiSend(page, 'PATCH', '/api/me/privacy', { stats: 'private' })).status).toBe(200);
+  await row('Профіль').getByLabel('Лише я').check();
+  await other.getByRole('button', { name: 'Зберегти приватність' }).click();
+  await expect(other.locator('[data-privacy]').getByRole('status')).toHaveText('Зміни збережено.');
+  await expect(row('Статистика').getByLabel('Лише я')).toBeChecked();
+  expect(await seen()).toEqual([null, 'P985', null, null]);
+  // Saving without a change sends nothing and shows what is true now.
+  expect((await apiSend(page, 'PATCH', '/api/me/privacy', { stats: 'friends', profile: 'friends' })).status).toBe(200);
+  await other.getByRole('button', { name: 'Зберегти приватність' }).click();
+  await expect(other.locator('[data-privacy]').getByRole('status')).toHaveText('Змін немає.');
+  await expect(row('Статистика').getByLabel('Друзі')).toBeChecked();
+  expect(await seen()).toEqual(['Synthetic bio', 'P985', 1, null]);
+  await other.close();
+
+  await page.reload();
+  for (const [name, friends] of Object.entries(ROWS)) await expect(choice(name).getByLabel(friends ? 'Друзі' : 'Лише я')).toBeChecked();
+  await choice('Статистика').getByLabel('Лише я').check();
+  await choice('Профіль').getByLabel('Лише я').check();
+  await save();
+  expect(await seen()).toEqual([null, 'P985', null, null]);
+  expect(await inRating()).toEqual(['Alice']);
+  expect((await apiSend(page, 'DELETE', '/api/me/friends/' + aliceId)).status).toBe(204);
+  expect((await apiGet(alice.page, '/api/me/social/friends/' + bob.publicId)).status).toBe(404);
+});

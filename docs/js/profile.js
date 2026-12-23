@@ -1,12 +1,12 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my0euxc7';
-import { CONFIG } from './config.js?v=my0euxc7';
-import { viewFriends } from './friends.js?v=my0euxc7';
-import { rollingWn8, summarize } from './wn8.js?v=my0euxc7';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my0h158m';
+import { CONFIG } from './config.js?v=my0h158m';
+import { viewFriends } from './friends.js?v=my0h158m';
+import { rollingWn8, summarize } from './wn8.js?v=my0h158m';
 import {
   accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my0euxc7';
+} from './ui.js?v=my0h158m';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -462,7 +462,7 @@ async function settings(panel, root, signal) {
         <small>${esc((PRIVACY[category] || ['', ''])[1])}</small></div>
         <div class="me-seg" role="radiogroup" aria-label="${esc((PRIVACY[category] || [category])[0])}">${allowed.map((value) =>
     `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === level ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('')}</div></div>`).join('')}</div>
-      <p class="me-note">${icon('lock')}<span>Зараз ці розділи бачите лише ви: перегляду чужих профілів ще немає. Рівень «Друзі» зберігається й почне діяти, коли друзі зможуть відкривати профіль. «Публічно» поки недоступне, рейтинги лишаються приватними. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
+      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: ці дані стають доступні вашим друзям, хоча сторінки друга на сайті ще немає. Хто відкрив список друзів, того видно й у списках його друзів. Решту розділів бачите лише ви. «Публічно» й загальний рейтинг поки недоступні. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
   reveal(panel);
   panel.querySelectorAll('[data-count]').forEach((counter) => {
@@ -471,6 +471,14 @@ async function settings(panel, root, signal) {
     input.addEventListener('input', update);
     update();
   });
+  // What the server said last. Only rows that differ from it are sent: a tab left open must not open
+  // again what another one has closed meanwhile.
+  let levels;
+  const showLevels = (list) => {
+    levels = Object.fromEntries(list.map(({ category, level }) => [category, level]));
+    for (const input of panel.querySelectorAll('[data-privacy] input')) input.checked = levels[input.name] === input.value;
+  };
+  showLevels(categories);
   for (const form of panel.querySelectorAll('form')) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -487,8 +495,15 @@ async function settings(panel, root, signal) {
           const id = Number(data.avatar);
           data.avatar = id ? { kind: 'builtin', id } : { kind: 'initials' };
         }
-        const updated = await save(editing ? 'profile' : 'privacy', data);
-        if (editing && panel.isConnected) {
+        if (!editing) {
+          const changed = Object.entries(data).filter(([category, level]) => levels[category] !== level);
+          const answer = changed.length ? await save('privacy', Object.fromEntries(changed)) : await api('privacy', null, signal);
+          showLevels(answer.categories);
+          status.textContent = changed.length ? 'Зміни збережено.' : 'Змін немає.';
+          return;
+        }
+        const updated = await save('profile', data);
+        if (panel.isConnected) {
           root.ctx.profile = updated.profile;
           drawStrip(root);
         }
