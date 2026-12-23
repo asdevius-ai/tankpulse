@@ -83,10 +83,10 @@ test('missing parts are fine, long lists are cut', () => {
   n.timeline.events = Array.from({ length: 50_000 }, () => ({ e: 'shot', rt: 1 }));
   n.timeline.tracks['11'] = Array.from({ length: 50_000 }, (_, i) => [i, 1, 1]);
   const out = cleanBattle(n);
-  assert.equal(out.players.length, 100);
-  assert.equal(new Set(out.players.map((p) => p.vehicle_id)).size, 100, 'rows without an id stay apart');
-  assert.equal(out.timeline.events.length, 10_000);
-  assert.equal(out.timeline.tracks['11'].length, 2_000);
+  assert.equal(out.players.length, 600);
+  assert.equal(new Set(out.players.map((p) => p.vehicle_id)).size, 600, 'rows without an id stay apart');
+  assert.equal(out.timeline.events.length, 20_000);
+  assert.equal(out.timeline.tracks['11'].length, 3_000);
 });
 
 test('stored bytes: damaged ones and huge ones are refused', async () => {

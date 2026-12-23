@@ -2,6 +2,7 @@
 // in node:sqlite. WG is a local double: these tests do not prove the real WG API works.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
 import { makeD1, migrations } from './d1-sqlite.mjs';
 import worker from '../worker/src/index.js';
 import { poll } from '../worker/src/poll.js';
@@ -450,6 +451,39 @@ test('a token deleted by unlink never comes back when the same game is linked ag
   const fresh = await newToken(t, A);
   assert.equal((await battle(t.env, battleBody(A, 31), fresh)).status, 200);
   assert.equal(count(t, 'SELECT count(*) n FROM mod_battles WHERE account_id=?', A), 1);
+});
+
+test('BattleSync: details are checked for token posts too, after every answer about the account', async () => {
+  const t = await setup();
+  const w = world(t);
+  w.add(A);
+  w.add(B);
+  assert.equal(await wgAs(t, A), 'registered');
+  assert.equal(await wgAs(t, B, 'link'), 'linked');
+  const token = await newToken(t, A);
+  const foreign = await newToken(t, B);
+  const junk = (acc, arena, ts) => ({ ...battleBody(acc, arena, ts), detail: Buffer.from('junk').toString('base64') });
+  // Without a live token of this account the answers are the same as for any other battle.
+  assert.deepEqual(await battle(t.env, junk(A, 40)), await battle(t.env, junk(4242, 40)));
+  assert.equal((await battle(t.env, junk(A, 40))).status, 403);
+  assert.equal((await battle(t.env, junk(A, 40), foreign)).status, 401);
+  assert.equal((await battle(t.env, junk(A, 40), token)).status, 503); // before the baseline
+  await w.poll(NOW - 600);
+  assert.equal((await battle(t.env, junk(A, 41, NOW - 900), token)).body.ignored, 'before_tracking');
+  assert.equal((await battle(t.env, junk(A, 41), token)).status, 400);
+  assert.equal((await act(t, 'pause', key(A))).status, 200);
+  assert.equal((await battle(t.env, junk(A, 41), token)).body.ignored, 'paused');
+  assert.equal((await act(t, 'resume', key(A))).status, 200);
+  await w.poll(NOW - 100);
+  assert.equal(count(t, 'SELECT count(*) n FROM mod_battles WHERE account_id=?', A), 0);
+  // The same battle with its own details is stored.
+  const body = battleBody(A, 41);
+  const s = body.summary;
+  const normalized = { key: body.key, battle: { start_time: s.ts - 300, duration: 300, bonus_type: 1, result: 'win' }, tank: { tank_id: s.tank_id },
+    me: { damage_dealt: s.damage, survived: false }, economy: { xp_subtotal: s.xp } };
+  body.detail = deflateSync(JSON.stringify({ normalized, raw: {} })).toString('base64');
+  const ok = await battle(t.env, body, token);
+  assert.deepEqual([ok.status, ok.body.recorded], [200, true]);
 });
 
 test('BattleSync token checks are skipped entirely with the user core off', async () => {

@@ -7,6 +7,7 @@ import { makeD1, migrations } from './d1-sqlite.mjs';
 import { readFileSync } from 'node:fs';
 import { handleRequest } from '../worker/src/api.js';
 import { poll } from '../worker/src/poll.js';
+import { CHECKED_UP_TO } from '../worker/src/detail.js';
 import { LIMIT_HOUR, MAX_AGE, UNMATCHED_AFTER, matchPending } from '../worker/src/mod.js';
 
 const ACC = 594820217;
@@ -328,7 +329,7 @@ test('numbers no battle can have are refused, high but possible ones are not', a
   const { env, DB } = await setup();
   const refused = [
     [{ damage: 999_999_999_999 }], [{ damage: 100_001 }], [{ frags: 61 }], [{ spotted: 61 }], [{ def: 10_001 }], [{ xp: 100_001 }],
-    [{}, { tank: 123_456_789 }], [{}, { tank: 0 }], [{}, { tank: 7282 }], [{}, { tank: 2 ** 24 + 1 }],
+    [{}, { tank: 123_456_789 }], [{}, { tank: 7282 }], [{}, { tank: 2 ** 24 + 1 }],
     [{ damage: 100_000_001 }, { bonus: 2 }], [{ xp: 10_000_001 }, { bonus: 2 }], [{}, { bonus: 100_001 }], [{}, { bonus: 2, tank: 5 }],
     [{ damage: 1.5 }], [{ damage: -1 }], [{ damage: '5' }], [{ damage: null }], [{ damage: [5] }],
   ];
@@ -340,7 +341,7 @@ test('numbers no battle can have are refused, high but possible ones are not', a
     [{}, { tank: 2 ** 20 + 1 }], // a vehicle no list knows yet
     [{ losses: 0 }], // a draw
     [{ damage: 3_000_000, frags: 200, spotted: 90 }, { bonus: 40 }], // an event mode
-    [{}, { bonus: 2, tank: 0 }], // no vehicle of the player in the results
+    [{}, { tank: 0 }], // no vehicle of the player in the results
     [{ damage: 0 }],
   ];
   for (const [stats, opts] of accepted) assert.equal((await send(env, battle(stats, opts))).status, 200, JSON.stringify([stats, opts]));
@@ -368,6 +369,8 @@ test('details that are not this battle are refused', async () => {
     'another arena': (n) => void (n.key = { ...n.key, arena_unique_id: '1' }),
     'another player': (n) => void (n.key = { ...n.key, account_id: OTHER }),
     'unknown result': (n) => void (n.battle.result = '<b>won</b>'),
+    'tank is a list': (n) => void (n.tank = [n.tank]),
+    'economy is a list': (n) => void (n.economy = [n.economy]),
     'result is a list': (n) => void (n.battle.result = ['loss']),
     'another result': (n) => void (n.battle.result = 'win'),
     'another damage': (n) => void (n.me.damage_dealt = 1001),
@@ -383,6 +386,8 @@ test('details that are not this battle are refused', async () => {
     'tracks is a list': (n) => void (n.timeline.tracks = []),
   };
   for (const [name, change] of Object.entries(refused)) assert.equal(await status(change, { damage: 1000, xp: 10 }), 400, name);
+  // The result itself, when the summary (a draw) has nothing against it.
+  for (const v of ['<b>won</b>', ['draw'], 0]) assert.equal(await status((n) => void (n.battle.result = v), { losses: 0 }), 400, String(v));
   assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 0);
 
   // What the mod does send: no winner known, no recording, new fields and names, numbers it rounds.
@@ -397,17 +402,60 @@ test('details that are not this battle are refused', async () => {
   for (const [name, [change, stats]] of Object.entries(accepted)) assert.equal(await status(change, stats), 200, name);
 });
 
+test('every number of the summary must be the one in the details', async () => {
+  const { env, DB } = await setup();
+  const stats = { damage: 1000, spotted: 2, frags: 1, def: 5, xp: 700, survived: 1 };
+  const other = { tank_id: 33, ts: 1, bonus_type: 2, wins: 1, losses: 0, damage: 1, spotted: 1, frags: 2, def: 1, survived: 0, xp: 1 };
+  const b = battle(stats);
+  assert.deepEqual(Object.keys(other).sort(), Object.keys(b.summary).sort());
+  for (const [k, v] of Object.entries(other)) {
+    const changed = { ...b.summary, [k]: k === 'ts' ? b.summary.ts - v : v };
+    if (k === 'wins') changed.losses = 0; // both at once is refused before the details are read
+    const res = await send(env, { ...b, summary: changed });
+    assert.equal(res.status, 400, k);
+    assert.match(res.body.error, /does not agree/, k);
+  }
+  assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 0);
+  assert.equal((await send(env, b)).status, 200);
+  // The mod reads a number written as text as a number.
+  const c = battle(stats);
+  const n = normalizedOf(c.key, c.summary);
+  n.me.damage_dealt = String(n.me.damage_dealt);
+  n.tank.tank_id = String(n.tank.tank_id);
+  assert.equal((await send(env, { ...c, detail: zip({ normalized: n }) })).status, 200);
+});
+
+test('damaged base64 is refused, not an error', async () => {
+  const { env } = await setup();
+  for (const detail of ['A', 'AA=', '=', '==', 'AAAAA', 'AA==AA==', 'AA A']) assert.equal((await send(env, { ...battle(), detail })).status, 400, detail);
+});
+
 test('details that inflate to a huge size are refused without inflating them all', async () => {
   const { env, DB } = await setup();
   const b = battle({ damage: 10 });
   const n = normalizedOf(b.key, b.summary);
-  b.detail = zip(JSON.stringify({ normalized: n }) + ' '.repeat(120_000_000));
-  assert.ok(b.detail.length < 200_000);
+  b.detail = zip(JSON.stringify({ normalized: n }) + ' '.repeat(90_000_000));
+  assert.ok(Buffer.from(b.detail, 'base64').length < CHECKED_UP_TO);
   assert.equal((await send(env, b)).status, 400);
   assert.equal(rows(DB, 'SELECT COUNT(*) AS n FROM mod_battles')[0].n, 0);
+  // Small but far beyond what real details give, 4-7 times their size.
+  b.detail = zip({ normalized: n, raw: Array(100_000).fill([]) });
+  assert.equal((await send(env, b)).status, 400);
   // Several times a real battle (about 200 KB) is fine.
-  b.detail = zip({ normalized: n, raw: { x: Array.from({ length: 150_000 }, (_, i) => i % 977) } });
+  b.detail = zip({ normalized: n, raw: Array.from({ length: 60_000 }, (_, i) => (i * 7919) % 10_007) });
   assert.equal((await send(env, b)).status, 200);
+});
+
+test('very large details are stored unchecked: the CPU limit must not hold up the mod', async () => {
+  const { env, DB } = await setup();
+  const b = battle({ damage: 10 });
+  const noise = Buffer.alloc(CHECKED_UP_TO + 1, 1);
+  b.detail = noise.toString('base64');
+  assert.equal((await send(env, b)).status, 200);
+  assert.equal(rows(DB, 'SELECT length(detail) AS n FROM mod_battles')[0].n, CHECKED_UP_TO + 1);
+  const c = battle({ damage: 10 });
+  c.detail = noise.subarray(1).toString('base64');
+  assert.equal((await send(env, c)).status, 400);
 });
 
 test('untracked players and the rate limit are answered before the details are read', async () => {

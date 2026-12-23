@@ -63,16 +63,15 @@ export function parseBattle(body) {
   }
   for (const k of ['wins', 'losses', 'survived']) if (summary[k] > 1) throw new BadRequest(`summary.${k} must be 0 or 1`);
   if (summary.wins + summary.losses > 1) throw new BadRequest('summary: wins + losses must be ≤ 1');
-  const random = summary.bonus_type === RANDOM;
-  const limits = random ? LIMITS_RANDOM : LIMITS_OTHER;
+  const limits = summary.bonus_type === RANDOM ? LIMITS_RANDOM : LIMITS_OTHER;
   for (const k of Object.keys(limits)) if (summary[k] > limits[k]) throw new BadRequest(`summary.${k} is out of range`);
   if (summary.bonus_type > MAX_BONUS_TYPE) throw new BadRequest('summary.bonus_type is out of range');
-  // 0: the mod found no vehicle of the player, possible in special modes only.
-  if (!isTank(summary.tank_id) && (random || summary.tank_id !== 0)) throw new BadRequest('summary.tank_id is not a vehicle');
+  // 0: the results had no vehicle of the player.
+  if (summary.tank_id !== 0 && !isTank(summary.tank_id)) throw new BadRequest('summary.tank_id is not a vehicle');
   if (summary.ts < 1_500_000_000 || summary.ts > 4_000_000_000) throw new BadRequest('summary.ts is out of range');
   let detail = null;
   if (body.detail != null) {
-    if (typeof body.detail !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.detail)) throw new BadRequest('detail must be base64');
+    if (typeof body.detail !== 'string' || body.detail.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.detail)) throw new BadRequest('detail must be base64');
     if (body.detail.length > Math.ceil(MAX_DETAIL / 3) * 4) throw new BadRequest('detail is too large');
     const bin = atob(body.detail);
     detail = new Uint8Array(bin.length);
