@@ -49,7 +49,7 @@ The mod ([`mod/`](mod/README.md)) sends every battle to `POST /battle`. There ar
 - a 300 KB body and 200 KB of compressed detail;
 - the battle must have ended within the last 7 days;
 - numbers within wide bounds, tighter for random battles, and `tank_id` must be a vehicle's compact descriptor (item type 1 in the low 4 bits), so no list of tanks is needed and a new one is never refused;
-- a detail of up to 100 KB must be a battle with the same key and the same summary and must not inflate far more than real ones do (`worker/src/detail.js` repeats `summary_of()` of the mod's `sender.py`; change them together). Unknown names, classes, event types and new fields are accepted. A larger detail is stored unchecked, because checking it could reach the CPU limit, and the mod would then resend it forever and hold up later battles. The site makes its own typed copy of every detail, so it does not rely on this check.
+- a detail of up to 300 KB inflated (a random battle has about 200 KB) must be a battle with the same key and the same summary (`worker/src/detail.js` repeats `summary_of()` of the mod's `sender.py`; change them together). Unknown names, classes, event types and new fields are accepted. A larger detail is not inflated further and is stored unchecked, because checking it could reach the CPU limit, and the mod would then resend it forever and hold up later battles. The site makes its own typed copy of every detail, so it does not rely on this check.
 
 HTTP 400 and 413 are final for the mod, so these refuse only what the mod cannot produce.
 
