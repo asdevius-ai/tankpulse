@@ -173,7 +173,7 @@ test('privacy: eight private-by-default categories, Public and unknown refused',
   const v = await seed(t, 'v');
   const r = await get(t, u, '/api/me/privacy');
   assert.deepEqual(r.json.categories.map((c) => [c.category, c.level]), [['profile', 'private'], ['games', 'private'], ['stats', 'private'],
-    ['battles', 'private'], ['battle_details', 'private'], ['friends', 'friends'], ['achievements', 'private'], ['leaderboard', 'private']]);
+    ['battles', 'private'], ['battle_details', 'private'], ['friends', 'private'], ['achievements', 'private'], ['leaderboard', 'private']]);
   const patch = (body, who = u) => call(t, who, '/api/me/privacy', { method: 'PATCH', body });
   const p = await patch({ friends: 'private', stats: 'friends' });
   assert.equal(p.status, 200);

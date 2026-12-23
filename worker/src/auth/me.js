@@ -32,7 +32,7 @@ const AVATARS = 16;
 export const CATEGORIES = ['profile', 'games', 'stats', 'battles', 'battle_details', 'friends', 'achievements', 'leaderboard'];
 export const DEFAULT_LEVELS = {
   profile: 'private', games: 'private', stats: 'private', battles: 'private', battle_details: 'private',
-  friends: 'friends', achievements: 'private', leaderboard: 'private',
+  friends: 'private', achievements: 'private', leaderboard: 'private',
 };
 const ALLOWED_LEVELS = Object.fromEntries(CATEGORIES.map((c) => [c, c === 'leaderboard' ? ['private'] : ['private', 'friends']]));
 
