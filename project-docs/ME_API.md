@@ -2,7 +2,7 @@
 
 Приватний SPA-профіль `#/me/*` використовує ці маршрути. Код — [me.js](../worker/src/auth/me.js), видимість — [stats.js](../worker/src/stats.js), епохи — [EPOCHS_0005](EPOCHS_0005.md). Автоматизована перевірка staging виконана. Остаточне приймання Phase 05 очікує перевірки власником.
 
-Соціальні маршрути 06.1 документовано в [SOCIAL_API](SOCIAL_API.md). Вони відкривають граф друзів і соціальні картки. Категорії профілю з рівнем `friends` залишаються доступними для читання лише власнику до Phase 07.
+Соціальні маршрути 06.1 документовано в [SOCIAL_API](SOCIAL_API.md). Вони відкривають граф друзів і соціальні картки. Що друг бачить у профілі та рейтингу друзів, описано в [RATINGS_API](RATINGS_API.md).
 
 ## Загальні правила
 
@@ -93,7 +93,7 @@
 
 ### GET /api/me/privacy · PATCH /api/me/privacy
 
-`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, `friends` для `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Збережені рівні застосовуватимуться до читання іншими профілями після відкриття відповідних маршрутів у Phase 07. Міграція 0008 один раз скидає всі рівні на `private`, новий профіль теж починає з `private` в усіх категоріях.
+`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, `friends` для `battles`, `battle_details`, `achievements` і `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Рівень `friends` приймають лише `profile`, `games`, `stats` і `friends`: саме їх друг уже може прочитати, і діє рівень з наступного запиту ([RATINGS_API](RATINGS_API.md)). Перелік — `FRIEND_CATEGORIES` в `worker/src/access.js`. Міграція 0008 один раз скидає всі рівні на `private`, новий профіль теж починає з `private` в усіх категоріях.
 
 ## Коди помилок
 
