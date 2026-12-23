@@ -543,7 +543,7 @@ CONFIRMED на `tankpulse-phase02-staging`, CPU з `wrangler tail`, мс. Син
 
 ### Не перевірено в 07.3
 
-CPU й рядки на Cloudflare: повторний замір робить рев'ювер. Крок cron на Cloudflare і його CPU. D1 з реплікацією.
+Крок cron на Cloudflare і його запас CPU. D1 з репліками.
 
 ## Playwright E2E з Phase 05
 
