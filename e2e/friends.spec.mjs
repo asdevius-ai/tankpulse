@@ -836,6 +836,8 @@ test('a double click answers one person only', async ({ seed, open }) => {
   await requests(page, 'Вхідні');
   await expect(page.locator('.friends-person')).toHaveCount(2);
   await still(page);
+  // From the top: a page scrolled to its end moves when the row that leaves makes it shorter.
+  await page.evaluate(() => window.scrollTo(0, 0));
   const first = page.locator('.friends-person').first();
   const box = await first.getByRole('button', { name: /^Прийняти/ }).boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

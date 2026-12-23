@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=mxxw9uky';
-import { avatar, esc, icon, toast } from './ui.js?v=mxxw9uky';
+import { CONFIG } from './config.js?v=my04zqu7';
+import { avatar, esc, icon, toast } from './ui.js?v=my04zqu7';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -42,6 +42,7 @@ const MESSAGES = {
   conflict: 'Конфлікт даних, спробуйте ще раз.',
   invalid_credentials: 'Невірна пошта або пароль.',
   invalid_email: 'Перевірте адресу пошти.',
+  email_unavailable: 'Листи поки не надсилаємо. Новий профіль створюйте через Google або Wargaming.',
   invalid_token: 'Посилання недійсне, застаріле або вже використане.',
   rate_limited: 'Забагато спроб. Зачекайте і спробуйте пізніше.',
   reauth_required: 'Для цієї дії підтвердьте особу. Підтвердження діє 15 хвилин.',
@@ -125,7 +126,10 @@ async function refreshState() {
   let token = null;
   try {
     token = (await call('/api/auth/session')).csrf;
-  } catch { /* Signed out or unreachable: show the signed-out state. */ }
+  } catch (error) {
+    // A refused check says nothing about the session. Otherwise (signed out, unreachable) show the signed-out state.
+    if (error.message === 'rate_limited' && signedIn) return;
+  }
   adoptSession(token);
   void refreshSocialSummary();
 }
@@ -262,7 +266,8 @@ async function viewLogin(app) {
     <button type="submit">Увійти</button><p class="note" role="status"></p></form>
     ${providerButtons('login')}
     ${wgNameNote()}
-    <p class="muted"><a href="#/auth/register">Реєстрація поштою</a> · <a href="#/auth/forgot">Забули пароль?</a></p>`);
+    <p class="muted">${config.email_signup ? '<a href="#/auth/register">Реєстрація поштою</a> · <a href="#/auth/forgot">Забули пароль?</a>'
+    : 'Новий профіль створюйте через Google або Wargaming. Поштою входять лише ті, хто вже має пароль.'}</p>`);
   bind(app, async ({ email, password }) => {
     await call('/api/auth/login', { method: 'POST', body: { email, key: await deriveKey(email, password) } });
     await refreshState();
@@ -274,6 +279,15 @@ async function viewLogin(app) {
 
 function viewEmailStart(app, kind) {
   const register = kind === 'register';
+  if (!config.email_signup) {
+    app.innerHTML = page(register ? 'Реєстрація' : 'Відновлення пароля', `<p class="note">${register
+      ? 'Реєстрація поштою поки закрита. Створіть профіль через Google або Wargaming.'
+      : 'Листи для відновлення пароля поки не надсилаємо. Увійдіть через Google або Wargaming, якщо додали їх до профілю.'}</p>
+      ${providerButtons('login')}
+      <p><a href="#/auth/login">До входу</a></p>`);
+    bindProviders(app);
+    return;
+  }
   app.innerHTML = page(register ? 'Реєстрація' : 'Відновлення пароля', `<form>
     ${field('email', 'Пошта', 'email', 'autocomplete="email"')}
     <button type="submit">Надіслати посилання</button><p class="note" role="status"></p></form>`);
@@ -465,7 +479,7 @@ export async function viewAccount(app, section, freshToken = null) {
         <div><span class="muted small">Ігрові акаунти</span><b>${me.games.length}/2</b></div></div></section>
     <section class="me-panel"><div class="me-sec"><h2>Способи входу</h2><span class="count">${me.identities.length}</span></div><ul class="rows">${identities}</ul>
       ${providerButtons('link') ? '<p class="muted small">Додати ще один спосіб входу:</p>' : ''}${providerButtons('link')}${wgNameNote(me)}
-      ${hasEmail ? '' : `<form class="auth-form" data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
+      ${hasEmail ? '' : !config.email_signup ? '<p class="muted small">Додати пошту поки не можна: листи ще не надсилаємо.</p>' : `<form class="auth-form" data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
         <button type="submit" class="btn gold">Надіслати підтвердження</button><p class="note"></p></form>`}</section>
     ${hasEmail ? `<section class="me-panel"><div class="me-sec"><h2>Зміна пароля</h2></div><form class="auth-form" data-form="password">
       ${field('current', 'Поточний пароль', 'password', 'autocomplete="current-password"')}

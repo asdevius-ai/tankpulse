@@ -86,7 +86,7 @@ export async function startServer() {
     DB: null, USER_CORE: 'enabled', AUTH_SESSIONS: 'enabled', APP_ORIGIN: '',
     AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
     GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', WG_APPLICATION_ID: 'wgid',
-    RESEND_API_KEY: 're_test', EMAIL_ALLOWLIST: '',
+    RESEND_API_KEY: 're_test', EMAIL_ALLOWLIST: '', EMAIL_SIGNUP: 'enabled',
   };
 
   // Layer 2. Replaces the global fetch of this process, which the Worker code uses.
@@ -120,7 +120,7 @@ export async function startServer() {
     for (const sql of migrations) DB.raw.exec(sql);
     DB.raw.exec(fixture);
     env.DB = DB;
-    Object.assign(env, { EMAIL_ALLOWLIST: '' }, extraEnv);
+    Object.assign(env, { EMAIL_ALLOWLIST: '', EMAIL_SIGNUP: 'enabled' }, extraEnv);
     doubles.current = providers();
     world.current = makeWorld(() => Math.floor(Date.now() / 1000));
     world.current.add(1, 4); // the fixture player, so a poll finds every active player

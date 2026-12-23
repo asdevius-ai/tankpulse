@@ -1,9 +1,9 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; the browser inflates them here.
-import { CONFIG } from './config.js?v=mxxw9uky';
-import { summarize } from './wn8.js?v=mxxw9uky';
-import { battleMap } from './battlemap.js?v=mxxw9uky';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=mxxw9uky';
+import { CONFIG } from './config.js?v=my04zqu7';
+import { summarize } from './wn8.js?v=my04zqu7';
+import { battleMap } from './battlemap.js?v=my04zqu7';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my04zqu7';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const cache = new Map();

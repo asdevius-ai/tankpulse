@@ -1,12 +1,12 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=mxxw9uky';
-import { CONFIG } from './config.js?v=mxxw9uky';
-import { viewFriends } from './friends.js?v=mxxw9uky';
-import { rollingWn8, summarize } from './wn8.js?v=mxxw9uky';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my04zqu7';
+import { CONFIG } from './config.js?v=my04zqu7';
+import { viewFriends } from './friends.js?v=my04zqu7';
+import { rollingWn8, summarize } from './wn8.js?v=my04zqu7';
 import {
   accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=mxxw9uky';
+} from './ui.js?v=my04zqu7';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -555,8 +555,13 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
   } catch (error) {
     if (signal.aborted) return;
     if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
-    root.innerHTML = `<div class="me-error">${icon('alert')}<div><b role="alert">Не вдалося завантажити профіль.</b>
-      <p>Сервер не відповів. Ваші дані не постраждали, спробуйте ще раз.</p><button type="button" class="btn sm">${icon('refresh')}Спробувати ще раз</button></div></div>`;
-    root.querySelector('button').onclick = () => viewProfile(root, section, requestedGame, state, signal);
+    // The navigation stays when only the section failed: signing out must remain within reach.
+    const place = root.querySelector('.me-content') ?? root;
+    const [title, text] = error.message === 'rate_limited'
+      ? ['Забагато запитів.', 'Спробуйте за хвилину. Якщо не допоможе, денний обсяг перегляду вичерпано, він оновиться опівночі за UTC.']
+      : ['Не вдалося завантажити профіль.', 'Сервер не відповів. Ваші дані не постраждали, спробуйте ще раз.'];
+    place.innerHTML = `<div class="me-error">${icon('alert')}<div><b role="alert">${title}</b>
+      <p>${text}</p><button type="button" class="btn sm">${icon('refresh')}Спробувати ще раз</button></div></div>`;
+    place.querySelector('button').onclick = () => viewProfile(root, section, requestedGame, state, signal);
   }
 }
