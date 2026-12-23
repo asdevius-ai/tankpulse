@@ -92,13 +92,20 @@ export const VISIBLE_PENDING = `(r.status = 'pending' AND r.source = 'mod' AND r
 
 // With the user core on (migration 0005) a mod battle only pairs with an API record of the same
 // ownership epoch (ADR-015), so a battle never moves between owners and legacy rows stay apart.
+// Rows without an epoch belong to the owner when they were written before the first link and to nobody
+// afterwards (visibleRecords in stats.js). So both rows of a pair must lie on the same side of the
+// link: a battle that the owner reads from the API stays that API row when the mod sends it later.
+// An account that was never linked has no such moment, and NULL IS NULL.
+const beforeLink = (a) => `${a}.detected_at < (SELECT s.protected_at FROM player_state s WHERE s.account_id = ?1)`;
+const SAME_EPOCH = ` AND r.epoch_id IS p.epoch_id
+      AND (p.epoch_id IS NOT NULL OR (${beforeLink('r')}) IS (${beforeLink('p')}))`;
 const matchPickSql = (epochs) => `
 INSERT INTO mod_match (mod_id, api_id)
 SELECT mod_id, api_id FROM (
   SELECT p.id AS mod_id, p.ts AS ts, (
     SELECT r.id FROM records r
     WHERE r.account_id = p.account_id AND r.source = 'api' AND r.status = 'final'
-      AND r.tank_id = p.tank_id${epochs ? ' AND r.epoch_id IS p.epoch_id' : ''}
+      AND r.tank_id = p.tank_id${epochs ? SAME_EPOCH : ''}
       AND r.ts >= p.ts - ${MATCH_TS_BEFORE} AND r.ts <= p.ts + ${MATCH_TS_AFTER}
       AND ${MATCH_KEYS.map((k) => `r.${k} >= p.${k}`).join(' AND ')}
       AND (r.wins - p.wins) + (r.losses - p.losses) <= r.battles - 1
@@ -229,8 +236,9 @@ export async function handleBattle(req, env, json) {
   if (b.summary.ts < now - MAX_AGE || b.summary.ts > now + 600) return json({ error: 'battle time is out of range' }, 400);
 
   const db = env.DB;
+  const core = env.USER_CORE === 'enabled';
   let token = null;
-  if (env.USER_CORE === 'enabled') {
+  if (core) {
     const auth = await authorize(req, env, b, json);
     if (auth instanceof Response) return auth;
     token = auth && auth.token;
@@ -250,14 +258,21 @@ export async function handleBattle(req, env, json) {
   if (bad) return json({ error: bad }, 400);
 
   const s = b.summary;
-  // With a token, every write re-checks in the same transaction that the token is live and the
-  // game is not paused, so a revoke or a pause that lands first wins.
+  // Every write re-checks in the same transaction what authorize() found: with a token, that it is
+  // live and the game is not paused; without one, that the account is still not linked. So a revoke,
+  // a pause or a link that lands first wins.
   const marks = (n) => Array(n).fill('?').join(',');
-  const values = (n) => (token
-    ? `SELECT ${marks(n)} WHERE EXISTS (SELECT 1 FROM battlesync_tokens WHERE id = ? AND revoked_at IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM player_state WHERE account_id = ? AND paused_at IS NOT NULL)`
-    : `VALUES (${marks(n)})`);
-  const guarded = token ? [token, b.accountId] : [];
+  let allowed = '';
+  let guarded = [];
+  if (token) {
+    allowed = `EXISTS (SELECT 1 FROM battlesync_tokens WHERE id = ? AND revoked_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM player_state WHERE account_id = ? AND paused_at IS NOT NULL)`;
+    guarded = [token, b.accountId];
+  } else if (core) {
+    allowed = 'NOT EXISTS (SELECT 1 FROM player_state WHERE account_id = ?)';
+    guarded = [b.accountId];
+  }
+  const values = (n) => (allowed ? `SELECT ${marks(n)} WHERE ${allowed}` : `VALUES (${marks(n)})`);
   const stmts = [
     db
       .prepare(
@@ -277,10 +292,14 @@ export async function handleBattle(req, env, json) {
         .bind(...REC_COLS.map((c) => row[c]), ...guarded),
     );
   }
-  stmts.push(db.prepare('UPDATE players SET mod_last_seen = ? WHERE account_id = ?').bind(now, b.accountId));
-  if (token) stmts.push(db.prepare('UPDATE battlesync_tokens SET last_used_at = ? WHERE id = ? AND revoked_at IS NULL').bind(now, token));
-  stmts.push(...matchStatements(db, b.accountId, now, env.USER_CORE === 'enabled'));
+  const alsoAllowed = allowed && ` AND ${allowed}`;
+  stmts.push(db.prepare(`UPDATE players SET mod_last_seen = ? WHERE account_id = ?${alsoAllowed}`).bind(now, b.accountId, ...guarded));
+  if (token) stmts.push(db.prepare(`UPDATE battlesync_tokens SET last_used_at = ? WHERE id = ?${alsoAllowed}`).bind(now, token, ...guarded));
+  stmts.push(...matchStatements(db, b.accountId, now, core));
+  if (core && !token) stmts.push(db.prepare('SELECT 1 FROM player_state WHERE account_id = ?').bind(b.accountId));
   const res = await db.batch(stmts);
+  // Linked since authorize(): nothing was written, and the answer is that of a linked account.
+  if (core && !token && res.at(-1).results.length) return json(NOT_TRACKED, 403);
   let duplicate = res[0].meta.changes === 0;
   if (duplicate && token) {
     // Nothing was written: a duplicate, or the token was revoked or the game paused meanwhile.
