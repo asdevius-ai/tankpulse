@@ -508,7 +508,8 @@ test('staging: polling only for allowed accounts, header-only manual poll, bound
   assert.equal(res.status, 200);
   const report = await res.json();
   assert.equal(report.players, 1);
-  assert.ok(!JSON.stringify(report).includes(String(A)));
+  assert.equal(typeof report.at, 'number');
+  assert.ok(!JSON.stringify({ ...report, at: 0 }).includes(String(A)), 'the time may hold these digits by chance');
   // The fixture's synthetic player 1 is tracked but not allowed: WG is never asked about it.
   assert.ok(w.calls.length > 0 && w.calls.every((c) => c.endsWith(':' + A)), JSON.stringify(w.calls));
   // An empty allowlist fails closed.

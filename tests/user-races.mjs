@@ -224,18 +224,27 @@ try {
   // their places back.
   const [open] = LIMITS['reads_open:ip'];
   while (Date.now() / 1000 % 60 > 50) await new Promise((done) => setTimeout(done, 1000)); // stay inside one window
+  // The reads that got a place last until everybody else has been refused, however fast the computer
+  // is. The timer only turns a broken reservation into a failed check instead of a hang.
+  let finish;
+  let refused = 0;
+  let hold = new Promise((done) => { finish = done; });
   const longRead = () => withReadBudget(isolate(), from('203.0.113.201'), null, async (env) => {
     try {
       await reserve(env, from('203.0.113.201'), { rows: open / 4 });
     } catch (e) {
       assert.equal(e.reason, 'rate_limited');
+      if (++refused === 30 - 4) finish();
       return 0;
     }
-    await new Promise((done) => setTimeout(done, 1500));
+    await hold;
     return 1;
   });
   const sum = (list) => list.reduce((n, x) => n + x);
+  const timer = setTimeout(finish, 20_000);
   assert.equal(sum(await Promise.all(Array.from({ length: 30 }, longRead))), 4);
+  clearTimeout(timer);
+  hold = null;
   assert.equal(sum(await Promise.all(Array.from({ length: 3 }, longRead))), 3);
 
   // An action without a limit leaves one audit row however many requests do it at once.
