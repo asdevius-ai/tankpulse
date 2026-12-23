@@ -1,10 +1,10 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; battledata.js inflates them and makes the typed copy used here.
-import { CONFIG } from './config.js?v=my0d5u3h';
-import { summarize } from './wn8.js?v=my0d5u3h';
-import { readBattle } from './battledata.js?v=my0d5u3h';
-import { battleMap } from './battlemap.js?v=my0d5u3h';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my0d5u3h';
+import { CONFIG } from './config.js?v=my0e4awe';
+import { summarize } from './wn8.js?v=my0e4awe';
+import { readBattle } from './battledata.js?v=my0e4awe';
+import { battleMap } from './battlemap.js?v=my0e4awe';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my0e4awe';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const BAD_DATA = 'Детальні результати цього бою пошкоджені, показати їх не можна.';
@@ -48,6 +48,10 @@ const DEVICES = {
 };
 const RES = { __proto__: null, win: ['win', 'Перемога'], loss: ['loss', 'Поразка'], draw: ['draw', 'Нічия'] };
 
+// More than any real battle has; a page must not send a request for each made-up player.
+const MAX_MATES = 14;
+const MAX_RATED = 100;
+
 const mmss = (s) => (s == null || !Number.isFinite(s) ? '—' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`);
 const battlesCount = (n) => `${fmt0(n)} ${n % 10 === 1 && n % 100 !== 11 ? 'бій' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'бої' : 'боїв'}`;
 const signed = (v) => (v > 0 ? `+${fmt0(v)}` : fmt0(v));
@@ -90,7 +94,7 @@ function sessionSet(k, v) {
 async function loadTeamWn8(ctx, players, onValue) {
   const { state } = ctx;
   const tracked = new Set(state.players.map((p) => String(p.account_id)));
-  const ids = [...new Set(players.map((p) => p.account_id).filter(Boolean).map(String))];
+  const ids = [...new Set(players.map((p) => p.account_id).filter(Boolean).map(String))].slice(0, MAX_RATED);
   const mine = ids.filter((id) => tracked.has(id));
   const others = ids.filter((id) => !tracked.has(id));
   const failed = (id) => onValue(id, { wn8: null, title: 'Не вдалося завантажити WN8' });
@@ -331,8 +335,8 @@ export async function viewBattle(ctx, acc, arena, view) {
   const map = battleMap(app.querySelector('#bd-map'), n, { acc, timeline: buildTimeline(n, acc, state) });
   const myPlatoon = myRow?.platoon_id;
   if (myPlatoon == null) return;
-  for (const p of players) {
-    if (p.platoon_id !== myPlatoon || !p.account_id || isMe(p)) continue;
+  const mates = players.filter((p) => p.platoon_id === myPlatoon && p.account_id && !isMe(p));
+  for (const p of mates.slice(0, MAX_MATES)) {
     map.setMate(p.vehicle_id, { status: 'loading' });
     loadBattle(p.account_id, arena)
       .then((m) => view === state.view && map.setMate(p.vehicle_id, { status: 'ok', timeline: buildTimeline(m, p.account_id, state, false) }))

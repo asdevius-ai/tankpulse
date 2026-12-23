@@ -6,9 +6,10 @@
 
 const MAX_INFLATED = 16_000_000; // characters of JSON; a real battle is about 200 000
 const SLICE = 1024; // compressed bytes per step, so the size is checked often enough
-const MAX_ROWS = 100; // players, targets (the biggest battles have 60)
-const MAX_EVENTS = 10_000;
-const MAX_POINTS = 2_000; // per vehicle: one a second for half an hour
+const MAX_ROWS = 100; // vehicles: targets, tracks (the biggest battles have 60)
+const MAX_PLAYERS = 600; // a row per vehicle a player used: more than one each in modes with respawns
+const MAX_EVENTS = 20_000; // the most the mod records
+const MAX_POINTS = 3_000; // per vehicle: one a second for 50 minutes
 const CLASSES = ['lightTank', 'mediumTank', 'heavyTank', 'AT-SPG', 'SPG'];
 const RESULTS = ['win', 'loss', 'draw'];
 
@@ -151,7 +152,7 @@ export function cleanBattle(n) {
       xp_subtotal: num(eco.xp_subtotal),
       screen: isObj(eco.screen) ? { ...nums(eco.screen, SCREEN), premium: eco.screen.premium === true } : null,
     },
-    players: arr(n.players, MAX_ROWS).filter(isObj).map(player),
+    players: arr(n.players, MAX_PLAYERS).filter(isObj).map(player),
     targets: arr(n.targets, MAX_ROWS).filter(isObj).map(target),
     timeline: timeline(n.timeline),
   };
