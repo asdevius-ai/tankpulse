@@ -201,5 +201,61 @@ export function addRecord(app, accountId, ts = Math.floor(Date.now() / 1000) - 3
   app.db.prepare('UPDATE players SET rec_battles = rec_battles + 1, rec_records = rec_records + 1, rec_single = rec_single + 1 WHERE account_id=?').run(accountId);
 }
 
+// --- look and motion ----------------------------------------------------------------------
+
+export const setHidden = (page, hidden) => page.evaluate((value) => {
+  if (value) Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+  else delete document.hidden;
+  document.dispatchEvent(new Event('visibilitychange'));
+}, hidden);
+
+// Everything that starts to move inside the profile, both script and stylesheet animations.
+export async function recordMotion(page) {
+  await page.addInitScript(() => {
+    const motion = [];
+    const note = (element, frames) => {
+      if (element.closest?.('.me-view')) motion.push({ text: element.textContent.trim(), frames });
+    };
+    const { animate } = Element.prototype;
+    Element.prototype.animate = function (frames, options) {
+      note(this, frames);
+      return animate.call(this, frames, options);
+    };
+    // The skeleton shimmer is the one endless animation of the site.
+    addEventListener('animationstart', (event) => {
+      if (event.animationName !== 'shimmer') note(event.target, event.animationName);
+    }, true);
+    window.takeMotion = () => motion.splice(0);
+  });
+}
+export const still = (page) => expect.poll(() => page.locator('.me-view').evaluate((view) =>
+  view.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length)).toBe(0);
+export const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+// --- people for the ratings (Phase 07.4), written straight to the database ------------------
+
+const DAY = 86400;
+// One record of many battles in tank 49, `days` days ago. The poll writes such a record when a person
+// played more than one battle between two readings. Changing rec_records marks the ready sums stale.
+export function addBattles(app, accountId, { battles, wins = battles / 2, damage, days = 1, frags = battles, spotted = battles, survived = battles / 4, xp = battles * 600 }) {
+  const ts = Math.floor(Date.now() / 1000) - days * DAY;
+  app.db.prepare(`INSERT INTO records(account_id,tank_id,ts,battles,wins,losses,damage,spotted,frags,def,survived,xp,detected_at,source)
+    VALUES (?,49,?,?,?,?,?,?,?,0,?,?,?,'api')`).run(accountId, ts, battles, wins, battles - wins, battles * damage, spotted, frags, survived, xp, ts + 30);
+  app.db.prepare('UPDATE players SET rec_battles = rec_battles + ?2, rec_records = rec_records + 1 WHERE account_id = ?1').run(accountId, battles);
+}
+
+export function befriend(app, a, b, accepted = Math.floor(Date.now() / 1000) - 40 * DAY) {
+  const [lo, hi] = [a.userId, b.userId].sort();
+  app.db.prepare(`INSERT INTO friendships(user_lo,user_hi,status,requested_by,created_at,updated_at,accepted_at)
+    VALUES (?,?,'accepted',?,?,?,?)`).run(lo, hi, a.userId, accepted, accepted, accepted);
+}
+
+export const setProfile = (app, user, { name = null, bio = '' } = {}) =>
+  app.db.prepare('UPDATE user_profiles SET display_name = ?, bio = ? WHERE user_id = ?').run(name, bio, user.userId);
+
+export function setLevels(app, user, level, ...categories) {
+  for (const category of categories) app.db.prepare('UPDATE user_privacy SET level = ? WHERE user_id = ? AND category = ?').run(level, user.userId, category);
+}
+
 export const gameCard = (page, nickname) => page.locator('li.game', { hasText: nickname });
 export const startLink = async (page, provider) => (await apiPost(page, `/api/auth/${provider}/start`, { purpose: 'link' })).body.url;

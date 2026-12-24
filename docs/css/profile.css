@@ -1,5 +1,5 @@
 /* Player Center (Phase 05, concept D). Every rule is scoped to .me-view so other pages keep their own look. */
-html:has(.me-view[data-section="friends"]) { scrollbar-gutter: stable; }
+html:has(.me-view:is([data-section="friends"], [data-section="ratings"])) { scrollbar-gutter: stable; }
 body:has(.me-view) #status { display: none; }
 body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; max-width: 1240px; margin-inline: auto; padding-bottom: 32px; }
@@ -184,6 +184,7 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-priv { display: grid; gap: 0; }
 .me-priv-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .me-priv-row > div:first-child { display: grid; }
+.me-priv-row .me-seg { flex: none; }
 .me-priv-row small { color: var(--muted); font-size: 12.5px; }
 .me-note { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .me-note .ico { color: var(--gold); margin-top: 2px; flex: none; }
@@ -220,6 +221,9 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .me-tags { justify-content: flex-start; }
   .me-view .games { grid-template-columns: minmax(0, 1fr); }
 }
+/* Eight sections side by side: closer on a tablet, or the last one would hide behind the edge. */
+@media (max-width: 1040px) { .me-navigation nav a { padding-inline: 8px; } }
+@media (max-width: 900px) { .me-navigation nav a .ico { display: none; } }
 @media (max-width: 760px) {
   .me-strip { padding: 12px; gap: 8px 12px; }
   .me-id h1 { font-size: 21px; }
@@ -342,6 +346,10 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-view .me-tabs button { gap: 8px; }
 /* A row of a list: avatar or .r-ico, .me-who with the name and a note, .me-acts with buttons. */
 .me-view .me-who { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+/* A name that leads to the page of the person. */
+.me-view .rows li > a.me-who { flex: 1; align-content: center; min-height: 44px; }
+.me-view a:is(.me-who, .rt-person) { color: var(--text); transition: color .2s; }
+.me-view a:is(.me-who, .rt-person):hover b { color: var(--gold); }
 .me-view .rows .me-acts, .me-view .me-acts { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
 .me-view .me-acts a { display: inline-flex; align-items: center; min-height: 44px; }
 /* Rarely used actions: <details class="me-menu">. */

@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=my0pm9kk';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=my0slx2j';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -146,6 +146,20 @@ export function countUp(root, dur = 900) {
     if (t < 1) requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+// ------------------------------------------- Player Center parts ---------
+
+export const segment = (name, label, items, active) => `<div class="me-seg" role="group" aria-label="${esc(label)}">${items.map(([value, text]) =>
+  `<button type="button" data-${name}="${esc(value)}" class="${String(active) === String(value) ? 'on' : ''}" aria-pressed="${String(active) === String(value)}">${esc(text)}</button>`).join('')}</div>`;
+
+export const emptyHtml = (name, title, text, action = '') => `<div class="me-empty">${icon(name)}<b>${esc(title)}</b><p>${esc(text)}</p>${action}</div>`;
+
+const changes = [nf0, new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })];
+/** How much a number is above (▲) or below (▼) another one; ±0 when the shown digits would not differ. */
+export function changeHtml(change, digits, unit = '') {
+  if (Math.abs(change) < 10 ** -digits / 2) return `<span class="dl flat">±0${unit}</span>`;
+  return `<span class="dl ${change > 0 ? 'up' : 'down'}">${change > 0 ? '▲' : '▼'} ${changes[digits].format(Math.abs(change))}${unit}</span>`;
 }
 
 // ------------------------------------------------------------- WN8 ---------

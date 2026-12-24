@@ -1,0 +1,40 @@
+/* The friends rating and the page of a friend are built from the shared Player Center parts (profile.css,
+   reference in DESIGN_05_4.md). Only what they do not have is here. */
+.me-view .rt-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.me-view :is(.rt-stack > :empty, [data-own]:empty) { display: none; }
+
+/* One line per person, also for a name of 32 letters; the other cells of .me-table never wrap. */
+.me-view .rt-person { display: flex; align-items: center; gap: 10px; min-width: 150px; max-width: 340px; min-height: 44px; white-space: normal; overflow-wrap: anywhere; font-size: 14px; letter-spacing: normal; text-transform: none; color: var(--text); }
+.me-view .rt-person > span:last-child { min-width: 0; }
+.me-view .rt-person small { display: block; color: var(--muted); font-size: 12.5px; }
+.me-view .rt-table :is(th, td) { padding-block: 5px; }
+.me-view .rt-table :is(th, td):first-child { padding-inline-end: 0; width: 1%; }
+.me-view .rt-table thead button { display: inline-flex; align-items: center; min-height: 44px; margin-block: -5px; }
+/* The viewer's own row, like .rows li.current. */
+.me-view .rt-table tr.current > * { background: rgba(93, 211, 158, .06); }
+
+/* With a mouse the switch of the period is as high as on the statistics tab, for fingers it keeps 44px. */
+@media (min-width: 761px) and (pointer: fine) { .me-view .me-touch .me-sec .me-seg:not(.me-tabs) button { min-height: 30px; } }
+
+/* The line about the age of the numbers; its button is 44px high without making the line higher. */
+.me-view .rt-fresh .link-b { min-height: 44px; margin-block: -14px; margin-inline-start: 6px; }
+
+/* The person of a friend's page: the avatar and texts of .me-strip inside a card. */
+.me-view .rt-back { justify-self: start; min-height: 44px; margin-block: -8px; }
+.me-view .rt-back:hover .ico { transform: translateX(-3px); }
+.me-view .rt-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.me-view .rt-head .me-who p { max-width: 640px; color: var(--muted); font-size: 13.5px; white-space: pre-wrap; }
+/* Its menu opens over the next card. */
+.me-view .rt-card:has(.me-menu[open]) { position: relative; z-index: 1; }
+
+/* New numbers in place of old ones do not enter again. */
+.me-view :is(.rt-still, .rt-still *) { animation: none; }
+.me-view .rt-still .bar i { width: var(--w); }
+
+@media (max-width: 760px) {
+  .me-view .rt-table :is(th, td) { padding-inline: 9px; }
+  .me-view .rt-person { min-width: 142px; gap: 8px; }
+  .me-view .rt-compare :is(th, td) { padding-inline: 7px; }
+  .me-view .rt-compare th { white-space: normal; }
+  .me-view .rt-head .me-acts:has([data-friends-confirm]) { grid-column: 1 / -1; }
+}

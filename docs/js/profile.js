@@ -1,23 +1,27 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my0pm9kk';
-import { CONFIG } from './config.js?v=my0pm9kk';
-import { viewFriends } from './friends.js?v=my0pm9kk';
-import { rollingWn8, summarize } from './wn8.js?v=my0pm9kk';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my0slx2j';
+import { CONFIG } from './config.js?v=my0slx2j';
+import { tooMany, viewFriends } from './friends.js?v=my0slx2j';
+import { viewFriend } from './friend.js?v=my0slx2j';
+import { viewRatings } from './ratings.js?v=my0slx2j';
+import { rollingWn8, summarize } from './wn8.js?v=my0slx2j';
 import {
-  accentFor, ago, bandInfo, countUp, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my0pm9kk';
+  accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
+  tankHtml, wn8Html, wn8Ring,
+} from './ui.js?v=my0slx2j';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
-  ['friends', 'Друзі', 'users'], ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'],
+  ['friends', 'Друзі', 'users'], ['ratings', 'Рейтинги', 'trophy'], ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'],
   ['security', 'Безпека', 'shield'],
 ];
 const SECTION_IDS = SECTIONS.map(([key]) => key);
-const GAME_SECTIONS = ['overview', 'stats', 'battles'];
+// Sections about other people: no account in the address, and app.js refreshes them when the person returns.
+const SOCIAL = ['friends', 'ratings'];
 const PRIVACY = {
-  profile: ['Профіль', 'Ім’я, опис, аватар'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'WN8, вінрейт, шкода'],
-  battles: ['Історія боїв', 'Список боїв'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів'],
+  profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],
+  battles: ['Історія боїв', 'Список боїв'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів і ваше місце в списках ваших друзів'],
   achievements: ['Досягнення', 'Нагороди й рекорди'], leaderboard: ['Рейтинги', 'Участь у таблицях'],
 };
 const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Публічно' };
@@ -52,8 +56,6 @@ const route = (section, game) => `#/me/${section}${game ? '/' + game : ''}`;
 const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + new URLSearchParams(params) : ''), { signal });
 const save = (path, body) => call('/api/me/' + path, { method: 'PATCH', body, withCsrf: true });
 const option = (value, label, active) => `<option value="${esc(value)}"${String(active) === String(value) ? ' selected' : ''}>${esc(label)}</option>`;
-const segment = (name, label, items, active) => `<div class="me-seg" role="group" aria-label="${esc(label)}">${items.map(([value, text]) =>
-  `<button type="button" data-${name}="${esc(value)}" class="${String(active) === String(value) ? 'on' : ''}" aria-pressed="${String(active) === String(value)}">${esc(text)}</button>`).join('')}</div>`;
 
 // ----------------------------------------------------------------- shared blocks
 
@@ -84,11 +86,10 @@ const syncNote = (game) => {
   const used = Math.max(0, ...game.tokens.map((key) => key.last_used_at || 0));
   return used ? `Ключ востаннє використано ${ago(used)}.` : 'Ключ створено, ще не використовувався.';
 };
-const empty = (name, title, text, action = '') => `<div class="me-empty">${icon(name)}<b>${esc(title)}</b><p>${esc(text)}</p>${action}</div>`;
 
 function drawStrip(root) {
-  const { profile, games, game, section } = root.ctx;
-  const pills = games.length > 1
+  const { profile, games, game, section, switchable } = root.ctx;
+  const pills = switchable && games.length > 1
     ? `<nav class="me-pills" aria-label="Статистика акаунта">${games.map((g) =>
       `<a href="${route(section, g.account_id)}"${game && g.account_id === game.account_id ? ' aria-current="true"' : ''}>${esc(g.nickname)}${g.is_primary ? ' ★' : ''}</a>`).join('')}</nav>` : '';
   const primary = profile.primary_game;
@@ -110,14 +111,11 @@ const KPI = [
   ['WN8 за період', (r) => r.wn8, (v) => wn8Html(v, '', 'sm'), 0, ''],
   ['Сер. досвід', (r) => per(r.xp, r.battles), fmt0, 0, '', '0'],
 ];
-const number = [new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 0 }),new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }), new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 })];
 
 function delta(current, previous, digits, unit) {
   if (current == null || previous == null) return '';
   const change = current - previous;
-  if (Math.abs(change) < 10 ** -digits / 2) return `<span class="dl flat">±0${unit}</span>`;
-  return `<span class="dl ${change > 0 ? 'up' : 'down'}">${change > 0 ? '▲' : '▼'} ${number[digits].format(Math.abs(change))}${unit}</span>
-    <span>до попер. періоду</span>`;
+  return changeHtml(change, digits, unit) + (Math.abs(change) < 10 ** -digits / 2 ? '' : ' <span>до попер. періоду</span>');
 }
 
 function kpis(current, expected, previous) {
@@ -445,6 +443,10 @@ async function history(panel, game, state, signal) {
 async function settings(panel, root, signal) {
   const { profile } = root.ctx;
   const { categories } = await api('privacy', null, signal);
+  // A name taken from the game tells the nick also when the accounts are closed.
+  const called = profile.display_name?.toLowerCase();
+  const sameNick = called && root.ctx.games.some((game) => game.nickname?.toLowerCase() === called);
+  const hintOf = (category) => (PRIVACY[category]?.[1] ?? '') + (category === 'games' && sameNick ? '. Ім’я вашого профілю збігається з ніком, тому нік видно й так' : '');
   panel.innerHTML = `<div class="me-two">
     <form class="me-panel" data-profile><div class="me-sec"><h2>Профіль</h2></div><div class="me-form">
       <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Нік першого WG-акаунта стає початковим іменем під час прив’язки, його можна змінити. Ім’я бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний. Порожнє: інші бачать «Профіль без імені»</span>
@@ -459,10 +461,10 @@ async function settings(panel, root, signal) {
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти профіль</button><span class="me-status-line" role="status"></span></div></div></form>
     <form class="me-panel" data-privacy><div class="me-sec"><h2>Приватність</h2></div>
       <div class="me-priv">${categories.map(({ category, allowed, level }) => `<div class="me-priv-row"><div><b>${esc((PRIVACY[category] || [category])[0])}</b>
-        <small>${esc((PRIVACY[category] || ['', ''])[1])}</small></div>
+        <small>${esc(hintOf(category))}</small></div>
         <div class="me-seg" role="radiogroup" aria-label="${esc((PRIVACY[category] || [category])[0])}">${allowed.map((value) =>
     `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === level ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('')}</div></div>`).join('')}</div>
-      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: ці дані стають доступні вашим друзям, хоча сторінки друга на сайті ще немає. Хто відкрив список друзів, того видно й у списках його друзів. Решту розділів бачите лише ви. «Публічно» й загальний рейтинг поки недоступні. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
+      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: друзі бачать ці розділи на вашій сторінці. Статистика — це кількість боїв, WN8, вінрейт і середні показники основного акаунта за 7 днів, 30 днів та останні 100 боїв, бої до прив’язки теж враховано. З нею ви потрапляєте в рейтинг ваших друзів. Списку боїв друзі не бачать. Зі списком друзів вас видно й у списках ваших друзів, які відкрили свої. «Публічно» й загальний рейтинг поки недоступні. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
   reveal(panel);
   panel.querySelectorAll('[data-count]').forEach((counter) => {
@@ -520,8 +522,10 @@ async function settings(panel, root, signal) {
 
 // ------------------------------------------------------------------------ view
 
+// `requestedGame` is an account id, or the public id of a friend after #/me/friends/.
 export async function viewProfile(root, section, requestedGame, state, signal) {
   if (!SECTION_IDS.includes(section)) section = 'overview';
+  const publicId = section === 'friends' && requestedGame && !/^\d+$/.test(requestedGame) ? requestedGame : null;
   root.className = 'me-view';
   root.dataset.section = section;
   root.innerHTML = '<div class="sk me-skeleton" role="status" aria-label="Завантаження профілю"></div>';
@@ -543,21 +547,23 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
       }
     };
     const game = games.find((g) => String(g.account_id) === requestedGame) || games.find((g) => g.is_primary) || games[0];
-    root.ctx = { profile, games, game, section };
+    // Ratings and the page of a friend show main accounts only, so there is nothing to switch.
+    root.ctx = { profile, games, game, section, switchable: !publicId && section !== 'ratings' };
     root.innerHTML = `<header class="me-strip me-identity rise"></header>
       <div class="me-navigation rise" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
-    `<a href="${route(key, key === 'friends' ? null : game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
+    `<a href="${route(key, SOCIAL.includes(key) ? null : game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
       <div class="me-content"></div>`;
     drawStrip(root);
     paintSocialIndicators(root);
-    if (section !== 'friends') void refreshSocialSummary();
+    if (section !== 'friends' || publicId) void refreshSocialSummary();
     const panel = root.querySelector('.me-content');
     if (section === 'games' || section === 'security') { await viewAccount(panel, section); reveal(panel); }
     else if (section === 'settings') await settings(panel, root, signal);
-    else if (section === 'friends') {
+    else if (SOCIAL.includes(section)) {
       root.refreshFriends = () => panel.refreshFriends?.();
-      await viewFriends(panel, {
-        profile, signal, renderAvatar: avatar, reveal,
+      const view = publicId ? viewFriend : section === 'ratings' ? viewRatings : viewFriends;
+      view(panel, {
+        profile, publicId, hasGame: Boolean(game), signal, renderAvatar: avatar, reveal,
         onSocialChange: refreshSocialSummary,
       });
     }
@@ -573,7 +579,7 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     // The navigation stays when only the section failed: signing out must remain within reach.
     const place = root.querySelector('.me-content') ?? root;
     const [title, text] = error.message === 'rate_limited'
-      ? ['Забагато запитів.', 'Спробуйте за хвилину. Якщо не допоможе, денний обсяг перегляду вичерпано, він оновиться опівночі за UTC.']
+      ? tooMany
       : ['Не вдалося завантажити профіль.', 'Сервер не відповів. Ваші дані не постраждали, спробуйте ще раз.'];
     place.innerHTML = `<div class="me-error">${icon('alert')}<div><b role="alert">${title}</b>
       <p>${text}</p><button type="button" class="btn sm">${icon('refresh')}Спробувати ще раз</button></div></div>`;

@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, cookieFor } from './support/helpers.mjs';
+import { apiGet, apiSend, cookieFor, fits, recordMotion, setHidden, still } from './support/helpers.mjs';
 
 const route = '/#/me/friends';
 const tabs = (page) => page.locator('.friends-panel').getByRole('tab');
@@ -431,12 +431,6 @@ test('the section exposes tabs, names and actions to assistive technology', asyn
   `);
 });
 
-const setHidden = (page, hidden) => page.evaluate((value) => {
-  if (value) Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-  else delete document.hidden;
-  document.dispatchEvent(new Event('visibilitychange'));
-}, hidden);
-
 test('leaving and returning while a refresh is pending never leaves the section blank', async ({ seed, open }) => {
   const { page } = await player(seed, open, 'Aster');
   await expect(page.locator('.friends-panel')).toContainText('Поки немає друзів');
@@ -694,27 +688,6 @@ test('requests can be closed after the profile name was cleared', async ({ seed,
 
 // --- look and motion (Phase 06.8) -------------------------------------------------------------
 
-// Everything that starts to move inside the profile, both script and stylesheet animations.
-async function recordMotion(page) {
-  await page.addInitScript(() => {
-    const motion = [];
-    const note = (element, frames) => {
-      if (element.closest?.('.me-view')) motion.push({ text: element.textContent.trim(), frames });
-    };
-    const { animate } = Element.prototype;
-    Element.prototype.animate = function (frames, options) {
-      note(this, frames);
-      return animate.call(this, frames, options);
-    };
-    // The skeleton shimmer is the one endless animation of the site.
-    addEventListener('animationstart', (event) => {
-      if (event.animationName !== 'shimmer') note(event.target, event.animationName);
-    }, true);
-    window.takeMotion = () => motion.splice(0);
-  });
-}
-const still = (page) => expect.poll(() => page.locator('.me-view').evaluate((view) =>
-  view.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length)).toBe(0);
 const frames = (page) => page.evaluate(() => new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
 }));
@@ -731,7 +704,6 @@ async function slowMotion(page, rate = 0.03) {
   await session.send('Animation.enable');
   await session.send('Animation.setPlaybackRate', { playbackRate: rate });
 }
-const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
 // Keeps the code away from the clipboard of the computer that runs the tests.
 const fakeClipboard = (page) => page.evaluate(() => {

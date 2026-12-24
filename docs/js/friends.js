@@ -1,5 +1,5 @@
-import { call } from './auth.js?v=my0pm9kk';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my0pm9kk';
+import { call } from './auth.js?v=my0slx2j';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my0slx2j';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -14,29 +14,40 @@ const emptyLists = {
 };
 const unavailable = 'Не вдалося виконати запит';
 const emptySearch = 'Нікого не знайдено або профіль не приймає запити';
+export const tooMany = ['Забагато запитів.', 'Спробуйте за хвилину. Якщо не допоможе, денний обсяг перегляду вичерпано, він оновиться опівночі за UTC.'];
 const errors = {
   login_required: 'Увійдіть знову, щоб продовжити', rate_limited: 'Забагато спроб. Спробуйте пізніше',
   profile_name_required: 'Задайте ім’я профілю в налаштуваннях', friend_limit: 'Ви досягли ліміту друзів',
   outgoing_limit: 'Ви досягли ліміту вихідних запитів', block_limit: 'Ви досягли ліміту заблокованих профілів',
 };
-const statuses = {
+export const statuses = {
   accept: 'Додано в друзі', decline: 'Запит прибрано', cancel: 'Запит скасовано', remove: 'Видалено з друзів',
   block: 'Профіль заблоковано', unblock: 'Профіль розблоковано',
+};
+
+// Requests of a section about other people. An ended session leads to the sign-in page.
+export const apiFor = (signal, live) => async (path, method = 'GET', body) => {
+  try {
+    return await call('/api/me/' + path, { method, body, signal, withCsrf: method !== 'GET' });
+  } catch (error) {
+    if (error.message === 'login_required' && live()) location.hash = '#/auth/login';
+    throw error;
+  }
 };
 
 function empty(title, detail = '', action = '') {
   return `<div class="me-empty">${icon('users')}<b>${title}</b>${detail ? `<p>${detail}</p>` : ''}${action}</div>`;
 }
 
-function loading(text) {
+export function loading(text) {
   return `<div class="me-loading" role="status"><span class="sr-only">${text}</span>${'<div class="sk" aria-hidden="true"></div>'.repeat(3)}</div>`;
 }
 
-function failure(title, retry = '') {
+export function failure(title, retry = '') {
   return `<div class="me-error">${icon('alert')}<div><p role="alert">${title}</p>${retry ? `<button class="btn sm" type="button" data-friends-retry="${retry}">${icon('refresh')}Спробувати ще раз</button>` : ''}</div></div>`;
 }
 
-function errorMessage(error) {
+export function errorMessage(error) {
   if (error?.message === 'profile_name_required') {
     return `<a href="#/me/settings">${errors.profile_name_required}</a>`;
   }
@@ -57,11 +68,11 @@ function looksLikeCode(value) {
   if (code === value || !/^[0-9a-f]{12}$/i.test(code)) return false;
   return /\d/.test(code) || value.split(separators).filter(Boolean).every((group) => group.length === 4);
 }
-const relationText = { self: 'Ваш профіль', friend: 'У друзях', outgoing: 'Очікує відповіді', blocked: 'Заблоковано вами' };
+const relationText = { self: 'Ваш профіль', friend: 'У друзях', incoming: 'Запит до вас', outgoing: 'Очікує відповіді', blocked: 'Заблоковано вами' };
 const buttonTone = { accept: ' gold', send: ' gold', remove: ' danger-t', block: ' danger-t' };
-const destructive = { remove: 'Видалити з друзів?', block: 'Заблокувати профіль?' };
+export const destructive = { remove: 'Видалити з друзів?', block: 'Заблокувати профіль?' };
 
-function requestFor(action, id) {
+export function requestFor(action, id) {
   const request = `friend-requests/${id}`;
   if (action === 'send') return ['friend-requests', 'POST', { to: id }];
   if (action === 'accept' || action === 'decline') return [`${request}/${action}`, 'POST', {}];
@@ -71,26 +82,65 @@ function requestFor(action, id) {
   return [`blocks/${id}`, 'DELETE'];
 }
 
-function cardName(person, blockedList) {
+// What the answer to an action means for the page: a notice with the new relation, or a problem.
+export function outcomeOf(action, result, error) {
+  if (!error) return { relation: result.relation || 'none', notice: action === 'send' ? (result.relation === 'friend' ? statuses.accept : 'Запит надіслано') : statuses[action] };
+  if (error.message === 'not_pending') {
+    // One neutral phrase: the reason (cancelled, declined, blocked, inactive) is never told apart.
+    return { relation: error.relation || 'none', notice: action === 'accept' && error.relation === 'friend' ? statuses.accept : 'Запит уже неактуальний' };
+  }
+  return { problem: action === 'accept' && error.message === 'request_unavailable' ? 'Зараз не вдалося прийняти' : errorMessage(error) };
+}
+
+export const actionButton = (action, name) => `<button class="btn sm${buttonTone[action] || ''}" type="button" data-friends-action="${action}" aria-label="${labels[action]} — ${esc(name)}">${labels[action]}</button>`;
+export const menuHtml = (list, name) => `<details class="me-menu" name="friends-more"><summary class="btn sm" aria-label="Інші дії — ${esc(name)}">${icon('dots')}</summary><div>${list.map((action) => actionButton(action, name)).join('')}</div></details>`;
+
+// Asks in place of the buttons; a click on them carries data-friends-confirm or data-friends-back.
+export function askInPlace(group, action, name) {
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', `${destructive[action]} ${name}`);
+  group.innerHTML = `<p>${destructive[action]}</p><button class="btn sm danger" data-friends-confirm="${action}">Підтвердити</button><button class="btn sm" data-friends-back>Назад</button>`;
+  play(group, appear, 200);
+  group.querySelector('[data-friends-confirm]').focus();
+}
+
+// Arrows, Home and End among the tabs of a section: the index to go to, or undefined.
+export const nextTab = (key, index, count) => ({
+  ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1,
+}[key]);
+
+export function closeMenu(event) {
+  const menu = event.key === 'Escape' && event.target.closest('.me-menu[open]');
+  if (!menu) return;
+  menu.open = false;
+  menu.querySelector('summary').focus();
+}
+
+export function cardName(person, blockedList) {
   return blockedList ? 'Заблокований профіль' : person.name || 'Профіль без імені';
 }
 
-function renderRows(rows, view, profile, renderAvatar) {
+// view: a tab of the section, 'search', or 'listed' for the friends of a friend, who have no menu.
+export function renderRows(rows, view, profile, renderAvatar) {
   return `<ul class="rows">${rows.map(({ person, since, requested_at }, index) => {
     const blockedList = view === 'blocks';
     const name = cardName(person, blockedList);
-    const label = esc(name);
-    const button = (action) => `<button class="btn sm${buttonTone[action] || ''}" type="button" data-friends-action="${action}" aria-label="${labels[action]} — ${label}">${labels[action]}</button>`;
+    const button = (action) => actionButton(action, name);
     const [main, secondary, menu] = actions[person.relation] || actions.self;
     const hint = main === 'send' && !profile.display_name ? `<a href="#/me/settings">${errors.profile_name_required}</a>` : '';
     const when = since ? fmtDate(since) : requested_at ? fmtDate(requested_at) : '';
     const note = view === 'friends' && when ? `Друзі з ${when}` : view === 'outgoing' ? 'Очікує відповіді'
       : view === 'incoming' && when ? `Запит від ${when}` : blockedList && when ? `Заблоковано ${when}` : when || relationText[person.relation] || '';
     const avatar = blockedList ? `<span class="r-ico" aria-hidden="true">${icon('user')}</span>` : renderAvatar(person);
-    const more = menu.length ? `<details class="me-menu" name="friends-more"><summary class="btn sm" aria-label="Інші дії — ${label}">${icon('dots')}</summary><div>${menu.map(button).join('')}</div></details>` : '';
-    return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${avatar}<div class="me-who"><b>${label}</b>${note ? `<p class="muted small">${esc(note)}</p>` : ''}</div><div class="me-acts">${hint || (main ? button(main) : '')}${secondary.map(button).join('')}${more}</div></li>`;
+    const more = menu.length && view !== 'listed' ? menuHtml(menu, name) : '';
+    const text = `<b>${esc(name)}</b>${note ? `<p class="muted small">${esc(note)}</p>` : ''}`;
+    const who = person.relation === 'friend' ? `<a class="me-who" href="${friendHref(person)}">${text}</a>` : `<div class="me-who">${text}</div>`;
+    const acts = `${hint || (main ? button(main) : '')}${secondary.map(button).join('')}${more}`;
+    return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${avatar}${who}${acts || view !== 'listed' ? `<div class="me-acts">${acts}</div>` : ''}</li>`;
   }).join('')}</ul>`;
 }
+
+export const friendHref = (person) => `#/me/friends/${encodeURIComponent(person.public_id)}`;
 
 function renderList(view, direction, summary) {
   const extra = view === 'requests' ? `<div class="me-seg" role="group" aria-label="Напрямок запитів">${directions.map(([key, label]) =>
@@ -135,7 +185,8 @@ function renderSettings(settings) {
     <form class="me-panel" data-friends-privacy aria-labelledby="friends-privacy-title">
       <div class="me-sec"><h2 id="friends-privacy-title">Соціальна приватність</h2></div>
       <div class="me-form"><label class="me-lab" for="friends-discoverability">Хто може знайти мене</label>
-        <select id="friends-discoverability" name="discoverability">${options([['hidden', 'Ніхто'], ['code', 'Лише за кодом'], ['search', 'За кодом та іменем']], settings.discoverability)}</select></div>
+        <select id="friends-discoverability" name="discoverability" aria-describedby="friends-discoverability-hint">${options([['hidden', 'Ніхто'], ['code', 'Лише за кодом'], ['search', 'За кодом та іменем']], settings.discoverability)}</select>
+        <p id="friends-discoverability-hint" class="muted small">«Ніхто» також прибирає вас зі списків, які ваші друзі показують своїм друзям</p></div>
       <div class="me-form"><label class="me-lab" for="friends-request-policy">Хто може надсилати запити</label>
         <select id="friends-request-policy" name="request_policy">${options([['everyone', 'Усі'], ['nobody', 'Ніхто']], settings.request_policy)}</select></div>
       <div class="me-form-foot"><button class="btn gold">Зберегти</button></div>
@@ -156,14 +207,6 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   const tabButtons = [...root.querySelectorAll('[data-friends-tab]')];
   const feedback = root.querySelector('.friends-feedback');
   const alert = root.querySelector('[data-friends-alert]');
-  const api = async (path, method = 'GET', body) => {
-    try {
-      return await call('/api/me/' + path, { method, body, signal, withCsrf: method !== 'GET' });
-    } catch (error) {
-      if (error.message === 'login_required' && live()) location.hash = '#/auth/login';
-      throw error;
-    }
-  };
   let active = 'friends';
   let direction = 'incoming';
   let rows = [];
@@ -179,6 +222,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   let summaryVersion = 0;
 
   const live = () => !signal?.aborted && panel.isConnected;
+  const api = apiFor(signal, live);
   const interacting = () => Boolean(panel.querySelector('[data-friends-confirm], .me-menu[open]'));
   const section = () => active === 'requests' ? direction : active;
   const focus = (selector) => {
@@ -253,6 +297,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     ghost.inert = true;
     ghost.setAttribute('aria-hidden', 'true');
     ghost.style.top = `${top}px`;
+    row.querySelector('a.me-who')?.removeAttribute('href');
     ghost.append(row.querySelector('.ava, .r-ico'), row.querySelector('.me-who'));
     panel.append(ghost);
     const drop = () => ghost.remove();
@@ -431,38 +476,21 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const [path, method, body] = requestFor(action, id);
     const fromFind = active === 'find';
     const actionFocus = `[data-friends-row="${index}"]`;
-    let notice = '';
-    let stale = false;
     problem();
     status();
     ++viewVersion;
     setBusy(true);
-    try {
-      const result = await api(path, method, body);
-      if (!live()) return;
-      notice = action === 'send' ? (result.relation === 'friend' ? statuses.accept : 'Запит надіслано') : statuses[action];
-      if (fromFind) paintSearch(index, result.relation || 'none');
-    } catch (error) {
-      if (!live()) return;
-      stale = error.message === 'not_pending';
-      if (stale && fromFind) paintSearch(index, error.relation || 'none');
-      if (action === 'accept' && stale && error.relation === 'friend') {
-        notice = statuses.accept;
-      } else if (stale) {
-        // One neutral phrase: the reason (cancelled, declined, blocked, inactive) is never told apart.
-        notice = 'Запит уже неактуальний';
-      } else if (action === 'accept' && error.message === 'request_unavailable') {
-        alert.innerHTML = failure('Зараз не вдалося прийняти');
-      } else problem(error);
-    }
+    const outcome = await api(path, method, body).then((result) => outcomeOf(action, result), (error) => outcomeOf(action, null, error));
     if (!live()) return;
-    if (!notice) {
+    if (outcome.problem) {
+      alert.innerHTML = failure(outcome.problem);
       setBusy(false);
       if (destructive[action]) restoreRow(index);
       else focus(`${actionFocus} [data-friends-action="${action}"]`) || focus(actionFocus);
       return;
     }
-    if (notice) status(notice);
+    if (fromFind) paintSearch(index, outcome.relation);
+    status(outcome.notice);
     // Counters refresh on their own: the section must not stay locked while they load.
     void loadSummary(true);
     try {
@@ -591,13 +619,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     // The second click of a double click may land on what has just taken the place of the first target.
     if (!action || event.detail > 1) return;
     if (destructive[action] && !data.friendsConfirm) {
-      const group = row.querySelector('.me-acts');
-      group.setAttribute('role', 'group');
-      group.setAttribute('aria-label', `${destructive[action]} ${cardName(rows[index].person, active === 'blocks')}`);
-      group.innerHTML = `<p>${destructive[action]}</p><button class="btn sm danger" data-friends-confirm="${action}">Підтвердити</button><button class="btn sm" data-friends-back>Назад</button>`;
-      play(group, appear, 200);
-      row.querySelector('[data-friends-confirm]').focus();
-      return;
+      return askInPlace(row.querySelector('.me-acts'), action, cardName(rows[index].person, active === 'blocks'));
     }
     void changeRelation(action, index);
   }
@@ -618,19 +640,11 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
 
   shell.addEventListener('click', onClick);
   shell.addEventListener('submit', onSubmit);
-  shell.addEventListener('keydown', (event) => {
-    const menu = event.key === 'Escape' && event.target.closest('.me-menu[open]');
-    if (!menu) return;
-    menu.open = false;
-    menu.querySelector('summary').focus();
-  });
+  shell.addEventListener('keydown', closeMenu);
   root.querySelector('.me-tabs').addEventListener('keydown', (event) => {
     const index = tabButtons.indexOf(event.target);
     if (index < 0 || busy) return;
-    const next = {
-      ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
-      Home: 0, End: tabs.length - 1,
-    }[event.key];
+    const next = nextTab(event.key, index, tabs.length);
     if (next == null) return;
     event.preventDefault();
     select(tabs[next][0], true);

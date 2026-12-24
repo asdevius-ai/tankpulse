@@ -66,7 +66,7 @@ test('several open tabs and quick browsing never meet a limit', async ({ seed, o
   const user = await seed({ google: 'many-tabs', games: [501, 502] });
   const { context, page } = await open(user);
   const seen = refusals(context);
-  const sections = ['overview', 'stats', 'battles', 'friends', 'privacy', 'profile', 'games', 'security'];
+  const sections = ['overview', 'stats', 'battles', 'friends', 'ratings', 'privacy', 'profile', 'games', 'security'];
   const tabs = [page, ...await Promise.all([1, 2, 3].map(() => context.newPage()))];
   await Promise.all(tabs.map(async (tab, i) => {
     // Every section once in each tab within seconds, about half of the 120 reads a minute.
