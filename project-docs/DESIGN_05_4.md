@@ -202,9 +202,9 @@ $skill-installer install https://github.com/heydamir/unslop/tree/7b01aa91a3f0074
 Картка | `.me-panel`, вкладених карток немає
 Заголовок картки | `.me-sec` з `h2` ліворуч і `.count`, `.tag`, `.btn` чи `.me-seg` праворуч
 Дві колонки | `.me-two` (7 : 5) або `.me-grid` (5 : 7), до 980 px стають однією
-Перемикач | `.me-seg` з `button`, вибраний має `.on` і `aria-pressed`. Вкладки всередині розділу — `.me-seg.me-tabs` з `role="tablist"`, `aria-selected`, стрілками, Home і End
-Список | `ul.rows > li`: `.ava` або `.r-ico`, далі `.me-who` (`b` і `p.muted.small`), далі `.me-acts` з кнопками. До 760 px кнопки переходять на свій рядок
-Таблиця | `.me-table`, числа з `.num`. Вона прокручується у власній рамці
+Перемикач | `segment()` з `ui.js`: `.me-seg` з `button`, вибраний має `.on` і `aria-pressed`. Вкладки всередині розділу — `.me-seg.me-tabs` з `role="tablist"`, `aria-selected`, стрілками, Home і End
+Список | `ul.rows > li`: `.ava` або `.r-ico`, далі `.me-who` (`b` і `p.muted.small`), далі `.me-acts` з кнопками. До 760 px кнопки переходять на свій рядок. Ім’я, що веде на сторінку людини, — `a.me-who`. Рядки людей малює `renderRows()` з `friends.js`
+Таблиця | `.me-table`, числа з `.num`. Вона прокручується у власній рамці. Різниця двох чисел — `changeHtml()` з `ui.js` (`.dl`)
 Аватар | функція `avatar()` з `profile.js`, відтінок задає `--h`. Розміри: звичайний, `.sm`, `.lg`. Іконка замість людини — `.r-ico`
 Мітка | `.tag`, тон `good`, `warn`, `bad` або `gold`. Крапка стану — `<i class="dot-s">`
 Лічильник | `.count`
@@ -213,7 +213,7 @@ $skill-installer install https://github.com/heydamir/unslop/tree/7b01aa91a3f0074
 Кнопка | `.btn`, головна дія `.gold` (одна на картку чи рядок), у рядках `.sm`, небезпечна `.danger-t`, її підтвердження `.danger`
 Меню рідких дій | `details.me-menu` з `summary.btn.sm` (іконка `dots`, `aria-label`) і `div` з кнопками. Однаковий `name` лишає відкритим одне меню. Escape обробляє розділ
 Підтвердження | дія в рядку — питання й кнопки «Підтвердити» і «Назад» замість `.me-acts`. Окрема форма — `dialog.me-dialog` через `showModal()`
-Порожньо | `.me-empty`: іконка, `b`, `p`, за потреби кнопка наступного кроку
+Порожньо | `emptyHtml()` з `ui.js`: `.me-empty`, іконка, `b`, `p`, за потреби кнопка наступного кроку
 Завантаження | `.me-loading` з `role="status"`, текстом `.sr-only` і трьома `.sk`. Видно через 120 мс, тож швидка відповідь не блимає
 Помилка | `.me-error` з іконкою `alert`, текстом у `role="alert"` і кнопкою повтору
 Результат дії | `.me-feedback` з `role="status"`, порожній елемент завжди в DOM. Помилка дії — `.me-alert` з `.me-error` усередині
@@ -229,6 +229,7 @@ $skill-installer install https://github.com/heydamir/unslop/tree/7b01aa91a3f0074
 Рядок, що змінив місце | `play()` від старого місця до нового | 280 мс
 Рядок, що зникає | `leave()` у `friends.js` | 240 мс
 Змінене число або іконка | `play(вузол, pop, 350)` | 350 мс
+Тихе оновлення чисел | `put()` з `ratings.js`: без змін вузол не чіпає, зміну показує з класом `.rt-still`, без входу | —
 Меню й діалог | ключові кадри `drop` | 200–220 мс
 Результат дії | ключові кадри `toast-in` | 350 мс
 Наведення й натискання | `transition` спільних класів | 150–300 мс
