@@ -35,7 +35,12 @@ const levelShare = ({ xp, level }) => (xp - levelStart(level)) / (levelStart(lev
 const toNext = ({ xp, level }) => `до рівня ${fmt0(level + 1)} ще ${fmt0(levelStart(level + 1) - xp)} XP`;
 export const levelRing = (level, share) => ring('var(--gold)', share, `<b>${num(level)}</b><span>рівень</span>`);
 
-const read = (game, signal) => call('/api/me/achievements?game=' + game, { signal });
+// call() gives {} for an answer that was cut: a failure, not numbers.
+async function read(game, signal) {
+  const data = await call('/api/me/achievements?game=' + game, { signal });
+  if (!Number.isFinite(data.level)) throw new Error('unavailable');
+  return data;
+}
 
 // ------------------------------------------------------------------ the card of «Огляд»
 
@@ -84,11 +89,12 @@ function events({ weeks, badges }) {
   let xp = 0, level = 1;
   for (const { week, xp: gained } of weeks) {
     xp += gained;
+    for (const { code, reached } of badges) reached.forEach((at, i) => { if (at === week) out.push({ week, code, tier: i + 1 }); });
+    // After the badges, so that a week full of them does not push the new level out of the list.
     if (levelOf(xp) > level) {
       level = levelOf(xp);
       out.push({ week, level });
     }
-    for (const { code, reached } of badges) reached.forEach((at, i) => { if (at === week) out.push({ week, code, tier: i + 1 }); });
   }
   return out.reverse();
 }
@@ -112,22 +118,23 @@ function weekBars(weeks) {
   return `<div><div class="me-daily" role="img" aria-label="${esc(list.map(told).join(', '))}">
       ${list.map((w, i) => `<i style="height:${(100 * w.xp) / max}%;--i:${i}" title="${esc(told(w))}"></i>`).join('')}</div>
     <div class="me-daily-axis"><span>${dayShort.format(list[0].week * 1000)}</span><span>${dayShort.format(list.at(-1).week * 1000)}</span></div></div>
-    <p class="muted small" data-weeks-note>${sum ? `За ${WEEKS_SHOWN} тижнів ${fmt0(sum)} XP. Найбільше за тиждень: ${fmt0(top.xp)} XP, ${weekLabel(top.week)}.`
+    <p class="muted small" data-weeks-note>${sum ? `За ${WEEKS_SHOWN} тижнів ${fmt0(sum)} XP. Найбільше за тиждень: ${fmt0(top.xp)} XP, ${weekLabel(top.week).replace(/\.$/, '')}.`
     : `За ${WEEKS_SHOWN} тижнів боїв не було.`}</p>`;
 }
 
 const only = (inner) => `<section class="me-panel">${inner}</section>`;
 
 function html(data, veh) {
+  const stale = data.stale ? note('clock', 'Показано попередні числа: свіжі ще не пораховано') : '';
   if (!data.badges.find((b) => b.code === 'battles').value) {
     return only(emptyHtml('medal', 'Нагород ще немає', 'Вони з’являться після першого записаного бою цього акаунта',
-      `<a class="btn" href="#/me/games/${data.game}">Керувати акаунтами</a>`));
+      `<a class="btn" href="#/me/games/${data.game}">Керувати акаунтами</a>`) + stale);
   }
   const latest = events(data).slice(0, 5);
   return `<div class="me-grid"><section class="me-panel me-hero" data-level>${levelRing(data.level, levelShare(data))}<div class="me-hero-txt">
       <h2 class="sr-only">Рівень</h2><div class="me-eyebrow">Усього ${fmt0(data.xp)} XP</div>${bar(levelShare(data))}<p class="muted small">${toNext(data)}</p>
       ${note('info', 'XP: 100 за бій, ще 50 за перемогу і 1 за кожні 10 досвіду гри')}
-      ${data.stale ? note('clock', 'Показано попередні числа: свіжі ще не пораховано') : ''}</div></section>
+      ${stale}</div></section>
     <section class="me-panel" data-best><div class="me-sec"><h2>Найкращі бої</h2></div>
       <div class="me-kpis">${BEST.map(([key, label]) => {
     const b = data.records[key];
@@ -213,6 +220,8 @@ export function friendRewards(panel, { path, api, live, gone }) {
     if (!quiet) draw(only(loading('Завантажуємо нагороди…')), false, false);
     try {
       const { achievements } = await api(path);
+      // An answer that was cut is a failure, not a closed category.
+      if (achievements === undefined) throw new Error('unavailable');
       if (current()) draw(achievements ? friendHtml(achievements) : FRIEND_NOTHING, quiet);
     } catch (error) {
       if (!current() || error.message === 'login_required') return;

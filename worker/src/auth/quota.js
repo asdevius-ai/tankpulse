@@ -55,7 +55,7 @@ const isRead = (sql) => /^\s*(SELECT|WITH)\b/i.test(sql);
 
 // An environment whose DB adds up the rows D1 reports as read.
 export function metered(env) {
-  const reads = { rows: 0, userId: null, open: null };
+  const reads = { rows: 0, userId: null, open: null, writes: false };
   const source = env.DB;
   const note = (result) => {
     reads.rows += result?.meta?.rows_read ?? 0;
@@ -95,8 +95,9 @@ export async function readsLeft(env, req) {
 // reads a few rows and writes none.
 const ROWS_PER_RECORD = 5;
 const SMALL = 2500; // expected rows that need no place
-// A place costs D1 writes even when the query then finds nothing, as with an empty period. Charging
-// at least this many rows for it lets the budget of rows bound those writes too.
+// A place costs D1 writes even when the query then finds nothing, as with an empty period, and so does
+// a reading that refreshes kept sums (env.reads.writes). Charging at least this many rows for it lets
+// the budget of rows bound those writes too.
 const LEAST = 1000;
 
 // Sums of other people's games serve everybody but are read on the budget of one viewer. They get no
@@ -160,7 +161,7 @@ async function release(env) {
 }
 
 async function charge(env, req) {
-  const rows = Math.max(env.reads.rows, env.reads.open ? LEAST : 0);
+  const rows = Math.max(env.reads.rows, env.reads.open || env.reads.writes ? LEAST : 0);
   // Charged first and released after it: the rows are never missing from both counters.
   for (const step of [() => (rows >= STEP || Math.random() * STEP < rows) && spend(env, req, rows), () => release(env)]) {
     try {

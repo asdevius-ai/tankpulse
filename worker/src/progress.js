@@ -16,7 +16,8 @@ const DAY = 86400;
 const OPEN_DAYS = 9;
 // The whole history is read again after so many days, which heals what was changed by hand.
 const FULL_DAYS = 30;
-// Records of the open weeks of a busy player, for the reservation of the read budget (ADR-021).
+// Records of the open weeks of a busy player: too few for a place in the read budget (ADR-021), so that
+// an ordinary refresh costs no more writes than its weeks. charge() still counts it, see below.
 const OPEN_RECORDS = 400;
 
 // `g` is the game_accounts row.
@@ -78,6 +79,7 @@ export async function refreshProgress(env, req, game, { own = true, time = now()
   const { id, account_id: account, user_id: owner } = game;
   const place = async (most) => (await reserve(env, req, { games: [account], own: own ? [account] : [], ...most })).includes(account);
   if (!(await place(game.open && { most: OPEN_RECORDS }))) return false;
+  if (env.reads) env.reads.writes = true;
   const run = async () => {
     const link = [id, account, owner];
     const result = await env.DB.batch([

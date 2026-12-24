@@ -15,7 +15,8 @@ export const SUM_COLS = ['battles', 'wins', 'losses', 'damage', 'spotted', 'frag
 // `a` is the table alias, `u` the number of the user-id parameter. `game` is the account of the
 // row; a query that already selects one game passes its parameter instead (`?1`), so SQLite runs
 // each subquery once and not for every row. The query must then also filter a.account_id by it.
-// Ratings keep sums over this set: a change of it must raise RULES in ratings.js.
+// Ratings and progress keep sums over this set: a change of it must raise RULES both in ratings.js and
+// in docs/js/progress.js.
 export const visibleRecords = (a, u, game = `${a}.account_id`) => `(
   EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = ?${u} AND g.region = 'eu' AND g.account_id = ${game})
   AND (${a}.epoch_id IN (SELECT e.id FROM game_ownership_epochs e WHERE e.user_id = ?${u} AND e.account_id = ${game})

@@ -354,6 +354,23 @@ test('a mod battle sent six days late still changes the week it was played in', 
   assert.equal(answer.records.damage.value, 7000);
 });
 
+test('battles of the last hour of a week, sent at the very end of the next one, still change their week', async () => {
+  const { t, w, who } = await start();
+  const tok = await token(t, who);
+  const week = monday();
+  jumpTo(week + WEEK - HOUR);
+  const played = [w.play(ACC, { damage: 100 }), w.play(ACC, { damage: 7000 })];
+  await w.poll();
+  await read(t, who);
+  jumpTo(week + 2 * WEEK - 3 * HOUR);
+  w.play(ACC, { tank_id: 17 });
+  await w.poll();
+  await read(t, who);
+  assert.equal((await send(t, tok, played[1])).status, 200);
+  const answer = await sameAsFull(t, who, 'split at the end of the following week');
+  assert.equal(answer.records.damage.value, 7000);
+});
+
 // === 4. random oracle =================================================================================
 
 for (const seed of [1, 7, 2024]) {
@@ -488,6 +505,54 @@ test('a replacement in the same second as an earlier post and a reading: the sum
   await send(t, tok, played[0], { wait: 0 });
   advance(5);
   await lateButHealed(s, 'same second');
+});
+
+test('each of the four counters alone makes a row old', async () => {
+  const { t, w, who } = await start();
+  w.play(ACC);
+  await w.poll();
+  await read(t, who);
+  const count = fills(t);
+  for (const change of ['rec_battles = rec_battles + 1', 'rec_records = rec_records + 1', 'rec_single = rec_single + 1', 'mod_last_seen = COALESCE(mod_last_seen, 0) + 1']) {
+    t.db.prepare(`UPDATE players SET ${change} WHERE account_id = ?`).run(ACC);
+    count.n = 0;
+    await read(t, who);
+    assert.ok(count.n > 0, change);
+    count.n = 0;
+    // A changed number of battles does not add up with the records and is put back.
+    if (change.startsWith('rec_battles')) t.db.prepare('UPDATE players SET rec_battles = rec_battles - 1 WHERE account_id = ?').run(ACC);
+    await read(t, who);
+    count.n = 0;
+    await read(t, who);
+    assert.equal(count.n, 0, 'current again after ' + change);
+  }
+});
+
+test('a week stays open for nine whole days after its end', async () => {
+  const { t, w, who } = await start();
+  const week = monday();
+  const settledAt = async () => { w.play(ACC); await w.poll(); await read(t, who); return progressRow(t).settled; };
+  jumpTo(week + WEEK + 9 * DAY - HOUR);
+  assert.equal(await settledAt(), week);
+  jumpTo(week + WEEK + 9 * DAY + HOUR);
+  assert.equal(await settledAt(), week + WEEK);
+});
+
+test('a merged record split only by the matching after a later poll is noticed by the counters', async () => {
+  const { t, w, who } = await start();
+  const tok = await token(t, who);
+  // Ten battles in one tank, nine of them sent: one poll takes eight out of the merged record.
+  const played = Array.from({ length: 10 }, (_, i) => w.play(ACC, { damage: 1000 + 500 * i }));
+  for (const p of played.slice(1)) assert.equal((await send(t, tok, p)).status, 200);
+  await w.poll();
+  const pending = () => all(t, "SELECT count(*) n FROM records WHERE status = 'pending' AND account_id=700")[0].n;
+  assert.equal(pending(), 1);
+  const before = await read(t, who);
+  assert.equal(before.records.damage.value, 5000);
+  await w.poll();
+  assert.equal(pending(), 0);
+  const answer = await sameAsFull(t, who, 'the ninth split');
+  assert.deepEqual([answer.records.damage.value, answer.xp], [5500, before.xp]);
 });
 
 test('a replacement made only by the matching after a later poll: the sums hold, the week heals', async () => {
@@ -723,6 +788,26 @@ test('the full reading after a failed sum check takes its own place in the budge
   t.db.prepare('DELETE FROM auth_limits WHERE bucket = ?').run(c.bucket);
   correct(t, who, await read(t, who));
   assert.equal(count.n, 2);
+});
+
+test('a refresh is charged at least a thousand rows, so its writes end with the read budget; a ready reading is not', async () => {
+  const { t, w, who } = await start();
+  w.play(ACC);
+  await w.poll();
+  const c = await counter(t.env, 'reads:user', who.userId);
+  const hits = () => t.db.prepare('SELECT hits FROM auth_limits WHERE bucket = ?').get(c.bucket)?.hits ?? 0;
+  const real = Math.random;
+  Math.random = () => 0.19; // below 1000 / 5000: every such request is charged a step
+  try {
+    const answers = await Promise.all([1, 2, 3].map(() => request(t, who, path(ACC))));
+    assert.ok(answers.every((r) => r.status === 200));
+    const charged = hits();
+    assert.ok(charged >= 5000 && charged % 5000 === 0, 'the refresh is charged: ' + charged);
+    await read(t, who);
+    assert.equal(hits(), charged, 'nothing was refreshed');
+  } finally {
+    Math.random = real;
+  }
 });
 
 test('a row of another edition of the rules is computed from the whole history', async () => {

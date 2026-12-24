@@ -8,9 +8,9 @@ const API = '**/api/me/achievements?*';
 const WIDTHS = [[1440, 900], [390, 844], [320, 700]];
 
 // A record of `weeks` weeks ago, never in the future. A single battle of an own epoch can be a best one.
-function play(app, account, { weeks = 0, battles = 1, wins = 0, damage = 0, frags = 0, spotted = 0, survived = 0, def = 0, xp = 0, tank = 1, own = true } = {}) {
+function play(app, account, { weeks = 0, battles = 1, wins = 0, damage = 0, frags = 0, spotted = 0, survived = 0, def = 0, xp = 0, tank = 1, own = true, at = 0 } = {}) {
   const now = Math.floor(Date.now() / 1000);
-  const ts = weeks ? weekOf(now) - weeks * WEEK + 3600 : Math.max(weekOf(now) + 1, now - 600);
+  const ts = at || (weeks ? weekOf(now) - weeks * WEEK + 3600 : Math.max(weekOf(now) + 1, now - 600));
   const epoch = own ? app.db.prepare('SELECT id FROM game_ownership_epochs WHERE account_id = ? ORDER BY rowid DESC').get(account)?.id : null;
   app.db.prepare(`INSERT INTO records(account_id,tank_id,ts,battles,wins,losses,damage,spotted,frags,def,survived,xp,detected_at,source,epoch_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'api',?)`)
@@ -65,7 +65,7 @@ test('the screen shows the level, badges, best battles, weeks and latest rewards
   await expect(page.locator('.me-daily > i')).toHaveCount(26);
   await expect(page.locator('[data-weeks-note]')).toContainText('За 26 тижнів 3 800 XP. Найбільше за тиждень: 3 500 XP');
   await expect(page.locator('.me-daily')).toHaveAttribute('aria-label', /300\sXP/);
-  await expect(page.locator('[data-latest-rewards] li b')).toHaveText([/Захисник бази I/, /Живучість I/, /Розвідник I/, /Мисливець I/, /Важкий калібр I/]);
+  await expect(page.locator('[data-latest-rewards] li b')).toHaveText([/Рівень 3/, /Захисник бази I/, /Живучість I/, /Розвідник I/, /Мисливець I/]);
   await expect(section(page)).not.toContainText('попередні числа');
   await expect(section(page)).not.toContainText('Досягнен');
   await expect(nav(page).getByRole('link')).toHaveCount(8);
@@ -78,7 +78,7 @@ test('a level of a later week stands above older badges, older ones carry no «�
   play(app, 802, { xp: 20000 });
   await page.goto('/#/me/achievements/802');
   const rows = page.locator('[data-latest-rewards] li');
-  await expect(rows.locator('b')).toHaveText([/Рівень 3/, /Захисник бази I/, /Живучість I/, /Розвідник I/, /Мисливець I/]);
+  await expect(rows.locator('b')).toHaveText([/Рівень 3/, /Рівень 2/, /Захисник бази I/, /Живучість I/, /Розвідник I/]);
   await expect(rows.first()).toContainText('Нове');
   await expect(rows.nth(1)).not.toContainText('Нове');
   await expect(badge(page, 'wins')).not.toContainText('Нове');
@@ -134,6 +134,7 @@ test('no WG account: the usual panel, and nothing about progress is read', async
   await page.goto('/#/me/achievements');
   await expect(page.getByText('Прив’яжіть WG-акаунт')).toBeVisible();
   await page.goto('/#/me/overview');
+  await expect(page.locator('.me-view')).toHaveAttribute('data-section', 'overview');
   await expect(page.getByText('Прив’яжіть WG-акаунт')).toBeVisible();
   await expect(card(page)).toHaveCount(0);
   expect(asked).toEqual([]);
@@ -161,6 +162,23 @@ test('loading, a failed reading, the retry and a used up budget', async ({ app, 
   await expect(page.locator('[data-level]')).toBeFocused();
 });
 
+test('a new level stays in the latest rewards also in a week full of badges', async ({ app, seed, open }) => {
+  const { page } = await visit(open, seed, { google: 'g-ach-full', games: [830] });
+  play(app, 830, { battles: 600, wins: 300, damage: 600000, frags: 600, spotted: 600, survived: 200, def: 3000, xp: 300000 });
+  await page.goto('/#/me/achievements/830');
+  await expect(page.locator('[data-latest-rewards] li b').first()).toHaveText(/Рівень 15/);
+});
+
+test('in January a week of the last year is named with one full stop', async ({ app, seed, open }) => {
+  const { page } = await visit(open, seed, { google: 'g-ach-year', games: [831] });
+  const year = new Date().getUTCFullYear();
+  play(app, 831, { battles: 20, wins: 10, xp: 10000, at: Date.UTC(year - 1, 11, 10) / 1000 });
+  await page.clock.setFixedTime(new Date(Date.UTC(year, 0, 20)));
+  await page.goto('/#/me/achievements/831');
+  await expect(page.locator('[data-weeks-note]')).toHaveText(/ р\.$/);
+  await expect(page.locator('[data-weeks-note]')).not.toHaveText(/\.\.$/);
+});
+
 test('older numbers are named quietly', async ({ app, seed, open }) => {
   const { page } = await visit(open, seed, { google: 'g-ach-stale', games: [808] }, '/#/me/games');
   typical(app, 808);
@@ -168,6 +186,12 @@ test('older numbers are named quietly', async ({ app, seed, open }) => {
   await routeOnce(page, API, (route) => route.fulfill({ json: { ...body, stale: true } }));
   await page.goto('/#/me/achievements/808');
   await expect(page.locator('[data-level]')).toContainText('Показано попередні числа');
+  // Also when the older numbers are none.
+  const none = { ...body, stale: true, xp: 0, level: 1, weeks: [], badges: body.badges.map((b) => ({ ...b, value: 0, tier: 0, reached: [] })) };
+  await routeOnce(page, API, (route) => route.fulfill({ json: none }));
+  await page.reload();
+  await expect(section(page)).toContainText('Нагород ще немає');
+  await expect(section(page)).toContainText('Показано попередні числа');
 });
 
 test('two accounts keep their own progress, a late answer of the other one is dropped', async ({ app, seed, open }) => {
@@ -232,12 +256,16 @@ test('the card of the overview follows the KPI row and leads to the screen', asy
   await expect(page.locator('[data-level]')).toContainText('Усього 3 800 XP');
 });
 
-for (const [status, error] of [[503, 'unavailable'], [429, 'rate_limited']]) {
-  test(`a card refused with ${status} is absent and the overview is whole`, async ({ app, seed, open }) => {
+for (const [status, body] of [[503, '{"error":"unavailable"}'], [429, '{"error":"rate_limited"}'], [200, '{"game":815,"xp":']]) {
+  test(`a card answered with ${status} and no numbers is absent and the overview is whole`, async ({ app, seed, open }) => {
     const { page } = await visit(open, seed, { google: 'g-ach-c' + status, games: [815] });
     typical(app, 815);
-    await page.route(API, (route) => route.fulfill({ status, json: { error } }));
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route(API, async (route) => { await held; return route.fulfill({ status, contentType: 'application/json', body }); });
     await page.goto('/#/me/overview/815');
+    await expect(card(page)).toHaveCount(1); // its place, so that the absence below is not that of an empty page
+    release();
     await expect(card(page)).toHaveCount(0);
     await expect(page.locator('.me-hero .ring')).toBeVisible();
     await expect(page.locator('.me-chart svg').first()).toBeVisible();
@@ -360,7 +388,7 @@ test('with reduced motion nothing moves', async ({ app, seed, open }) => {
 test('the privacy row is called «Нагороди» and tells what friends see only when they can', async ({ seed, open }) => {
   const { page } = await visit(open, seed, { google: 'g-ach-priv', games: [820] }, '/#/me/games');
   const { body } = await apiGet(page, '/api/me/privacy');
-  const sentence = 'У нагородах друзі бачать лише рівень і ступені нагород основного акаунта, без XP, чисел, дат і найкращих боїв.';
+  const sentence = 'У нагородах друзі бачать лише рівень і ступені нагород основного акаунта, без XP, чисел, дат і найкращих боїв. Бої до прив’язки теж враховано.';
   for (const [allowed, shown] of [[['private', 'friends'], 1], [['private'], 0]]) {
     const categories = body.categories.map((c) => (c.category === 'achievements' ? { ...c, allowed, level: 'private' } : c));
     await routeOnce(page, '**/api/me/privacy', (route) => route.fulfill({ json: { categories } }));

@@ -1,7 +1,7 @@
 // Phase 09.3: the tab «Нагороди» on the page of a friend. The friend sees the level and the steps of the
 // badges, never the numbers behind them. The literal level and steps are worked out by hand from the plan.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiGet, apiSend, befriend, fits, readAll, recordMotion, setHidden, setLevels, setProfile, settle, still, widerText } from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, fits, readAll, recordMotion, routeOnce, setHidden, setLevels, setProfile, settle, still, widerText } from './support/helpers.mjs';
 
 const ROUTE = '**/api/me/social/friends/*/achievements';
 const PAGE_READ = /\/api\/me\/social\/friends\/[^/]+$/;
@@ -229,6 +229,16 @@ test('loading, a failed reading, too many requests and the retry', async ({ app,
   await expect(rows(page)).toHaveCount(6);
   await expect(page.locator('#friend-heading')).toBeFocused();
   await expect(box(page).getByRole('alert')).toHaveCount(0);
+});
+
+test('an answer that was cut is a failure, not a closed category', async ({ app, seed, open }) => {
+  const { alice, bob } = await pair(app, seed);
+  const { page } = await open(alice);
+  await routeOnce(page, ROUTE, (route) => route.fulfill({ contentType: 'application/json', body: '{"achievements":{"lev' }));
+  await visit(page, bob);
+  await expect(box(page).getByRole('alert')).toHaveText(FAILED);
+  await retry(page).click();
+  await expect(rows(page)).toHaveCount(6);
 });
 
 for (const status of [503, 429]) {
