@@ -2,7 +2,7 @@
 
 Статус — CONFIRMED локально, на staging не перевірено. Код: [compare.js](../worker/src/auth/compare.js), історія боїв друга — [history.js](../worker/src/auth/history.js), права — [access.js](../worker/src/access.js), готові суми — [ratings.js](../worker/src/ratings.js), [міграція 0008](../worker/migrations/0008_ratings.sql). Правила — [план](PHASE07_PLAN.md#8-приватність), [ADR-022](../DECISIONS.md#adr-022), [ADR-023](../DECISIONS.md#adr-023), [ADR-024](../DECISIONS.md#adr-024). Перевірки: [07.2](TESTING.md#phase-072--друзі-сервер), [07.3](TESTING.md#phase-073--усі-гравці-сервер), [07.5](TESTING.md#phase-075--історія-боїв-друга).
 
-Екрани друзів — `docs/js/ratings.js` і `docs/js/friend.js` (07.4), історія боїв друга — `docs/js/history.js` (07.5), усі гравці — 07.6. Загальні правила сесії, заголовків, помилок і лімітів — [ME_API](ME_API.md) і [SOCIAL_API](SOCIAL_API.md).
+Екрани друзів — `docs/js/ratings.js` і `docs/js/friend.js` (07.4), історія боїв друга — `docs/js/history.js` (07.5), усі гравці — `docs/js/players.js`, перемикач двох рейтингів — `docs/js/boards.js` (07.6). Загальні правила сесії, заголовків, помилок і лімітів — [ME_API](ME_API.md) і [SOCIAL_API](SOCIAL_API.md).
 
 ## GET /api/me/ratings/friends
 
