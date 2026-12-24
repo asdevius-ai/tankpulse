@@ -27,6 +27,13 @@ export const LIMITS = {
   'social:user': [60, 900],
   'friend_code_rotate:user': [5, 3600],
   'invite_link:user': [5, 3600],
+  // Letters nobody asked for just now. With the 60 of signing in they stay under the 100 a day of the
+  // mail provider, so that a sign-in letter is never left without a place (ADR-026).
+  'notify_mail:user': [5, DAY],
+  'notify_mail:global': [20, DAY],
+  'invite_mail:user': [5, DAY],
+  'invite_mail:global': [15, DAY],
+  'unsubscribe:ip': [100, 3600], // mail providers send one-click requests from shared addresses
   'block:user': [100, DAY], // stays open when the budget of rows is used up, and reads a thousand
   // Caps on everything that writes: the short windows above add up to a whole day of the D1 Free
   // quota for one account. What a person needs to take an account back does not count in

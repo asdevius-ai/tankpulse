@@ -1,6 +1,7 @@
 import { initialsOf, searchKey, socialLimits } from '../social-policy.js';
 import { AuthError, hex, now, reply } from './common.js';
 import { ipHash, limit } from './guard.js';
+import { noticeLetter } from './letters.js';
 import { body } from './request.js';
 
 export const PUBLIC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -214,7 +215,7 @@ const BY_INVITE = `decision AS MATERIALIZED (
     FROM ordinary
   )`;
 
-async function sendRequest(req, env, s) {
+async function sendRequest(req, env, s, _url, _id, ctx) {
   const input = await json(req, ['to', 'invite']);
   const invite = input.invite === undefined ? null : input.invite;
   if ('invite' in input && typeof invite !== 'string') fail('bad_request');
@@ -236,8 +237,9 @@ async function sendRequest(req, env, s) {
       ELSE 'request_unavailable' END AS result
     FROM input JOIN actor LEFT JOIN target LEFT JOIN pair
   ), ${BY_INVITE}`;
+  const args = pairArgs(s, id);
   const result = await decisionBatch(env, req, s, {
-    context, args: [...pairArgs(s, id), invite],
+    context, args: [...args, invite],
     action: `CASE WHEN result = 'accept' THEN 'friend_accept' ELSE 'friend_request' END`,
     auditWhen: `result IN ('send', 'accept', 'request_unavailable')`,
     // The join goes first: the trigger of the request looks for it to choose the kind of notification.
@@ -254,6 +256,10 @@ async function sendRequest(req, env, s) {
       WHERE (friendships.status = 'declined' AND excluded.status = 'pending')
         OR (friendships.status = 'pending' AND friendships.requested_by <> ?1 AND excluded.status = 'accepted')`],
   });
+  if (result === 'send' || result === 'accept') {
+    await noticeLetter(env, ctx, { actorId: s.userId, to: id, at: args[2],
+      kinds: result === 'send' ? ['friend_request', 'invite_joined'] : ['friend_accepted'] });
+  }
   if (result === 'send') return reply(201, { relation: 'outgoing' });
   if (result === 'accept' || result === 'friend') return reply(200, { relation: 'friend' });
   if (result === 'outgoing') return reply(200, { relation: result });
@@ -276,7 +282,7 @@ const PENDING_ACTIONS = {
 
 function pendingAction(command) {
   const { action, where, write } = PENDING_ACTIONS[command];
-  return async (req, env, s, _url, rawId) => {
+  return async (req, env, s, _url, rawId, ctx) => {
     const id = publicId(rawId);
     if (command !== 'cancel') await json(req, []);
     await limit(env, req, [['social:user', s.userId], ['daily:user', s.userId]]);
@@ -291,9 +297,11 @@ function pendingAction(command) {
         ELSE 'none' END AS result
       FROM input JOIN actor LEFT JOIN target LEFT JOIN pair
     )`;
+    const args = pairArgs(s, id);
     const result = await decisionBatch(env, req, s, {
-      context, args: pairArgs(s, id), action: `'${action}'`, auditWhen: `result = '${command}'`, writes: [write],
+      context, args, action: `'${action}'`, auditWhen: `result = '${command}'`, writes: [write],
     });
+    if (result === 'accept') await noticeLetter(env, ctx, { actorId: s.userId, to: id, at: args[2], kinds: ['friend_accepted'] });
     if (result === command) return reply(200, { relation: command === 'accept' ? 'friend' : 'none' });
     if (result === 'friend_limit' || result === 'request_unavailable') fail(result, 409);
     if (!result) fail('login_required', 401);

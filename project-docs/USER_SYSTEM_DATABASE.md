@@ -60,7 +60,7 @@ game_ratings | account_id PK, game_id T FK game_accounts CASCADE, rev=1, stale=1
 
 Тригер rating_stale після кожної зміни players.rec_records ставить stale = 1 і збільшує rev, також для вже застарілого рядка. Запис перерахунку приймається лише з тим rev і game_id, які він прочитав. Частковий індекс privacy_board — учасники загального рейтингу. user_defaults створює всі вісім категорій приватності з рівнем private, так само як DEFAULT_LEVELS у коді. Рядки рахує [ratings.js](../worker/src/ratings.js), там же правило, коли рядок чинний.
 
-CONFIRMED локально — [0009](../worker/migrations/0009_notifications.sql) (ADR-025, ADR-027). Таблиці notifications і notification_settings описано в [API сповіщень](NOTIFICATIONS_API.md). Запрошення: invite_links (user_id PK, code UNIQUE з 22 символів; рядок означає ввімкнене посилання), invite_joins (joined_id PK, inviter_id, індекс за inviter_id; людина приходить за запрошенням один раз), invite_addresses (для листів 08.6, ще не використовується). Посилання на users каскадні, проте користувач із прив'язкою чи історією гри не видаляється, тож число приєднаних не спадає ([API запрошень](INVITES_API.md#видалення)).
+CONFIRMED локально — [0009](../worker/migrations/0009_notifications.sql) (ADR-025, ADR-027). Таблиці notifications і notification_settings описано в [API сповіщень](NOTIFICATIONS_API.md). Запрошення: invite_links (user_id PK, code UNIQUE з 22 символів; рядок означає ввімкнене посилання), invite_joins (joined_id PK, inviter_id, індекс за inviter_id; людина приходить за запрошенням один раз), invite_addresses (address_hash PK — HMAC адреси, sent_at, blocked_at — відмова без строку; пише [letters.js](../worker/src/auth/letters.js), 08.6). `notifications.mailed_at` і `notification_settings.unsubscribe_token` — для листів 08.5; міграцію 0009 не змінено. Посилання на users каскадні, проте користувач із прив'язкою чи історією гри не видаляється, тож число приєднаних не спадає ([API запрошень](INVITES_API.md#видалення)).
 
 Очищення auth_attempts з Phase 04 прибирає також використані email-спроби, а не лише прострочені, тож пошта в subject живе не довше строку дії посилання або до першого використання плюс наступного початку входу. PROPOSED — шифрувати subject ключем, виведеним із секрету в листі, щоб відкрита пошта взагалі не лежала в D1. Не реалізовано, бо пов’язано з ADR-009.
 
@@ -94,7 +94,7 @@ erDiagram
 
 Профіль 1:1 за user_id. За [ADR-018](../DECISIONS.md#adr-018) одна таблиця `friendships` зберігає пару і стан `pending`, `accepted` або `declined`. `user_blocks` зберігає напрямлений блок, `user_social_settings` — налаштування пошуку, політику запитів та код. Схему [0007](../worker/migrations/0007_social.sql) перевірено локально. Сповіщення — таблиці [0009](../worker/migrations/0009_notifications.sql) нижче, для нагород і платежів — унікальний ключ джерела події. Деталі у [специфікації](USER_SYSTEM_ARCHITECTURE.md).
 
-CONFIRMED локально — [0009](../worker/migrations/0009_notifications.sql) (ADR-025, Phase 08.1). Відкат — [0009_down](../worker/rollback/0009_down.sql), спершу Worker. Таблиці `invite_*` поки не читає й не пише жоден код.
+CONFIRMED локально — [0009](../worker/migrations/0009_notifications.sql) (ADR-025, Phase 08.1). Відкат — [0009_down](../worker/rollback/0009_down.sql), спершу Worker. Таблиці `invite_*` читає й пише лише код запрошень (08.3, 08.6).
 
 Таблиця | Поля | Обмеження та індекси
 ---|---|---

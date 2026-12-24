@@ -11,7 +11,9 @@ const GATE = '__Host-tankpulse-stage';
 const GATE_TTL = 7 * 86400;
 const AUTH_VARS = ['USER_CORE', 'AUTH_SESSIONS', 'APP_ORIGIN', 'AUTH_SECRET', 'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET', 'WG_APPLICATION_ID', 'RESEND_API_KEY', 'EMAIL_FROM', 'EMAIL_ALLOWLIST',
-  'EMAIL_SIGNUP', 'RATE_LIMITER'];
+  'EMAIL_SIGNUP', 'RATE_LIMITER',
+  // Phase 08 letters. Allowed but not set anywhere: see project-docs/LETTERS_CHECKLIST.md.
+  'NOTIFY_MAIL', 'INVITE_MAIL', 'INVITE_KEYS'];
 
 // Phase 04 (ADR-012): real WG polling only for the accounts the owner allowed (secret
 // STAGE_POLL_ACCOUNTS, at most two), only while STAGE_POLL_UNTIL is in the future. Cron is
@@ -97,7 +99,9 @@ async function route(request, env, ctx, probe) {
       || !request.headers.get('Authorization')) return missing();
     return handleRequest(request, { DB: env.DB, USER_CORE: env.USER_CORE }, ctx, {});
   }
-  if (pathname.startsWith('/api/auth/') || isMePath(pathname)) {
+  // The way out of the letters stays behind the gate: the page of the site can use it, a mail
+  // program cannot.
+  if (pathname.startsWith('/api/auth/') || isMePath(pathname) || pathname === '/api/mail/unsubscribe') {
     const authEnv = { DB: env.DB };
     for (const name of AUTH_VARS) authEnv[name] = env[name];
     return handleRequest(request, authEnv, ctx, {});

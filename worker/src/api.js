@@ -5,6 +5,7 @@ import { authRoute, isAuthPath } from './auth/routes.js';
 import { VISIBLE_PENDING, handleBattle } from './mod.js';
 import { SUM_COLS, lastNSql, periodSql } from './stats.js';
 import { isMePath, meRoute } from './auth/me.js';
+import { UNSUBSCRIBE, mailRoute } from './auth/letters.js';
 import { readsLeft, reserve, withReadBudget, withinBurst } from './auth/quota.js';
 import { AuthError } from './auth/common.js';
 import { readSession } from './sessions.js';
@@ -253,7 +254,8 @@ const PUBLIC_READS = ['/api/players', '/api/aggregate', '/api/records', '/api/ba
 export async function handleRequest(req, env, ctx, { poll }) {
   const url = new URL(req.url);
   if (isAuthPath(url.pathname)) return withReadBudget(env, req, ctx, (own) => authRoute(req, own, url));
-  if (isMePath(url.pathname)) return withReadBudget(env, req, ctx, (own) => meRoute(req, own, url));
+  if (isMePath(url.pathname)) return withReadBudget(env, req, ctx, (own) => meRoute(req, own, url, ctx));
+  if (url.pathname === UNSUBSCRIBE) return mailRoute(req, env, url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   if (req.method !== 'GET' || !PUBLIC_READS.includes(path)) return route(req, env, url, path, poll);
   const refuse = (status, error) => json({ error }, status, { 'Cache-Control': 'private, no-store', ...corsHeaders(req, env) });

@@ -120,7 +120,9 @@ export async function startServer() {
     for (const sql of migrations) DB.raw.exec(sql);
     DB.raw.exec(fixture);
     env.DB = DB;
-    Object.assign(env, { EMAIL_ALLOWLIST: '', EMAIL_SIGNUP: 'enabled' }, extraEnv);
+    // The letters of Phase 08 are off unless a test switches them on.
+    Object.assign(env, { EMAIL_ALLOWLIST: '', EMAIL_SIGNUP: 'enabled', NOTIFY_MAIL: undefined, INVITE_MAIL: undefined,
+      INVITE_KEYS: undefined }, extraEnv);
     doubles.current = providers();
     world.current = makeWorld(() => Math.floor(Date.now() / 1000));
     world.current.add(1, 4); // the fixture player, so a poll finds every active player

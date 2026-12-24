@@ -407,7 +407,7 @@ const MARK = '/api/me/notifications/read';
 const isCapped = (method, path) => (method === 'GET' ? !LIGHT.includes(path)
   : path === MARK || (method !== 'PUT' && /^\/api\/me\/(friend-requests|friends|blocks)(\/|$)/.test(path)));
 
-export async function meRoute(req, env, url) {
+export async function meRoute(req, env, url, ctx) {
   const path = url.pathname.replace(/\/+$/, '');
   if (!enabled(env) || url.protocol !== 'https:' || !env.APP_ORIGIN || url.origin !== env.APP_ORIGIN) {
     return reply(404, { error: 'not_found' });
@@ -431,7 +431,7 @@ export async function meRoute(req, env, url) {
     if (!(await withinBurst(env, req))) return reply(429, { error: 'rate_limited' });
     const s = await session(req, env, { csrf: write, capped: isCapped(req.method, path) });
     if (!write || path === MARK) softLimit(env, s.userId);
-    if (social) return await handler(req, env, s, url, social.id);
+    if (social) return await handler(req, env, s, url, social.id, ctx);
     return detail ? await getBattle(req, env, s, url, detail[1]) : await handler(req, env, s, url);
   } catch (e) {
     if (e instanceof AuthError) return reply(e.status, { error: e.reason });

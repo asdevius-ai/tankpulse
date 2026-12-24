@@ -437,7 +437,7 @@ test('session, Origin, CSRF, methods and body', async () => {
   }
   assert.deepEqual((await w.overview(w.inv)).link, { code });
   for (const [method, path, expected] of [['GET', 'invites/link', 404], ['PUT', 'invites/link', 404], ['GET', 'invites/open', 404],
-    ['POST', 'invites', 404], ['POST', 'invites/mail', 404], ['GET', 'invites/x', 404], ['OPTIONS', 'invites', 405]]) {
+    ['POST', 'invites', 404], ['POST', 'invites/mail', 403], ['GET', 'invites/mail', 404], ['GET', 'invites/x', 404], ['OPTIONS', 'invites', 405]]) {
     assert.equal((await w.call(w.inv, method, path, method === 'GET' ? undefined : {})).status, expected, `${method} ${path}`);
   }
   const bad = [['invites/link', { code }], ['invites/open', {}], ['invites/open', { code, x: 1 }], ['invites/open', { code: 7 }],

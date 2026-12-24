@@ -1,8 +1,9 @@
 // Invitation links under /api/me/invites (Phase 08.3, ADR-027). A link leads to the social card of
 // its owner and an ordinary friend request; social.js records the join with that request.
 // me.js checks the session, Origin and CSRF before any handler here runs.
-import { AuthError, now, randomToken, reply } from './common.js';
+import { AuthError, normalizeEmail, now, randomToken, reply } from './common.js';
 import { limit } from './guard.js';
+import { invitationLetter, inviteReady, later, unmetered } from './letters.js';
 import { body } from './request.js';
 import { CARD_FIELDS, PROFILE_JOIN, REACHABLE, RELATION, RELATION_JOINS, card, decisionBatch, joinState } from './social.js';
 
@@ -28,7 +29,7 @@ async function overview(req, env, s) {
     link: linkOf(row.code),
     state: row.discoverability === 'hidden' ? 'hidden' : row.request_policy === 'nobody' ? 'no_requests' : 'ok',
     joined: row.joined,
-    mail: 'off', // invitation letters come in 08.6
+    mail: inviteReady(env) ? 'ready' : 'off',
   });
 }
 
@@ -63,6 +64,24 @@ async function removeLink(req, env, s) {
   return reply(204);
 }
 
+// An invitation by letter. After the checks of the sender's own side the answer is always the same
+// and comes before any look at the address, so it tells nothing about it (ADR-027).
+async function mailLink(req, env, s, _url, _id, ctx) {
+  if (!inviteReady(env)) throw new AuthError('email_unavailable', 403);
+  const email = normalizeEmail((await json(req, ['email'])).email);
+  if (!email) throw new AuthError('invalid_email');
+  // A link that does not work, or by which no request can be sent, is not worth a letter.
+  const code = await env.DB.prepare(`SELECT l.code FROM invite_links l
+    JOIN user_social_settings settings ON settings.user_id = l.user_id
+    WHERE l.user_id = ? AND settings.discoverability <> 'hidden' AND settings.request_policy <> 'nobody'`)
+    .bind(s.userId).first('code');
+  if (!code) throw new AuthError('link_required', 409);
+  // Every accepted attempt counts, also one that sends nothing: else the limit would tell them apart.
+  await limit(env, req, [['invite_mail:user', s.userId], ['daily:user', s.userId]]);
+  await later(ctx, 'invitation letter', () => invitationLetter(unmetered(env), req, { userId: s.userId, email, code }));
+  return reply(202, {});
+}
+
 // The card and the reachability are those of the lookup by friend code. `join` adds only what the
 // viewer's own profile and the inviter's age say, never the inviter's blocks or request policy.
 async function open(req, env, s) {
@@ -85,6 +104,7 @@ const ROUTES = new Map([
   ['/invites', { GET: overview }],
   ['/invites/link', { POST: createLink, DELETE: removeLink }],
   ['/invites/open', { POST: open }],
+  ['/invites/mail', { POST: mailLink }],
 ]);
 
 export function invitesHandler(method, path) {

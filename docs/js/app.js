@@ -1,14 +1,15 @@
-import { CONFIG } from './config.js?v=my19jt4p';
-import { rollingWn8, summarize } from './wn8.js?v=my19jt4p';
+import { CONFIG } from './config.js?v=my1avyyw';
+import { rollingWn8, summarize } from './wn8.js?v=my1avyyw';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my19jt4p';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my19jt4p';
-import { viewBattle } from './battle.js?v=my19jt4p';
-import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my19jt4p';
-import { viewProfile } from './profile.js?v=my19jt4p';
-import { viewInvite } from './invite.js?v=my19jt4p';
+} from './ui.js?v=my1avyyw';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my1avyyw';
+import { viewBattle } from './battle.js?v=my1avyyw';
+import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my1avyyw';
+import { viewProfile } from './profile.js?v=my1avyyw';
+import { viewInvite } from './invite.js?v=my1avyyw';
+import { viewUnsubscribe } from './unsubscribe.js?v=my1avyyw';
 
 const app = document.getElementById('app');
 const state = {
@@ -780,7 +781,7 @@ function syncTabs(tab) {
 }
 
 const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
-const tabFor = (a) => (a === 'me' || a === 'invite' ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
+const tabFor = (a) => (['me', 'invite', 'unsubscribe'].includes(a) ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 let profileRequest;
 let profileResume;
 
@@ -809,6 +810,7 @@ async function route() {
     else if (a === 'tank') await viewTank(b, view);
     else if (a === 'mods') await viewMods(view);
     else if (a === 'auth') await viewAuthRoute(app, b, arg || '');
+    else if (a === 'unsubscribe') viewUnsubscribe(app, b || '');
     else if (a === 'me') {
       profileRequest = new AbortController();
       const root = document.createElement('div');

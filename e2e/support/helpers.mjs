@@ -233,7 +233,12 @@ export const still = (page) => expect.poll(() => page.locator('.me-view').evalua
 // Fonts of other systems are wider than those of Windows: the sections took 24% more on the Linux of the CI.
 // `measure` and `scope` are for a page without the menu of the profile.
 export async function widerText(page, { measure = '.me-navigation a > span:not([data-incoming-requests])', scope = '.me-view, .me-view *', spacing = '.16em' } = {}) {
-  const width = () => page.locator(measure).evaluateAll((list) => list.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0));
+  // The text itself, line by line: a button that already fills a narrow window grows in height only.
+  const width = () => page.locator(measure).evaluateAll((list) => list.reduce((sum, el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return sum + [...range.getClientRects()].reduce((all, rect) => all + rect.width, 0);
+  }, 0));
   const before = await width();
   await page.addStyleTag({ content: `${scope} { letter-spacing: ${spacing} !important; }` });
   expect(await width()).toBeGreaterThan(before * 1.24);

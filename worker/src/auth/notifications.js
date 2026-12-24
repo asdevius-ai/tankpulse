@@ -3,14 +3,11 @@
 // is shown. me.js checks the session, Origin and CSRF before any handler here runs.
 import { AuthError, now, reply } from './common.js';
 import { limit } from './guard.js';
+import { NOTIFY_CAP, NOTIFY_KEEP, NOTIFY_QUIET, SETTINGS, VISIBLE } from './letters.js';
 import { body } from './request.js';
 import { CARD_FIELDS, PROFILE_JOIN, PUBLIC_ID, VIEWER_EDGES, card, decisionBatch } from './social.js';
 
-const DAY = 86400;
-// The triggers of 0009 repeat these numbers; a test compares them.
-export const NOTIFY_QUIET = 30 * DAY;
-export const NOTIFY_KEEP = 90 * DAY;
-export const NOTIFY_CAP = 100;
+export { NOTIFY_CAP, NOTIFY_KEEP, NOTIFY_QUIET };
 
 export const KINDS = ['friend_request', 'friend_accepted', 'invite_joined'];
 const SETTING_KEYS = ['requests', 'accepted', 'joined'];
@@ -20,16 +17,6 @@ const READ_BODY = 16384;
 
 const fail = (code, status = 400) => { throw new AuthError(code, status); };
 
-// The one condition of the list, the counter and the mark. ?1 is the recipient, ?2 the time now,
-// s is notification_settings by LEFT JOIN. Cancelled, blocked and inactive all just do not match.
-const VISIBLE = `n.user_id = ?1 AND n.raised_at > ?2 - ${NOTIFY_KEEP}
-  AND CASE n.kind WHEN 'friend_request' THEN coalesce(s.requests, 'site') WHEN 'invite_joined' THEN coalesce(s.joined, 'site')
-    WHEN 'friend_accepted' THEN coalesce(s.accepted, 'site') ELSE 'off' END <> 'off'
-  AND EXISTS (SELECT 1 FROM users u WHERE u.id = n.actor_id AND u.status = 'active')
-  AND EXISTS (SELECT 1 FROM friendships f WHERE f.user_lo = min(n.user_id, n.actor_id) AND f.user_hi = max(n.user_id, n.actor_id)
-    AND CASE n.kind WHEN 'friend_accepted' THEN f.status = 'accepted' AND f.requested_by = n.user_id
-      ELSE f.status = 'pending' AND f.requested_by = n.actor_id END)`;
-const SETTINGS = 'LEFT JOIN notification_settings s ON s.user_id = n.user_id';
 const EDGE = 'friendships e ON e.user_lo = min(n.user_id, n.actor_id) AND e.user_hi = max(n.user_id, n.actor_id)';
 // The time of the current request or consent, never of the first alert: an old date or an old place
 // in the list would show that the request had been taken back before.

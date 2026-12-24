@@ -644,6 +644,8 @@ test('an ended session turns the page into the one before a sign-in, with the co
   const host = await inviter(app, seed);
   const guest = await person(app, seed, open, 'Novyk');
   await visit(guest.page, host.code);
+  // Ends only after the card is there, else the reading of the card already meets no session.
+  await expect(button(guest.page, JOIN)).toBeVisible();
   app.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(guest.user.userId);
   await button(guest.page, JOIN).click();
   await expect(guest.page.locator('.auth')).toContainText('Гравець TankPulse запрошує вас.');

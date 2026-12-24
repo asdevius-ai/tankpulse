@@ -1,5 +1,5 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my19jt4p';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my19jt4p';
+import { INVITE_CODE, call, send } from './auth.js?v=my1avyyw';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my1avyyw';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -239,8 +239,14 @@ const inviteNote = (name, text, setting) => `<p class="me-note">${icon(name)}<sp
 // The link leads to the invitation page of this very site.
 const inviteUrl = (code) => `${location.origin}${location.pathname}#/invite/${code}`;
 
-// The card «Запросити в TankPulse»; `asking` is the change waiting for a yes, '' when none is.
-function renderInvite({ link, state, joined, mail }, asking) {
+// Offered only while the server sends letters and the link works: it would refuse otherwise.
+const inviteMail = (draft) => `<form class="me-form" data-invite-mail><label class="me-lab" for="invite-mail">Запросити листом</label>
+      <div class="me-join"><input id="invite-mail" type="text" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="name@example.com" autocomplete="off" required maxlength="254" value="${esc(draft)}" data-invite-email><button class="btn" type="submit" data-invite-send>Надіслати</button></div>
+      <p class="muted small">У листі буде ваше посилання, без вашого імені. До 5 листів на добу. Адресу не зберігаємо</p></form>`;
+
+// The card «Запросити в TankPulse»; `asking` is the change waiting for a yes, '' when none is, `draft`
+// the address being typed.
+function renderInvite({ link, state, joined, mail }, asking, draft) {
   const code = INVITE_CODE.test(link?.code) ? link.code : null;
   const stands = {
     hidden: [code ? 'Посилання зараз не діє' : 'Посилання не діятиме', 'у «Соціальній приватності» для «Хто може знайти мене» вибрано «Ніхто».', 'discoverability'],
@@ -248,7 +254,8 @@ function renderInvite({ link, state, joined, mail }, asking) {
   }[state];
   const notice = stands ? inviteNote('alert', `${stands[0]}: ${stands[1]}`, stands[2]) : '';
   const intro = '<p class="muted small">Хто відкриє посилання й увійде, побачить ваше ім’я й аватар і зможе надіслати вам запит у друзі. До входу видно лише, що запрошує гравець TankPulse</p>';
-  const letters = mail === 'off' ? '<p class="muted small">Листів-запрошень поки не надсилаємо. Передайте посилання самі</p>' : '';
+  const letters = mail !== 'ready' ? '<p class="muted small">Листів-запрошень поки не надсилаємо. Передайте посилання самі</p>'
+    : code && !stands ? inviteMail(draft) : '';
   if (!code) {
     return `${inviteTitle(joined)}${notice}${intro}
       <div class="me-acts"><button class="btn gold" type="button" data-invite-do="create">${icon('link')}Створити посилання</button></div>${letters}`;
@@ -335,6 +342,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   let search = null;
   let invite = null;
   let asking = '';
+  let mailDraft = '';
   let inviteVersion = 0;
   let busy = false;
   let viewVersion = 0;
@@ -479,10 +487,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   function drawInvite() {
     const target = panel.querySelector('[data-invite]');
     const held = target.contains(document.activeElement) && document.activeElement.closest('button, input');
-    const again = held && ['data-invite-do', 'data-invite-ask', 'data-invite-copy', 'data-invite-link', 'data-invite-setting']
+    const again = held && ['data-invite-do', 'data-invite-ask', 'data-invite-copy', 'data-invite-link', 'data-invite-setting', 'data-invite-email', 'data-invite-send']
       .find((name) => held.hasAttribute(name));
-    target.innerHTML = renderInvite(invite, asking);
-    if (again) focus(`[data-invite] [${again}="${held.getAttribute(again)}"]`);
+    target.innerHTML = renderInvite(invite, asking, mailDraft);
+    if (again && focus(`[data-invite] [${again}="${held.getAttribute(again)}"]`) && again === 'data-invite-email') {
+      document.activeElement.setSelectionRange(mailDraft.length, mailDraft.length);
+    }
   }
 
   // `quiet` keeps what is on the screen until a different answer has come, and on a failure.
@@ -494,6 +504,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (!quiet) {
       invite = null;
       asking = '';
+      mailDraft = '';
       target.innerHTML = `${inviteTitle()}${loading('Завантажуємо запрошення…')}`;
     }
     try {
@@ -541,6 +552,37 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
         focus(`[data-invite] [data-invite-ask="${kind}"]`) || focus('[data-invite-copy]') || focus('[data-invite] button');
       }
     }
+  }
+
+  // The answer says nothing about the address: whether a letter goes is decided after it.
+  async function sendInvitation() {
+    const email = panel.querySelector('[data-invite-email]').value.trim();
+    if (!email) return;
+    problem();
+    status();
+    setBusy(true);
+    let stale = false;
+    try {
+      await api('invites/mail', 'POST', { email }, 'Не вдалося підтвердити запрошення листом. Спробуйте ще раз у «Друзях».');
+      if (!live()) return;
+      mailDraft = '';
+      status('Прийнято. Якщо цій адресі зараз можна написати, ми надішлемо лист');
+    } catch (error) {
+      if (!live()) return;
+      const why = {
+        rate_limited: 'Забагато листів. Можна надіслати до 5 на добу, спробуйте пізніше', invalid_email: 'Перевірте адресу пошти',
+        link_required: 'Ваше посилання зараз не діє, листа не надіслано', email_unavailable: 'Листів-запрошень поки не надсилаємо',
+      }[error.message];
+      alert.innerHTML = failure(why || errorMessage(error));
+      stale = ['link_required', 'email_unavailable'].includes(error.message);
+    }
+    setBusy(false);
+    const input = panel.querySelector('[data-invite-email]');
+    if (!input) return;
+    input.value = mailDraft;
+    input.focus();
+    // What the block offers no longer holds.
+    if (stale) void loadInvite({ quiet: true });
   }
 
   function ask(kind) {
@@ -790,6 +832,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (busy) return;
     const form = event.target;
     if (form.matches('[data-friends-privacy]')) return void saveSettings(form);
+    if (form.matches('[data-invite-mail]')) return void sendInvitation();
     if (!form.dataset.friendsSearch) return;
     const input = form.querySelector('input');
     const value = input.value.trim();
@@ -801,6 +844,9 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
 
   shell.addEventListener('click', onClick);
   shell.addEventListener('submit', onSubmit);
+  shell.addEventListener('input', ({ target }) => {
+    if (target.matches('[data-invite-email]')) mailDraft = target.value;
+  });
   shell.addEventListener('keydown', closeMenu);
   root.querySelector('.me-tabs').addEventListener('keydown', (event) => {
     const index = tabButtons.indexOf(event.target);

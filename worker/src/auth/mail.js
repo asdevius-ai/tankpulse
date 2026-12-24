@@ -29,6 +29,25 @@ export function deliveryAllowed(env, to) {
   return list.includes(to);
 }
 
+// The one place that calls Resend. Returns 'sent' or 'failed'. JSON.stringify leaves out an absent
+// `headers`, so the sign-in letters stay as they were.
+async function deliver(env, { to, subject, text, html, headers, idempotencyKey }) {
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify({ from: env.EMAIL_FROM || 'TankPulse <onboarding@resend.dev>', to: [to], subject, text, html, headers }),
+    });
+    return res.ok ? 'sent' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
 // Returns 'sent', 'suppressed' or 'failed'. The caller keeps its response neutral either way.
 export async function sendMail(env, { to, kind, link, idempotencyKey }) {
   if (!env.RESEND_API_KEY || !deliveryAllowed(env, to)) return 'suppressed';
@@ -38,18 +57,30 @@ export async function sendMail(env, { to, kind, link, idempotencyKey }) {
   const html = `<p>${escapeHtml(intro)}</p><p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p>`
     + (expiry ? `<p>${escapeHtml(expiry.trim())}</p>` : '')
     + '<p>Якщо це були не ви, просто проігноруйте лист.</p>';
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': idempotencyKey,
-      },
-      body: JSON.stringify({ from: env.EMAIL_FROM || 'TankPulse <onboarding@resend.dev>', to: [to], subject, text, html }),
-    });
-    return res.ok ? 'sent' : 'failed';
-  } catch {
-    return 'failed';
-  }
+  return deliver(env, { to, subject, text, html, idempotencyKey });
+}
+
+// Letters nobody asked for just now: a notification and an invitation (ADR-026, ADR-027). Neither
+// names a person or an event, a mailbox may be shared. `stop` is the token of the way out.
+const anchor = (link) => `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>`;
+const LETTERS = {
+  notice: ['TankPulse: нове сповіщення', ['У вас нове сповіщення.'], 'Не хочете таких листів?', 'Відкрити сповіщення можна, увійшовши на сайт.'],
+  invite: ['Запрошення до TankPulse', ['Гравець TankPulse запрошує вас.',
+    'TankPulse записує бої World of Tanks (EU), рахує WN8 і показує рейтинг друзів.'],
+  'Більше не запрошувати:', 'Якщо ви не чекали цього листа, нічого робити не треба.'],
+};
+export async function sendLetter(env, { to, kind, link, stop, idempotencyKey }) {
+  if (!env.RESEND_API_KEY || !deliveryAllowed(env, to)) return 'suppressed';
+  const [subject, intro, refuse, note] = LETTERS[kind];
+  // The link in the text keeps the token after #, out of every server log. A mail program posts to
+  // the address of the header by itself (RFC 8058).
+  const page = `${env.APP_ORIGIN}/#/unsubscribe/${stop}`;
+  const text = `${intro.join('\n\n')}\n\n${link}\n\n${note}\n\n${refuse} ${page}`;
+  const html = intro.map((line) => `<p>${escapeHtml(line)}</p>`).join('') + `<p>${anchor(link)}</p>`
+    + `<p>${escapeHtml(note)}</p><p>${escapeHtml(refuse)} ${anchor(page)}</p>`;
+  const headers = {
+    'List-Unsubscribe': `<${env.APP_ORIGIN}/api/mail/unsubscribe?t=${stop}>`,
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+  };
+  return deliver(env, { to, subject, text, html, headers, idempotencyKey });
 }

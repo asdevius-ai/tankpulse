@@ -379,7 +379,7 @@ test('settings: defaults, letters only with the switch and a confirmed address',
   address(w, Ann);
   assert.deepEqual((await w.patch(Ann, { accepted: 'mail', requests: 'mail' })).json,
     { requests: 'mail', accepted: 'mail', joined: 'off', mail: 'ready' });
-  // Nothing is ever sent in this subphase.
+  // Nothing is sent: this server may write to the allowed addresses only (letters.test.mjs).
   await w.send(w.Bob, Ann);
   assert.equal(w.t.mail.length, 0);
   // Turning letters off stays possible with the switch off.
