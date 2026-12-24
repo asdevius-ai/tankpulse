@@ -62,7 +62,7 @@ game_ratings | account_id PK, game_id T FK game_accounts CASCADE, rev=1, stale=1
 
 CONFIRMED на staging 2026-12-24 — [0009](../worker/migrations/0009_notifications.sql) (ADR-025, ADR-027). Таблиці notifications і notification_settings описано в [API сповіщень](NOTIFICATIONS_API.md). Запрошення: invite_links (user_id PK, code UNIQUE з 22 символів; рядок означає ввімкнене посилання), invite_joins (joined_id PK, inviter_id, індекс за inviter_id; людина приходить за запрошенням один раз), invite_addresses (address_hash PK — HMAC адреси, sent_at, blocked_at — відмова без строку; пише [letters.js](../worker/src/auth/letters.js), 08.6). `notifications.mailed_at` і `notification_settings.unsubscribe_token` — для листів 08.5; міграцію 0009 не змінено. Посилання на users каскадні, проте користувач із прив'язкою чи історією гри не видаляється, тож число приєднаних не спадає ([API запрошень](INVITES_API.md#видалення)).
 
-CONFIRMED локально — [0010](../worker/migrations/0010_progress.sql) (ADR-028, ADR-029). Відкат — [0010_down](../worker/rollback/0010_down.sql), спершу Worker.
+CONFIRMED на staging 2026-12-24 — [0010](../worker/migrations/0010_progress.sql) (ADR-028, ADR-029). Відкат — [0010_down](../worker/rollback/0010_down.sql), спершу Worker.
 
 Таблиця | Поля | Обмеження та індекси
 ---|---|---
