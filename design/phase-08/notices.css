@@ -1,0 +1,23 @@
+/* Only what the shared styles of the site do not have; see README.md. */
+/* The bell beside «Акаунт» in the header. One wrapper keeps both at the right edge. */
+.top-me { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.top-me .auth-link { margin-left: 0; }
+.top-bell { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-variant-numeric: tabular-nums; }
+.top-bell .ico { width: 17px; height: 17px; }
+.top-bell b { color: var(--gold); font-weight: 700; }
+.top-bell[aria-current] { border-color: var(--gold); }
+/* The pill is 32px high, the target 44px. */
+.top-bell::after { content: ""; position: absolute; inset: -6px -4px; }
+/* The header has the short labels of the site a little earlier, so the bell never makes it scroll sideways. */
+@media (max-width: 1240px) {
+  .status .long, .tabs a .lg { display: none; }
+  .tabs a .sm { display: inline; }
+}
+@media (min-width: 761px) and (max-width: 900px) { .top-in { flex-wrap: wrap; column-gap: 12px; } .tabs a { padding-inline: 9px; } .brand small { display: none; } }
+/* On a phone the switches of the settings get the 44px of the other sections. */
+@media (max-width: 760px) { .me-view .me-priv .me-seg label { min-height: 44px; } }
+
+/* Prototype only: the switch of states, as in design/phase-07. */
+.rt-demo { max-width: 1240px; margin: 22px auto 0; color: var(--muted); font-size: 13px; }
+.rt-demo > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rt-demo [aria-pressed="true"] { border-color: var(--gold); }
