@@ -1,13 +1,13 @@
-import { CONFIG } from './config.js?v=my0yj2hq';
-import { rollingWn8, summarize } from './wn8.js?v=my0yj2hq';
+import { CONFIG } from './config.js?v=my10dr8i';
+import { rollingWn8, summarize } from './wn8.js?v=my10dr8i';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my0yj2hq';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my0yj2hq';
-import { viewBattle } from './battle.js?v=my0yj2hq';
-import { initAuth, onAccountChange, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my0yj2hq';
-import { viewProfile } from './profile.js?v=my0yj2hq';
+} from './ui.js?v=my10dr8i';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my10dr8i';
+import { viewBattle } from './battle.js?v=my10dr8i';
+import { initAuth, onAccountChange, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my10dr8i';
+import { viewProfile } from './profile.js?v=my10dr8i';
 
 const app = document.getElementById('app');
 const state = {

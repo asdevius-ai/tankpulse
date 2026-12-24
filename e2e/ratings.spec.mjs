@@ -1,7 +1,7 @@
 // Phase 07.4: the rating among friends at #/me/ratings.
 import { test, expect } from './fixtures.mjs';
 import {
-  addBattles, apiGet, apiSend, befriend, cookieFor, fits, recordMotion, setHidden, setLevels, setProfile, still,
+  addBattles, apiGet, apiSend, befriend, cookieFor, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText,
 } from './support/helpers.mjs';
 
 const PATH = '/api/me/ratings/friends';
@@ -467,6 +467,30 @@ for (const width of [1440, 1000, 780, 390, 320]) {
     }
   });
 }
+
+// The CI on Linux has wider letters than Windows. No section or switch may depend on how wide they are.
+test('with wider letters every section, switch and tab stays in reach at every width', async ({ app, seed, open }) => {
+  const { aster, birch, dahlia } = await company(app, seed);
+  const { page: sender } = await open(await person(app, seed, 'Newcomer'));
+  expect((await apiSend(sender, 'POST', '/api/me/friend-requests', { to: aster.publicId })).status).toBe(201);
+  setLevels(app, birch, 'friends', 'battles');
+  const { page } = await open(aster);
+  for (const [path, ready] of [['/#/me/ratings', '.ratings-panel tbody tr'], ['/#/me/friends/' + birch.publicId, '#friend-heading'], ['/#/me/friends/' + dahlia.publicId, '#friend-heading'], ['/#/me/friends', '#friends-heading']]) {
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto('about:blank');
+    await page.goto(path);
+    await expect(page.locator(ready).first()).toBeVisible();
+    await expect(page.locator('.me-navigation').getByLabel('Нових запитів: 1')).toBeVisible();
+    await widerText(page);
+    for (const width of [1440, 1100, 1081, 1080, 1040, 1000, 900, 780, 761, 760, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await fits(page), `${path} ${width}`).toBe(true);
+      await inReach(page, page.locator('.me-navigation a, .friends-panel .me-seg button'));
+      // Nothing is hidden behind a sideways scroll either.
+      expect(await page.locator('.me-navigation nav, .friends-panel .me-seg').evaluateAll((list) => list.filter((el) => el.scrollWidth > el.clientWidth + 1).length), `${path} ${width}`).toBe(0);
+    }
+  }
+});
 
 test('reduced motion: nothing moves', async ({ app, seed, open }) => {
   const { aster } = await company(app, seed);

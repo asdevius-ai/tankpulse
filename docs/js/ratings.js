@@ -1,14 +1,15 @@
-// The rating among friends at #/me/ratings (Phase 07.4). The API gives the numbers of everybody the
-// viewer may see now, places and order are made here (ranking.js). Nothing of others is stored: the
-// answer lives in this closure and goes with the section.
-import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my0yj2hq';
-import { MINIMUM, WINDOWS, ranked, reader } from './ranking.js?v=my0yj2hq';
-import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my0yj2hq';
+// The rating among friends (Phase 07.4), one of the two boards of boards.js, and the parts it shares with
+// all players (players.js) and the page of a friend. The API gives the numbers of everybody the viewer
+// may see now, places and order are made here (ranking.js). Nothing of others is stored: the answer
+// lives in this closure and goes with the board.
+import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my10dr8i';
+import { MINIMUM, SORTS, WINDOWS, ranked, reader } from './ranking.js?v=my10dr8i';
+import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my10dr8i';
 
 const COLUMNS = [['wn8', 'WN8'], ['winrate', 'Вінрейт'], ['damage', 'Шкода'], ['battles', 'Бої']];
 const toFriends = '<a class="btn" href="#/me/friends">Перейти до друзів</a>';
 
-// ------------------------------------------- shared with the page of a friend
+// ------------------------------------ shared with all players and the page of a friend
 
 export const noteHtml = (name, html) => `<p class="me-note">${icon(name)}<span>${html}</span></p>`;
 export const basis = noteHtml('chart', 'Враховано підтверджені бої основного акаунта, які записав TankPulse, також до прив’язки. 7 і 30 днів рахуються цілими добами за UTC, тому числа можуть трохи відрізнятися від вкладки «Статистика».');
@@ -19,6 +20,7 @@ export function markPeriod(root, active) {
     button.setAttribute('aria-pressed', button.dataset.window === active);
   }
 }
+export const NONE = '<span class="muted">—</span>';
 export const loadFailure = (error, title) => failure(error.message === 'rate_limited' ? tooMany.join(' ') : title, 'view');
 
 // One line of a constant height below the numbers, so that nothing moves when it changes.
@@ -37,15 +39,37 @@ export function put(target, html, quiet) {
   return true;
 }
 
+// The table of a rating. `sorts` are the columns that can be chosen, the others are only titles.
+export const headHtml = ({ sort, ascending }, sorts = SORTS) => `<tr><th scope="col" class="num"><span aria-hidden="true">№</span><span class="sr-only">Місце</span></th><th scope="col">Гравець</th>${COLUMNS.map(([key, label]) =>
+  (sorts.includes(key) ? `<th scope="col" class="num"${sort === key ? ` aria-sort="${ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${key}">${label}${sort === key ? (ascending ? ' ▲' : ' ▼') : ''}</button></th>`
+    : `<th scope="col" class="num">${label}</th>`)).join('')}</tr>`;
+export const tableHtml = (label, head) => `<div class="me-table rt-table" tabindex="0" role="region" aria-label="${label}"><table><thead>${head}</thead><tbody></tbody></table></div>`;
+// `who` is the avatar and the name, a link or plain; `w` the numbers or nothing.
+export const rowHtml = ({ i, place, you, who, w, attributes = '' }) => `<tr${attributes} style="--i:${Math.min(i, 12)}"${you ? ' class="current"' : ''}><td class="num">${place ? fmt0(place) : NONE}</td>
+      <th scope="row">${who}</th>
+      <td class="num">${w?.wn8 == null ? NONE : wn8Html(w.wn8, '', 'sm')}</td><td class="num">${w ? fmtPct(w.winrate) : NONE}</td><td class="num">${w ? fmt0(w.damage) : NONE}</td><td class="num">${w ? fmt0(w.battles) : NONE}</td></tr>`;
+export const personHtml = (person, you, hint, renderAvatar) => `${renderAvatar(person, 'sm')}<span><b>${esc(cardName(person))}</b>${you ? ' <span class="tag good">Ви</span>' : ''}${hint ? `<small>${esc(hint)}</small>` : ''}</span>`;
+
+// Rows that a quiet answer has moved slide to their new places, new people come in. `keys` tell which
+// row was which. Returns whether anything changed.
+export function putRows(table, html, keys, quiet) {
+  const before = new Map(quiet ? [...table.rows].map((row, i) => [table.keys[i], row.offsetTop]) : []);
+  table.keys = keys;
+  if (!put(table, html, quiet)) return false;
+  for (const [i, row] of quiet ? [...table.rows].entries() : []) {
+    const shift = before.has(keys[i]) ? before.get(keys[i]) - row.offsetTop : null;
+    if (shift === null || Math.abs(shift) > innerHeight) play(row, appear);
+    else if (shift) play(row, [{ transform: `translateY(${shift}px)` }, { transform: 'none' }]);
+  }
+  return true;
+}
+
 // -------------------------------------------------------------------- the rating
 
 const SHARE = `<div class="me-panel" data-ratings-top="share"><div class="me-sec"><h2>Друзі не бачать вашої статистики</h2><button class="btn gold" type="button" data-ratings-share>Відкрити друзям</button></div>
   <p class="muted">Друзі побачать у рейтингу й на вашій сторінці кількість боїв, WN8, вінрейт і середні показники за 7 днів, 30 днів та останні 100 боїв. Бої до прив’язки акаунта теж враховано. Закрити можна будь-коли в <a href="#/me/settings">налаштуваннях</a>.</p></div>`;
 const LINK = `<div class="me-panel" data-ratings-top="link"><div class="me-sec"><h2>Вас ще немає в рейтингу</h2><a class="btn gold" href="#/me/games">${icon('link')}Прив’язати WG-акаунт</a></div>
   <p class="muted">Місце рахується за боями основного WG-акаунта.</p></div>`;
-
-const headHtml = (ui) => `<tr><th scope="col" class="num"><span aria-hidden="true">№</span><span class="sr-only">Місце</span></th><th scope="col">Гравець</th>${COLUMNS.map(([key, label]) =>
-  `<th scope="col" class="num"${ui.sort === key ? ` aria-sort="${ui.ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${key}">${label}${ui.sort === key ? (ui.ascending ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}</tr>`;
 
 function hintsOf({ place, you, windows }, ui, { shared, updating }, hasGame) {
   const hints = [];
@@ -56,48 +80,26 @@ function hintsOf({ place, you, windows }, ui, { shared, updating }, hasGame) {
   return hints.join(' · ');
 }
 
-export function viewRatings(root, { hasGame, signal, onSocialChange, renderAvatar, reveal }) {
-  root.innerHTML = `<section class="me-stack me-touch friends-panel ratings-panel" aria-labelledby="ratings-heading">
-    <div class="me-panel"><div class="me-sec"><h2 id="ratings-heading" tabindex="-1">Рейтинг друзів</h2>${periods('d30')}</div><div data-ratings-body></div></div>
-    <p class="me-feedback friends-feedback" role="status"></p><div class="me-alert" data-friends-alert></div>
-  </section>`;
-  const shell = root.querySelector('.ratings-panel');
-  const main = shell.querySelector('.me-panel');
-  const heading = shell.querySelector('#ratings-heading');
-  const body = shell.querySelector('[data-ratings-body]');
-  const feedback = shell.querySelector('.friends-feedback');
-  const alert = shell.querySelector('[data-friends-alert]');
-  const live = () => !signal.aborted && shell.isConnected;
+// A board of boards.js: `ui.window` is chosen for both, `repeats` belong to the visit of the section.
+export function friendsRating({ shell, main, heading, body, feedback, alert, live, signal, ui, repeats, hasGame, onSocialChange, renderAvatar }) {
   const api = apiFor(signal, live);
-  const ui = { window: 'd30', sort: 'wn8', ascending: false };
+  Object.assign(ui, { sort: 'wn8', ascending: false });
   let answer = null;
   let failed = null;
   let retrying = false;
 
-  const rowHtml = (row, i) => {
-    const w = row.windows?.[ui.window];
-    const hint = hintsOf(row, ui, answer, hasGame);
-    const name = `${renderAvatar(row.person, 'sm')}<span><b>${esc(cardName(row.person))}</b>${row.you ? ' <span class="tag good">Ви</span>' : ''}${hint ? `<small>${esc(hint)}</small>` : ''}</span>`;
-    const none = '<span class="muted">—</span>';
-    return `<tr data-person="${esc(row.person.public_id)}" style="--i:${Math.min(i, 12)}"${row.you ? ' class="current"' : ''}><td class="num">${row.place ? fmt0(row.place) : none}</td>
-      <th scope="row">${row.you ? `<span class="rt-person">${name}</span>` : `<a class="rt-person" href="${friendHref(row.person)}">${name}</a>`}</th>
-      <td class="num">${w?.wn8 == null ? none : wn8Html(w.wn8, '', 'sm')}</td><td class="num">${w ? fmtPct(w.winrate) : none}</td><td class="num">${w ? fmt0(w.damage) : none}</td><td class="num">${w ? fmt0(w.battles) : none}</td></tr>`;
+  const friendRow = (row, i) => {
+    const name = personHtml(row.person, row.you, hintsOf(row, ui, answer, hasGame), renderAvatar);
+    return rowHtml({ i, place: row.place, you: row.you, w: row.windows?.[ui.window], attributes: ` data-person="${esc(row.person.public_id)}"`,
+      who: row.you ? `<span class="rt-person">${name}</span>` : `<a class="rt-person" href="${friendHref(row.person)}">${name}</a>` });
   };
 
-  // Rows that a quiet answer has moved slide to their new places, new people come in.
   function drawRows(quiet) {
     const table = body.querySelector('tbody');
-    const top = (row) => row.offsetTop;
-    const before = new Map(quiet ? [...table.rows].map((row) => [row.dataset.person, top(row)]) : []);
     const focused = table.contains(document.activeElement) ? document.activeElement.closest('tr').dataset.person : null;
     const rows = ranked(answer.rows, ui.window, ui.sort, ui.ascending);
-    if (put(table, rows.map(rowHtml).join(''), quiet)) {
-      for (const row of quiet ? table.rows : []) {
-        const shift = before.has(row.dataset.person) ? before.get(row.dataset.person) - top(row) : null;
-        if (shift === null || Math.abs(shift) > innerHeight) play(row, appear);
-        else if (shift) play(row, [{ transform: `translateY(${shift}px)` }, { transform: 'none' }]);
-      }
-      if (focused) ([...table.rows].find((row) => row.dataset.person === focused)?.querySelector('a') ?? heading).focus({ preventScroll: true });
+    if (putRows(table, rows.map(friendRow).join(''), rows.map((row) => row.person.public_id), quiet) && focused) {
+      ([...table.rows].find((row) => row.dataset.person === focused)?.querySelector('a') ?? heading).focus({ preventScroll: true });
     }
     const few = rows.some((row) => row.windows && row.windows[ui.window].battles < MINIMUM[ui.window]);
     put(body.querySelector('[data-few]'), few ? noteHtml('info', `Місце з’являється від ${MINIMUM[ui.window]} боїв за вибраний період`) : '', quiet);
@@ -132,7 +134,7 @@ export function viewRatings(root, { hasGame, signal, onSocialChange, renderAvata
       drawRows(quiet);
     } else if (table) {
       body.shown = null;
-      body.innerHTML = `<div class="rt-stack"><div class="me-table rt-table" tabindex="0" role="region" aria-label="Рейтинг друзів"><table><thead>${headHtml(ui)}</thead><tbody></tbody></table></div>
+      body.innerHTML = `<div class="rt-stack">${tableHtml('Рейтинг друзів', headHtml(ui))}
         <div data-few></div>${basis}<div data-fresh></div></div>`;
       drawRows(false);
       play(body.firstElementChild, appear);
@@ -152,6 +154,7 @@ export function viewRatings(root, { hasGame, signal, onSocialChange, renderAvata
   }
 
   const numbers = reader({
+    repeats,
     async read() {
       const value = await api('ratings/friends');
       // The own number of friends tells apart having none and seeing none.
@@ -203,9 +206,7 @@ export function viewRatings(root, { hasGame, signal, onSocialChange, renderAvata
     void numbers.now();
   }
 
-  shell.addEventListener('click', (event) => {
-    const button = event.target.closest('button');
-    if (!button) return;
+  function click(button) {
     const { window: period, sort } = button.dataset;
     if ('ratingsShare' in button.dataset) return void share(button);
     if (button.dataset.friendsRetry) {
@@ -228,21 +229,7 @@ export function viewRatings(root, { hasGame, signal, onSocialChange, renderAvata
       body.querySelector(`[data-sort="${sort}"]`).focus({ preventScroll: true });
       drawRows(false);
     }
-  });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) numbers.sleep(); }, { signal });
-  root.refreshFriends = () => {
-    if (!live()) return;
-    void onSocialChange();
-    return numbers.now();
-  };
-  signal.addEventListener('abort', () => {
-    numbers.end();
-    delete root.refreshFriends;
-    answer = null;
-    root.replaceChildren();
-  }, { once: true });
+  }
 
-  put(body, loading('Завантажуємо рейтинг…'), false);
-  reveal(root);
-  void numbers.now();
+  return { click, refresh: numbers.now, sleep: numbers.sleep, end: () => { numbers.end(); answer = null; } };
 }

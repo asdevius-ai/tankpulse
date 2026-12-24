@@ -1,7 +1,7 @@
-// The rules of the friends rating and of quiet repeats (docs/js/ranking.js, Phase 07.4).
+// The rules of both ratings and of quiet repeats (docs/js/ranking.js, Phases 07.4 and 07.6).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MINIMUM, REPEATS, pauseBefore, ranked, reader } from '../docs/js/ranking.js';
+import { MINIMUM, REPEATS, REPEATS_ALL, SORTS, missing, pauseBefore, ranked, reader, rowKeys, sortsOf, standsApart } from '../docs/js/ranking.js';
 
 const row = (id, wn8, battles = 100, more = {}) => ({ person: { public_id: id }, you: false,
   windows: { d30: { battles, wn8, winrate: 50, damage: 1000, ...more } } });
@@ -40,12 +40,13 @@ test('the pauses grow and end at ten seconds', () => {
 });
 
 // A reader with timers and answers that the test releases by hand.
-function setup(updating = () => true) {
+function setup(updating = () => true, repeats = undefined) {
   const s = { reads: [], shown: [], failed: [], timers: new Map(), id: 0 };
   s.reader = reader({
     read: () => new Promise((resolve, reject) => s.reads.push({ resolve, reject })),
     show: (value) => { s.shown.push(value); return updating(value); },
     fail: (error) => s.failed.push(error.message),
+    repeats,
     later: (run, pause) => { s.timers.set(++s.id, { run, pause }); return s.id; },
     cancel: (id) => s.timers.delete(id),
   });
@@ -132,4 +133,57 @@ test('asleep it shows the running answer without another repeat, ended it shows 
   assert.deepEqual(s.shown, [1, 2]);
   void s.reader.now();
   assert.equal(s.reads.length, 3);
+});
+
+test('readers that follow each other share the repeats of one visit', async () => {
+  const repeats = { used: 0, most: REPEATS_ALL };
+  const first = setup(undefined, repeats);
+  void first.reader.now();
+  await first.answer(1);
+  for (let i = 0; i < 6; i++) { first.tick(); await first.answer(1); }
+  assert.equal(repeats.used, 7);
+  first.reader.end();
+  const second = setup(undefined, repeats);
+  void second.reader.now();
+  await second.answer(1);
+  let ticks = 0;
+  while (second.timers.size) { second.tick(); ticks++; await second.answer(1); }
+  assert.equal(ticks, 3);
+  assert.equal(repeats.used, 10);
+  assert.equal(second.reader.more, false);
+});
+
+// ---------------------------------------------------------------- all players
+
+test('the last hundred battles are not ordered by their number', () => {
+  assert.deepEqual(sortsOf('b100'), ['wn8', 'winrate', 'damage']);
+  for (const window of ['d7', 'd30']) assert.deepEqual(sortsOf(window), SORTS);
+});
+
+test('the own place stands apart only when it exists and is not among the rows', () => {
+  const rows = [{ you: false }, { you: false }];
+  assert.equal(standsApart({ rows, you: null }), false);
+  assert.equal(standsApart({ rows, you: { place: null } }), false);
+  assert.equal(standsApart({ rows, you: { place: 137 } }), true);
+  assert.equal(standsApart({ rows: [...rows, { you: true }], you: { place: 3 } }), false);
+});
+
+test('the reason of a missing place', () => {
+  const why = (you, sort = 'wn8') => missing({ minimum: 100, you: { place: null, battles: 150, wn8: 1500, ...you } }, sort);
+  assert.equal(missing({ minimum: 100, you: null }, 'wn8'), null);
+  assert.equal(why({ place: 1 }), null);
+  assert.equal(why({ battles: null, wn8: null }), 'uncounted');
+  assert.equal(why({ battles: 0, wn8: null }), 'few');
+  assert.equal(why({ battles: 99 }), 'few');
+  assert.equal(why({ battles: 100 }), 'days');
+  assert.equal(why({ wn8: null }), 'wn8');
+  assert.equal(why({ wn8: null }, 'damage'), 'days');
+});
+
+test('rows are known by their look and turn, never by an id', () => {
+  const avatar = { kind: 'builtin', id: 3 };
+  const a = { you: false, name: 'A', avatar };
+  const keys = rowKeys([a, { ...a, avatar: { kind: 'initials' } }, a, { ...a, you: true }]);
+  assert.equal(new Set(keys).size, 4);
+  assert.deepEqual(rowKeys([{ ...a, you: true }, a]), [keys[3], keys[0]]);
 });

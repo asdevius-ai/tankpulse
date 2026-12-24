@@ -83,8 +83,8 @@ test('the settings form opens five categories to a friend and closes them again'
   expect((await apiGet(alice.page, '/api/me/social/friends/' + bob.publicId)).status).toBe(404);
 });
 
-// Taking part in the rating of all players has its own button and text later (07.6). Until then the
-// form shows the row like the other closed ones and never switches it on, also from an older page.
+// Taking part in the rating of all players has its own button and text in the rating (07.6). The form
+// shows the row like the other closed ones and never switches it on, also from an older page.
 test('the settings form cannot join the rating of all players, only leave it', async ({ seed, open }) => {
   const { page } = await open(await seed({ google: 'g-board', games: [986] }));
   expect((await apiSend(page, 'PATCH', '/api/me/profile', { display_name: 'Board' })).status).toBe(200);
@@ -111,7 +111,8 @@ test('the settings form cannot join the rating of all players, only leave it', a
   expect(await joined()).toBe(true);
   await page.reload();
   await expect(choice('Статистика').getByLabel('Друзі')).toBeChecked();
-  await expect(choice('Рейтинги').getByRole('radio')).toHaveCount(1);
+  await expect(choice('Рейтинги').getByRole('radio')).toHaveCount(2);
+  await expect(choice('Рейтинги').getByLabel('Усі', { exact: true })).toBeChecked();
   await expect(choice('Рейтинги').getByLabel('Лише я')).not.toBeChecked();
   sent.length = 0;
   await choice('Друзі').getByLabel('Лише я').check();
@@ -119,7 +120,8 @@ test('the settings form cannot join the rating of all players, only leave it', a
   expect(sent).toEqual([{ friends: 'private' }]);
   expect(await joined()).toBe(true);
   await choice('Рейтинги').getByLabel('Лише я').check();
-  await save('Зміни збережено.');
+  await save('Зміни збережено. Вас прибрано з рейтингу всіх гравців.');
   expect(sent.pop()).toEqual({ leaderboard: 'private' });
   expect(await joined()).toBe(false);
+  await expect(choice('Рейтинги').getByRole('radio')).toHaveCount(1);
 });

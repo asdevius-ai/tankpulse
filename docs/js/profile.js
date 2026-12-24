@@ -1,17 +1,17 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my0yj2hq';
-import { readBattle } from './battledata.js?v=my0yj2hq';
-import { CONFIG } from './config.js?v=my0yj2hq';
-import { tooMany, viewFriends } from './friends.js?v=my0yj2hq';
-import { viewFriend } from './friend.js?v=my0yj2hq';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my0yj2hq';
-import { viewRatings } from './ratings.js?v=my0yj2hq';
-import { rollingWn8, summarize } from './wn8.js?v=my0yj2hq';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my10dr8i';
+import { viewRatings } from './boards.js?v=my10dr8i';
+import { readBattle } from './battledata.js?v=my10dr8i';
+import { CONFIG } from './config.js?v=my10dr8i';
+import { tooMany, viewFriends } from './friends.js?v=my10dr8i';
+import { viewFriend } from './friend.js?v=my10dr8i';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my10dr8i';
+import { rollingWn8, summarize } from './wn8.js?v=my10dr8i';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my0yj2hq';
+} from './ui.js?v=my10dr8i';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -24,9 +24,9 @@ const SOCIAL = ['friends', 'ratings'];
 const PRIVACY = {
   profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],
   battles: ['Історія боїв', 'Кожен бій: точний час, танк, результат і всі показники, також до прив’язки акаунта. З боїв видно й статистику'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів і ваше місце в списках ваших друзів'],
-  achievements: ['Досягнення', 'Нагороди й рекорди'], leaderboard: ['Рейтинги', 'Участь у таблицях'],
+  achievements: ['Досягнення', 'Нагороди й рекорди'], leaderboard: ['Рейтинги', ''],
 };
-const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Публічно' };
+const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Усі' };
 const TRACKING = {
   collecting: ['good', 'Збір увімкнено'], starting: ['warn', 'Збір запускається'], paused: ['warn', 'Збір на паузі'], stopped: ['bad', 'Збір вимкнено'],
 };
@@ -415,6 +415,9 @@ async function history(panel, game, state, signal) {
 
 // --------------------------------------------------------------------- settings
 
+const levelsHtml = (category, list, chosen) => list.map((value) =>
+  `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === chosen ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('');
+
 async function settings(panel, root, signal) {
   const { profile } = root.ctx;
   const { categories } = await api('privacy', null, signal);
@@ -424,7 +427,7 @@ async function settings(panel, root, signal) {
   const hintOf = (category) => (PRIVACY[category]?.[1] ?? '') + (category === 'games' && sameNick ? '. Ім’я вашого профілю збігається з ніком, тому нік видно й так' : '');
   panel.innerHTML = `<div class="me-two">
     <form class="me-panel" data-profile><div class="me-sec"><h2>Профіль</h2></div><div class="me-form">
-      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Нік першого WG-акаунта стає початковим іменем під час прив’язки, його можна змінити. Ім’я бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний. Порожнє: інші бачать «Профіль без імені»</span>
+      <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Нік першого WG-акаунта стає початковим іменем під час прив’язки, його можна змінити. Ім’я бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний, а в рейтингу всіх гравців — усі, хто увійшов. Порожнє: інші бачать «Профіль без імені»<span data-name-rating></span></span>
         <input name="display_name" maxlength="64" value="${esc(profile.display_name || '')}" placeholder="${esc(profile.primary_game?.nickname || '')}" autocomplete="off"><em class="me-count" data-count="display_name" data-max="32"></em></label>
       <label class="me-lab">Короткий опис<span class="small">до 280 символів, переноси дозволені, без &lt; &gt;</span>
         <textarea name="bio" maxlength="560" rows="3">${esc(profile.bio)}</textarea><em class="me-count" data-count="bio" data-max="280"></em></label>
@@ -436,10 +439,9 @@ async function settings(panel, root, signal) {
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти профіль</button><span class="me-status-line" role="status"></span></div></div></form>
     <form class="me-panel" data-privacy><div class="me-sec"><h2>Приватність</h2></div>
       <div class="me-priv">${categories.map(({ category, allowed, level }) => `<div class="me-priv-row"><div><b>${esc((PRIVACY[category] || [category])[0])}</b>
-        <small>${esc(hintOf(category))}</small></div>
-        <div class="me-seg" role="radiogroup" aria-label="${esc((PRIVACY[category] || [category])[0])}">${allowed.map((value) =>
-    `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === level ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('')}</div></div>`).join('')}</div>
-      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: друзі бачать ці розділи на вашій сторінці. Статистика — це кількість боїв, WN8, вінрейт і середні показники основного акаунта за 7 днів, 30 днів та останні 100 боїв, бої до прив’язки теж враховано. З нею ви потрапляєте в рейтинг ваших друзів. В історії боїв друзі бачать підтверджені бої основного акаунта. Деталі боїв лишаються закритими. Зі списком друзів вас видно й у списках ваших друзів, які відкрили свої. «Публічно» й загальний рейтинг поки недоступні. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
+        <small data-hint="${esc(category)}">${esc(hintOf(category))}</small></div>
+        <div class="me-seg" role="radiogroup" data-of="${esc(category)}" aria-label="${esc((PRIVACY[category] || [category])[0])}">${levelsHtml(category, allowed, level)}</div></div>`).join('')}</div>
+      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: друзі бачать ці розділи на вашій сторінці. Статистика — це кількість боїв, WN8, вінрейт і середні показники основного акаунта за 7 днів, 30 днів та останні 100 боїв, бої до прив’язки теж враховано. З нею ви потрапляєте в рейтинг ваших друзів. В історії боїв друзі бачать підтверджені бої основного акаунта. Деталі боїв лишаються закритими. Зі списком друзів вас видно й у списках ваших друзів, які відкрили свої. У рейтингу всіх гравців вас видно лише після згоди в самому рейтингу. Якщо закрити статистику або прибрати ім’я, ви вийдете з нього, а повернутися можна лише з новою згодою. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний, а в рейтингу всіх гравців — усі, хто увійшов. <a href="#/me/friends">Хто може вас знайти</a></span></p>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
   reveal(panel);
   panel.querySelectorAll('[data-count]').forEach((counter) => {
@@ -448,19 +450,46 @@ async function settings(panel, root, signal) {
     input.addEventListener('input', update);
     update();
   });
+  const privacy = panel.querySelector('[data-privacy]');
   // What the server said last. Only rows that differ from it are sent: a tab left open must not open
   // again what another one has closed meanwhile.
   let levels;
   const showLevels = (list) => {
     levels = Object.fromEntries(list.map(({ category, level }) => [category, level]));
-    for (const input of panel.querySelectorAll('[data-privacy] input')) input.checked = levels[input.name] === input.value;
+    showRating();
+    for (const input of privacy.querySelectorAll('input')) input.checked = levels[input.name] === input.value;
   };
+  // Taking part in the rating of all players: here it can only end, joining needs the text of the rating.
+  function showRating() {
+    const joined = levels.leaderboard === 'public';
+    const row = privacy.querySelector('[data-hint=leaderboard]');
+    row.innerHTML = joined ? 'Рейтинг усіх гравців: ваше місце, ім’я, аватар, бої, WN8, вінрейт і середню шкоду бачать усі, хто увійшов'
+      : 'Вас немає в рейтингу всіх гравців. <a href="#/me/ratings/all">Перейти до рейтингу</a>';
+    privacy.querySelector('[role=radiogroup][data-of=leaderboard]').innerHTML = levelsHtml('leaderboard', joined ? ['private', 'public'] : ['private'], levels.leaderboard);
+    privacy.querySelector('[data-hint=stats]').textContent = hintOf('stats') + (joined ? '. «Лише я» прибере вас і з рейтингу всіх гравців' : '');
+    panel.querySelector('[data-name-rating]').textContent = joined ? ', а ви вийдете з рейтингу всіх гравців' : '';
+  }
+  // Closed statistics end it as well, and the form shows that before saving.
+  let ended = false;
+  privacy.addEventListener('change', ({ target }) => {
+    const rating = privacy.elements.leaderboard;
+    if (target.name === 'leaderboard') ended = false;
+    if (target.name !== 'stats' || levels.leaderboard !== 'public') return;
+    if (target.value === 'private' && rating.value === 'public') {
+      rating.value = 'private';
+      ended = true;
+    } else if (target.value !== 'private' && ended) {
+      rating.value = 'public';
+      ended = false;
+    }
+  });
   showLevels(categories);
   for (const form of panel.querySelectorAll('form')) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = form.querySelector('button[type=submit]'), status = form.querySelector('[role=status]');
       button.disabled = true;
+      status.textContent = '';
       const data = Object.fromEntries(new FormData(form));
       const editing = form.hasAttribute('data-profile');
       try {
@@ -473,10 +502,16 @@ async function settings(panel, root, signal) {
           data.avatar = id ? { kind: 'builtin', id } : { kind: 'initials' };
         }
         if (!editing) {
+          if (data.leaderboard === 'public' && data.stats === 'private') {
+            status.textContent = 'Нічого не збережено. Для рейтингу всіх гравців потрібна відкрита статистика: виберіть у рядку «Статистика» рівень «Друзі» або в рядку «Рейтинги» — «Лише я».';
+            return;
+          }
           const changed = Object.entries(data).filter(([category, level]) => levels[category] !== level);
           const answer = changed.length ? await save('privacy', Object.fromEntries(changed)) : await api('privacy', null, signal);
+          const left = levels.leaderboard === 'public';
+          ended = false;
           showLevels(answer.categories);
-          status.textContent = changed.length ? 'Зміни збережено.' : 'Змін немає.';
+          status.textContent = !changed.length ? 'Змін немає.' : left && levels.leaderboard !== 'public' ? 'Зміни збережено. Вас прибрано з рейтингу всіх гравців.' : 'Зміни збережено.';
           return;
         }
         const updated = await save('profile', data);
@@ -484,7 +519,13 @@ async function settings(panel, root, signal) {
           root.ctx.profile = updated.profile;
           drawStrip(root);
         }
-        status.textContent = 'Зміни збережено.';
+        // Without a name the server has ended it in the same step. Choices not saved yet stay.
+        const left = !updated.profile.display_name && levels.leaderboard === 'public';
+        if (left) {
+          levels.leaderboard = 'private';
+          showRating();
+        }
+        status.textContent = left ? 'Зміни збережено. Вас прибрано з рейтингу всіх гравців.' : 'Зміни збережено.';
       } catch (error) {
         status.textContent = ['invalid_display_name', 'invalid_bio'].includes(error.message)
           ? 'Перевірте довжину й символи в імені та описі.' : 'Не вдалося зберегти. Спробуйте ще раз.';
@@ -497,7 +538,7 @@ async function settings(panel, root, signal) {
 
 // ------------------------------------------------------------------------ view
 
-// `requestedGame` is an account id, or the public id of a friend after #/me/friends/.
+// `requestedGame` is an account id, the public id of a friend after #/me/friends/, or `all` after #/me/ratings/.
 export async function viewProfile(root, section, requestedGame, state, signal) {
   if (!SECTION_IDS.includes(section)) section = 'overview';
   const publicId = section === 'friends' && requestedGame && !/^\d+$/.test(requestedGame) ? requestedGame : null;
@@ -538,7 +579,7 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
       root.refreshFriends = () => panel.refreshFriends?.();
       const view = publicId ? viewFriend : section === 'ratings' ? viewRatings : viewFriends;
       view(panel, {
-        profile, publicId, state, hasGame: Boolean(game), signal, renderAvatar: avatar, reveal,
+        profile, publicId, state, games, hasGame: Boolean(game), all: requestedGame === 'all', signal, renderAvatar: avatar, reveal,
         onSocialChange: refreshSocialSummary,
       });
     }

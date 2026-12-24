@@ -12,6 +12,7 @@
 .me-view .rt-table thead button { display: inline-flex; align-items: center; min-height: 44px; margin-block: -5px; }
 /* The viewer's own row, like .rows li.current. */
 .me-view .rt-table tr.current > * { background: rgba(93, 211, 158, .06); }
+.me-view .rt-table .rt-gap td { color: var(--muted); font-size: 12.5px; }
 
 /* With a mouse switches are as high as on the own tabs, for fingers they keep 44px. */
 @media (min-width: 761px) and (pointer: fine) {

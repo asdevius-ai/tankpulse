@@ -1,11 +1,11 @@
 // "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=my0yj2hq';
+import { summarize } from './wn8.js?v=my10dr8i';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, vehKind, wn8Html,
-} from './ui.js?v=my0yj2hq';
+} from './ui.js?v=my10dr8i';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {

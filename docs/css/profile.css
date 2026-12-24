@@ -38,7 +38,7 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-strip .ava svg, .me-view .ava svg { width: 58%; height: 58%; }
 .me-view .ava.sm { width: 30px; height: 30px; border-radius: 9px; font-size: 12px; }
 .me-id { min-width: 0; }
-.me-id h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; }
+.me-id h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; overflow-wrap: anywhere; }
 .me-id p { font-size: 13.5px; margin-top: 2px; max-width: 640px; color: var(--muted); white-space: pre-wrap; }
 .me-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 12.5px; color: var(--muted); }
 .me-meta span { display: inline-flex; align-items: center; gap: 6px; }
@@ -50,8 +50,7 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 
 /* Section navigation */
 .me-navigation { margin-bottom: 16px; }
-.me-navigation nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.me-navigation nav::-webkit-scrollbar { display: none; }
+.me-navigation nav { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
 .me-navigation nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 12px 16px; color: var(--muted); font-weight: 600; font-size: 14px; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .me-navigation nav a:hover { color: var(--text); }
 .me-navigation nav a .ico { color: var(--faint); }
@@ -221,13 +220,13 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .me-tags { justify-content: flex-start; }
   .me-view .games { grid-template-columns: minmax(0, 1fr); }
 }
-/* Eight sections side by side: closer on a tablet, or the last one would hide behind the edge. */
-@media (max-width: 1040px) { .me-navigation nav a { padding-inline: 8px; } }
-@media (max-width: 900px) { .me-navigation nav a .ico { display: none; } }
+/* Fonts of other systems are up to a quarter wider than those of Windows, so eight sections side by side are
+   closer below 1200px and stand in two even rows on a tablet. The row can wrap at any width. */
+@media (max-width: 1200px) { .me-navigation nav a { padding-inline: 8px; } }
+@media (max-width: 1080px) { .me-navigation nav a { flex: 1 1 22%; justify-content: center; } }
 @media (max-width: 760px) {
   .me-strip { padding: 12px; gap: 8px 12px; }
   .me-id h1 { font-size: 21px; }
-  .me-navigation nav { flex-wrap: wrap; overflow: visible; }
   .me-navigation nav a { flex: 1 1 31%; justify-content: center; padding: 8px 4px; font-size: 13px; }
   .me-navigation nav a .ico { display: none; }
   .me-hero { grid-template-columns: auto minmax(0, 1fr); }
@@ -341,8 +340,8 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
    only: a filled transform would put the next row above an open menu. */
 /* On the root of a section: touch targets are 44px high. */
 .me-view .me-touch :is(.btn, .me-seg button, input, select) { min-height: 44px; }
-/* Tabs inside a section: .me-seg.me-tabs, one line that scrolls sideways. */
-.me-view .me-tabs { justify-self: start; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+/* Tabs inside a section: .me-seg.me-tabs. What does not fit goes to the next line, nothing hides behind a scroll. */
+.me-view .me-tabs { justify-self: start; max-width: 100%; }
 .me-view .me-tabs button { gap: 8px; }
 /* A row of a list: avatar or .r-ico, .me-who with the name and a note, .me-acts with buttons. */
 .me-view .me-who { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }

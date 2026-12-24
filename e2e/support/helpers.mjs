@@ -230,6 +230,22 @@ export async function recordMotion(page) {
 }
 export const still = (page) => expect.poll(() => page.locator('.me-view').evaluate((view) =>
   view.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length)).toBe(0);
+// Fonts of other systems are wider than those of Windows: the sections took 24% more on the Linux of the CI.
+export async function widerText(page) {
+  const width = () => page.locator('.me-navigation a > span:not([data-incoming-requests])').evaluateAll((list) => list.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0));
+  const before = await width();
+  await page.addStyleTag({ content: '.me-view, .me-view * { letter-spacing: .16em !important; }' });
+  expect(await width()).toBeGreaterThan(before * 1.24);
+}
+// The left and right edges of everything that matches lie inside the window, nothing hides behind a scroll.
+export async function inReach(page, links) {
+  const width = page.viewportSize().width;
+  for (const link of await links.all()) {
+    const box = await link.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+  }
+}
 export const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
 // --- people for the ratings (Phase 07.4), written straight to the database ------------------
