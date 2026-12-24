@@ -253,11 +253,12 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .me-battle .num { text-align: left; }
   .me-battle .l { display: block; font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; }
   .me-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  body:has(.me-view) .top-in { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
-  body:has(.me-view) .top-in .tabs { position: static; grid-column: 1 / -1; grid-row: 2; background: transparent; padding: 0; border: 0; box-shadow: none; }
+  /* The sections take the second line. Wide letters of another system wrap instead of scrolling sideways. */
+  body:has(.me-view) .top-in { gap: 4px 8px; }
+  body:has(.me-view) .top-in .brand { flex: 1 1 min-content; }
+  body:has(.me-view) .top-in .tabs { position: static; order: 1; flex: 1 0 100%; flex-wrap: wrap; background: transparent; padding: 0; border: 0; box-shadow: none; }
   body:has(.me-view) .tabs a { flex-direction: row; gap: 4px; min-height: 40px; }
   body:has(.me-view) .tabs a .ico { width: 16px; height: 16px; }
-  body:has(.me-view) .top-me { grid-column: 2; grid-row: 1; }
   body:has(.me-view) #app, body:has(.me-view) .foot { padding-bottom: 40px; }
   body:has(.me-view) .toasts { bottom: calc(12px + env(safe-area-inset-bottom)); }
 }

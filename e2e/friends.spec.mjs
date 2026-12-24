@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, still } from './support/helpers.mjs';
+import { apiGet, apiSend, befriend, cookieFor, count, fits, holdEnter, readAll, recordMotion, RELATION_LISTS, setHidden, still } from './support/helpers.mjs';
 
 const route = '/#/me/friends';
 const tabs = (page) => page.locator('.friends-panel').getByRole('tab');
@@ -987,4 +987,44 @@ test('a block goes on when the section is left at once', async ({ app, seed, ope
   await expect(page.locator('.ratings-panel')).toBeVisible();
   release();
   await expect.poll(() => count(app, 'SELECT count(*) AS n FROM user_blocks')).toBe(1);
+});
+
+test('a lost block of a request that has gone meanwhile keeps the problem, a held Enter confirms nothing', async ({ app, seed, open }) => {
+  const { page, user } = await player(seed, open, 'Aster');
+  const { page: birch } = await player(seed, open, 'Birch');
+  expect((await apiSend(birch, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+  await page.reload();
+  await requests(page, 'Вхідні');
+  let blocks = 0;
+  await page.route('**/api/me/blocks/*', async (request) => {
+    blocks++;
+    // Not blocked: the request is taken back while the answer is on its way.
+    expect((await apiSend(birch, 'DELETE', `/api/me/friend-requests/${user.publicId}`)).status).toBeLessThan(300);
+    await request.fulfill({ status: 503, json: { error: 'unavailable' } });
+  });
+  await more(page, 'Birch').click();
+  await holdEnter(page, action(page, 'Заблокувати', 'Birch'));
+  await expect(page.getByRole('button', { name: 'Підтвердити', exact: true })).toBeFocused();
+  expect(blocks).toBe(0);
+  await readAll(page, RELATION_LISTS, () => confirm(page));
+  await expect(page.locator('.friends-panel')).toContainText('Немає вхідних запитів');
+  await expect(page.locator('.friends-panel').getByRole('alert')).toBeVisible();
+  await expect(page.locator('.friends-feedback')).toBeEmpty();
+  expect(count(app, 'SELECT count(*) n FROM user_blocks')).toBe(0);
+});
+
+test('the tabs show no old number when the counters cannot be read after an action', async ({ app, seed, open }) => {
+  const { page, user } = await player(seed, open, 'Aster');
+  const { page: birch } = await player(seed, open, 'Birch');
+  expect((await apiSend(birch, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+  await page.reload();
+  await expect(tab(page, 'Запити').locator('.count')).toHaveText('1');
+  await requests(page, 'Вхідні');
+  await page.route('**/api/me/social/summary', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+  await action(page, 'Прийняти', 'Birch').click();
+  await expect(page.locator('.friends-feedback')).toHaveText('Додано в друзі');
+  await expect(tab(page, 'Запити').locator('.count')).toBeHidden();
+  await expect(tab(page, /^Друзі/).locator('.count')).toBeHidden();
+  await expect(page.locator('.me-navigation .me-incoming-count')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Вхідні', exact: true })).toBeVisible();
 });

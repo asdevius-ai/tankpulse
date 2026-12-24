@@ -5,12 +5,13 @@
 import {
   INVITE_CODE, adoptSession, authConfig, authPage, bindProviders, call, dropInvite, keepInvite, providerButtons,
   refreshSocialSummary, send, wgNameNote,
-} from './auth.js?v=my1cbte4';
+} from './auth.js?v=my1eglcj';
 import {
-  actOn, actionButton, announce, cardName, closeMenu, errorMessage, failure, friendHref, loading, menuHtml, rowClick,
-} from './friends.js?v=my1cbte4';
-import { avatar, reveal } from './profile.js?v=my1cbte4';
-import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my1cbte4';
+  actOn, actionButton, announce, cardName, doneBy, errorMessage, failure, friendHref, loading, menuHtml, outcomeOf, rowClick,
+  sectionKeys,
+} from './friends.js?v=my1eglcj';
+import { avatar, reveal } from './profile.js?v=my1eglcj';
+import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my1eglcj';
 
 const NOTES = { self: 'Ваш профіль', friend: 'У друзях', incoming: 'Запит до вас', outgoing: 'Очікує відповіді', blocked: 'Заблоковано вами' };
 const NOT_NEW = 'Приєднатися за запрошенням можуть лише нові гравці, тому запит не надіслано. Спробуйте звичайний запит у друзі.';
@@ -27,7 +28,7 @@ function guestPage(root, code) {
   root.style.visibility = '';
   root.inert = false;
   const password = '<a href="#/auth/login">Увійдіть</a> так само, як завжди.';
-  root.innerHTML = authPage('Запрошення до TankPulse', `<section><p>Гравець TankPulse запрошує вас.</p>
+  root.innerHTML = authPage('Запрошення до TankPulse', `<section class="auth-touch"><p>Гравець TankPulse запрошує вас.</p>
     <p class="muted">TankPulse записує бої World of Tanks (EU), рахує WN8 і показує рейтинг друзів. Хто запрошує, побачите після входу.</p>
     ${providerButtons('login')}${wgNameNote()}
     <p class="muted">Уже маєте профіль? ${password} ${kept ? 'Запрошення відкриється після входу.'
@@ -109,7 +110,7 @@ export async function viewInvite(root, rest, signal) {
   } catch (error) {
     if (signal.aborted) return;
     if (error.message !== 'login_required') {
-      root.innerHTML = authPage('Запрошення', `<p class="note" role="alert">${errorMessage(error)}</p><button type="button" class="btn">Спробувати ще раз</button>`);
+      root.innerHTML = authPage('Запрошення', `<div class="auth-touch"><p class="note" role="alert">${errorMessage(error)}</p><button type="button" class="btn">Спробувати ще раз</button></div>`);
       root.querySelector('button').onclick = () => viewInvite(root, rest, signal);
       return;
     }
@@ -180,6 +181,8 @@ export async function viewInvite(root, rest, signal) {
     else play(body.querySelector('[data-invite-acts]') || body.firstElementChild, appear, 200);
   }
   function dead() {
+    // Said aloud too when it takes the place of a card.
+    if (state) announce(feedback, 'Запрошення не діє');
     state = null;
     alert.innerHTML = '';
     body.innerHTML = `<section class="me-panel">${emptyHtml('link', 'Запрошення не діє', 'Можливо, посилання замінили або вимкнули. Попросіть нове', '<a class="btn" href="#/me/friends">До друзів</a>')}</section>`;
@@ -227,7 +230,7 @@ export async function viewInvite(root, rest, signal) {
   }
 
   async function run(action, invite) {
-    const { person: { public_id: id, relation: before }, named, user } = state;
+    const { person: { public_id: id }, named, user } = state;
     alert.innerHTML = '';
     announce(feedback);
     setBusy(true);
@@ -259,10 +262,11 @@ export async function viewInvite(root, rest, signal) {
     } else {
       if (outcome.code === 'request_unavailable' && action === 'send') problem = 'Зараз цей запит надіслати не можна';
       if (outcome.unsure) {
-        if (!await reread()) return finish();
-        // It was done and only the answer got lost.
-        if (state.person.relation !== before) {
-          said = state.person.relation === 'outgoing' ? 'Запит надіслано' : state.person.relation === 'friend' ? 'Додано в друзі' : 'Зміну виконано';
+        if (!await reread()) return finish(said, problem);
+        // Done and only the answer got lost, if the relation is one that this action gives.
+        const { relation } = state.person;
+        if (doneBy(action, relation)) {
+          said = outcomeOf(action, { relation }).notice;
           problem = '';
         }
       }
@@ -274,9 +278,10 @@ export async function viewInvite(root, rest, signal) {
     busy = false;
     if (state && body.querySelector('.me-two')) draw();
     else setBusy(false);
-    announce(feedback, problem ? '' : said);
+    // Without a card the words of dead() or of the failed reading stay.
+    if (state) announce(feedback, problem ? '' : said);
     if (problem) alert.innerHTML = failure(problem);
-    focusCard() || focus('[data-friends-retry="open"]');
+    focusCard() || focus('[data-friends-retry="open"]') || focus('a.btn');
   }
 
   shell.addEventListener('click', (event) => {
@@ -294,6 +299,6 @@ export async function viewInvite(root, rest, signal) {
     if (!trigger.closest('.me-panel') || !state) return;
     rowClick(event, trigger, cardName(state.person), () => { draw(); focus('summary') || focusCard(); }, (action) => void run(action));
   });
-  shell.addEventListener('keydown', closeMenu);
+  shell.addEventListener('keydown', sectionKeys);
   await load();
 }

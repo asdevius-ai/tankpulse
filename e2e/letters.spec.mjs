@@ -80,6 +80,10 @@ test('the header link of a letter leads to a page whose button switches letters 
   await expect(page.locator('.auth [role=status]')).toBeFocused();
   await expect(page).toHaveURL(`${app.origin}/#/unsubscribe`);
   expect(levels(app, told.user)).toBe('site');
+  // Loaded again, the address has no token: nothing is claimed to be broken.
+  await page.reload();
+  await expect(page.locator('.auth')).toHaveText('Щоб відписатися, відкрийте посилання з листа.');
+  await expect(page.locator('.auth [role=alert]')).toHaveCount(0);
   expect(seen.filter((value) => value.includes(token))).toEqual([]);
   await page.goto('/#/services');
   expect(seen.filter((value) => value.includes(token))).toEqual([]);
@@ -94,11 +98,13 @@ test('the page says what went wrong and what a broken link is', async ({ app, op
   let answer = { status: 429, json: { error: 'rate_limited' } };
   await page.route('**/api/mail/unsubscribe', (request) => request.fulfill(answer));
   const press = () => page.getByRole('button', { name: 'Вимкнути листи' }).click();
-  await press();
+  await page.getByRole('button', { name: 'Вимкнути листи' }).focus();
+  await page.keyboard.press('Enter');
   await expect(page.locator('.auth [role=status]')).toHaveText('Забагато спроб. Спробуйте пізніше.');
+  await expect(page.getByRole('button', { name: 'Вимкнути листи' })).toBeFocused();
   answer = { status: 503, json: { error: 'unavailable' } };
   await press();
-  await expect(page.locator('.auth [role=status]')).toContainText('Зараз не вдалося');
+  await expect(page.locator('.auth [role=status]')).toHaveText('Не вдалося підтвердити, чи спрацювало. Натисніть ще раз пізніше: повторювати безпечно.');
   await expect(page).toHaveURL(`${app.origin}/#/unsubscribe/${'0'.repeat(64)}`);
   answer = { status: 400, json: { error: 'invalid_token' } };
   await press();
@@ -156,6 +162,17 @@ test('an invitation by letter: one text for every address, the field emptied, th
   await guest.page.getByRole('button', { name: 'Не надсилати' }).click();
   await expect(guest.page.locator('.auth [role=status]')).toHaveText('Готово. Запрошень на цю адресу більше не буде.');
   expect(app.db.prepare('SELECT count(*) n FROM invite_addresses WHERE blocked_at IS NOT NULL').get().n).toBe(1);
+});
+
+test('a lost answer of an invitation by letter is not told as a plain failure', async ({ app, seed, open }) => {
+  lettersOn(app);
+  const { page } = await findTab(app, seed, open);
+  await createLink(page);
+  await page.route('**/api/me/invites/mail', async (request) => { await request.fetch(); await request.abort('connectionreset'); });
+  await field(page).fill('friend@example.test');
+  await send(page).click();
+  await expect(alert(page)).toHaveText('Не вдалося підтвердити, чи прийнято запрошення. Повторна спроба теж лічиться в ліміт 5 листів на добу');
+  await expect(field(page)).toHaveValue('friend@example.test');
 });
 
 test('the form goes with the link that stops working and with letters that are switched off', async ({ app, seed, open }) => {
@@ -217,6 +234,9 @@ for (const width of WIDTHS) {
       await guest.page.reload();
       await expect(guest.page.locator('.auth')).toBeVisible();
       expect(await fits(guest.page)).toBe(true);
+      if (width <= 760) {
+        for (const button of await guest.page.locator('.auth button').all()) expect(Math.round((await button.boundingBox()).height)).toBeGreaterThanOrEqual(44);
+      }
       // Paragraphs and buttons of this page fill their column, so there is no width to compare: very
       // wide letters must still wrap inside the window.
       await guest.page.addStyleTag({ content: '.auth, .auth * { letter-spacing: .45em !important; }' });

@@ -1,18 +1,18 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, inviteWayBack, paintSocialIndicators, refreshSocialSummary, returnToInvite, send, viewAccount } from './auth.js?v=my1cbte4';
-import { viewRatings } from './boards.js?v=my1cbte4';
-import { readBattle } from './battledata.js?v=my1cbte4';
-import { CONFIG } from './config.js?v=my1cbte4';
-import { tooMany, viewFriends } from './friends.js?v=my1cbte4';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my1cbte4';
-import { viewFriend } from './friend.js?v=my1cbte4';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my1cbte4';
-import { rollingWn8, summarize } from './wn8.js?v=my1cbte4';
+import { adoptSession, call, inviteWayBack, paintSocialIndicators, refreshSocialSummary, returnToInvite, send, viewAccount } from './auth.js?v=my1eglcj';
+import { viewRatings } from './boards.js?v=my1eglcj';
+import { readBattle } from './battledata.js?v=my1eglcj';
+import { CONFIG } from './config.js?v=my1eglcj';
+import { tooMany, viewFriends } from './friends.js?v=my1eglcj';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my1eglcj';
+import { viewFriend } from './friend.js?v=my1eglcj';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my1eglcj';
+import { rollingWn8, summarize } from './wn8.js?v=my1eglcj';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my1cbte4';
+} from './ui.js?v=my1eglcj';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -561,6 +561,8 @@ async function settings(panel, root, signal) {
     return `Зміни збережено.${member && levels.leaderboard !== 'public' ? ' Вас прибрано з рейтингу всіх гравців.' : ''}${moved ? ` ${news()}` : ''}`;
   }
 
+  const unsaved = () => notices.unsaved() || [...touched].some((category) => chosen(category) !== levels[category]);
+
   async function saveProfile(form) {
     const data = Object.fromEntries(new FormData(form));
     if (Array.from(data.display_name.trim()).length > 32 || Array.from(data.bio).length > 280) {
@@ -579,7 +581,8 @@ async function settings(panel, root, signal) {
     if (!live()) return '';
     root.ctx.profile = updated.profile;
     // The name was what an invitation waited for.
-    if (updated.profile.display_name) void returnToInvite('name', live);
+    // Choices not saved yet in the cards beside would be lost: then the link «До запрошення» stays the way.
+    if (updated.profile.display_name) void returnToInvite('name', () => live() && !unsaved());
     drawStrip(root);
     privacy.querySelector('[data-hint=games]').textContent = hintOf('games');
     // Without a name the server has ended it in the same step. Choices not saved yet stay.

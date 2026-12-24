@@ -1,8 +1,6 @@
 // Phase 07.4: the page of a friend at #/me/friends/<public_id> and the links to it.
 import { test, expect } from './fixtures.mjs';
-import {
-  addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still,
-} from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still, holdEnter, readAll, RELATION_LISTS } from './support/helpers.mjs';
 
 const PATH = '/api/me/social/friends/';
 const url = (user) => '/#/me/friends/' + user.publicId;
@@ -527,4 +525,23 @@ test('the privacy form tells the truth about what friends see', async ({ app, se
   await page.getByRole('tab', { name: 'Знайти' }).click();
   await expect(page.getByLabel('Хто може знайти мене', { exact: true })).toHaveAccessibleDescription(/«Ніхто» також прибирає вас зі списків/);
   expect((await apiGet(page, '/api/me/social/settings')).body.discoverability).toBe('code');
+});
+
+test('a lost block of somebody who has unfriended meanwhile keeps the problem, a held Enter asks only', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed);
+  const { page } = await open(aster);
+  await page.goto(url(birch));
+  let blocks = 0;
+  await page.route('**/api/me/blocks/*', async (route) => {
+    blocks++;
+    app.db.prepare('DELETE FROM friendships').run();
+    await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+  });
+  await more(page, 'Birch').click();
+  await holdEnter(page, action(page, 'Заблокувати', 'Birch'));
+  await expect(view(page).getByRole('button', { name: 'Підтвердити' })).toBeFocused();
+  expect(blocks).toBe(0);
+  await readAll(page, RELATION_LISTS, () => view(page).getByRole('button', { name: 'Підтвердити' }).click());
+  await expect(view(page)).toContainText(GONE);
+  await expect(view(page).getByRole('alert')).toHaveText('Не вдалося виконати запит');
 });

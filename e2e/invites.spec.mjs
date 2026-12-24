@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { test, expect } from './fixtures.mjs';
 import {
   PASSWORD, apiGet, apiSend, befriend, cookieFor, count, extraSession, fits, inReach, recordMotion, registerByEmail, setHidden,
-  setProfile, still, viaProvider, widerText,
+  holdEnter, readAll, setProfile, still, viaProvider, widerText,
 } from './support/helpers.mjs';
 
 const KEY = 'tankpulse-invite';
@@ -881,8 +881,225 @@ for (const width of WIDTHS) {
     const stranger = await open();
     await stranger.page.setViewportSize({ width, height: 900 });
     await visit(stranger.page, host.code);
+    if (width <= 760) {
+      for (const control of await stranger.page.locator('.auth button').all()) expect(Math.round((await control.boundingBox()).height)).toBeGreaterThanOrEqual(44);
+    }
     await widerText(stranger.page, wide);
     expect(await fits(stranger.page)).toBe(true);
     await inReach(stranger.page, stranger.page.locator('.auth button, .auth a, .top .auth-link'));
   });
 }
+
+// --------------------------------------------------- answers that never came
+
+const PROBLEM = 'Не вдалося виконати запит';
+
+test('a lost answer counts as done only if the relation is what the action gives', async ({ app, seed, open }) => {
+  const host = await person(app, seed, open, 'Aster', { days: 40 });
+  const value = giveLink(app, host.user);
+  await host.page.goto('/#/me/settings');
+  const guest = await person(app, seed, open, 'Novyk');
+  await visit(guest.page, value);
+  // The block does not happen, and the relation changes by itself meanwhile.
+  await on(guest.page, '**/api/me/blocks/*', 'PUT', async (request) => {
+    expect((await apiSend(host.page, 'POST', '/api/me/friend-requests', { to: guest.user.publicId })).status).toBe(201);
+    await refuse(503, 'unavailable')(request);
+  });
+  await view(guest.page).getByLabel('Інші дії — Aster').click();
+  await button(guest.page, 'Заблокувати — Aster').click();
+  await button(guest.page, 'Підтвердити').click();
+  await expect(who(guest.page)).toContainText('Запит до вас');
+  await expect(alert(guest.page)).toContainText(PROBLEM);
+  await expect(said(guest.page)).toBeEmpty();
+  expect(count(app, 'SELECT count(*) n FROM user_blocks')).toBe(0);
+  // This time it is done and only the answer is lost.
+  await guest.page.unroute('**/api/me/blocks/*');
+  await on(guest.page, '**/api/me/blocks/*', 'PUT', lose);
+  await view(guest.page).getByLabel('Інші дії — Aster').click();
+  await button(guest.page, 'Заблокувати — Aster').click();
+  await button(guest.page, 'Підтвердити').click();
+  await expect(said(guest.page)).toHaveText('Профіль заблоковано');
+  await expect(alert(guest.page)).toBeEmpty();
+});
+
+test('a link that died during a lost answer is said aloud and takes the focus', async ({ app, seed, open }) => {
+  const host = await inviter(app, seed);
+  const guest = await person(app, seed, open, 'Novyk');
+  await visit(guest.page, host.code);
+  await on(guest.page, '**/api/me/friend-requests', 'POST', async (request) => {
+    await request.fetch();
+    giveLink(app, host.user);
+    await request.abort('connectionreset');
+  });
+  await button(guest.page, JOIN).click();
+  await dead(guest.page);
+  await expect(said(guest.page)).toHaveText('Запрошення не діє');
+  await expect(view(guest.page).getByRole('link', { name: 'До друзів' })).toBeFocused();
+});
+
+test('a held Enter does not answer the question it has just opened', async ({ app, seed, open }) => {
+  const host = await inviter(app, seed);
+  const guest = await person(app, seed, open, 'Novyk');
+  giveLink(app, guest.user);
+  const changes = [];
+  guest.page.on('request', (r) => { if (r.method() !== 'GET' && /blocks|invites\/link/.test(r.url())) changes.push(r.url()); });
+  await visit(guest.page, host.code);
+  await view(guest.page).getByLabel(`Інші дії — ${host.name}`).click();
+  await holdEnter(guest.page, button(guest.page, `Заблокувати — ${host.name}`));
+  await expect(button(guest.page, 'Підтвердити')).toBeFocused();
+  await guest.page.goto('/#/me/friends');
+  await guest.page.getByRole('tab', { name: 'Знайти' }).click();
+  for (const name of ['Нове посилання', 'Вимкнути']) {
+    await holdEnter(guest.page, block(guest.page).getByRole('button', { name, exact: true }));
+    await expect(block(guest.page).getByRole('button', { name: 'Підтвердити' })).toBeFocused();
+    await press(guest.page, 'Назад');
+  }
+  expect(changes).toEqual([]);
+});
+
+test('with neither answer of a new link the old one is not offered for copying', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster');
+  giveLink(app, a.user);
+  await a.page.goto('/#/me/friends');
+  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  const first = await link(a.page).inputValue();
+  await on(a.page, '**/api/me/invites/link', 'POST', lose);
+  await on(a.page, '**/api/me/invites', 'GET', refuse(503, 'unavailable'));
+  await press(a.page, 'Нове посилання');
+  await press(a.page, 'Підтвердити');
+  await expect(block(a.page).getByRole('alert')).toHaveText('Не вдалося підтвердити зміну посилання');
+  await expect(link(a.page)).toHaveCount(0);
+  await expect(block(a.page).getByRole('button', { name: 'Копіювати' })).toHaveCount(0);
+  await expect(block(a.page).getByRole('button', { name: 'Спробувати ще раз' })).toBeFocused();
+  await a.page.unroute('**/api/me/invites');
+  await press(a.page, 'Спробувати ще раз');
+  await expect(link(a.page)).not.toHaveValue(first);
+});
+
+test('a refused change shows the link that the server has now, not the one that died', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster');
+  giveLink(app, a.user);
+  await a.page.goto('/#/me/friends');
+  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await expect(link(a.page)).toBeVisible();
+  // Another tab has replaced it, and switching off fails here.
+  const other = code();
+  await on(a.page, '**/api/me/invites/link', 'DELETE', (request) => {
+    giveLink(app, a.user, other);
+    return refuse(503, 'unavailable')(request);
+  });
+  await press(a.page, 'Вимкнути');
+  await press(a.page, 'Підтвердити');
+  await expect(friendsAlert(a.page)).toContainText(PROBLEM);
+  await expect(link(a.page)).toHaveValue(new RegExp(`/${other}$`));
+});
+
+test('a session check that fails before sign-in has a button for a finger', async ({ open }) => {
+  const { page } = await open();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.route('**/api/auth/session', refuse(503, 'unavailable'));
+  await page.goto('/#/invite/' + code());
+  const again = page.locator('.auth').getByRole('button', { name: 'Спробувати ще раз' });
+  await expect(again).toBeVisible();
+  expect(Math.round((await again.boundingBox()).height)).toBeGreaterThanOrEqual(44);
+});
+
+test('a late quiet reading of the block brings no replaced link back', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster');
+  giveLink(app, a.user);
+  await a.page.goto('/#/me/friends');
+  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  const first = await link(a.page).inputValue();
+  const held = [];
+  await on(a.page, '**/api/me/invites', 'GET', async (request) => {
+    const response = await request.fetch();
+    held.push(() => request.fulfill({ response }));
+  });
+  await refocus(a.page);
+  await expect.poll(() => held.length).toBe(1);
+  await press(a.page, 'Нове посилання');
+  await press(a.page, 'Підтвердити');
+  await expect(friendsSaid(a.page)).toHaveText('Посилання замінено');
+  const second = await link(a.page).inputValue();
+  expect(second).not.toBe(first);
+  await readAll(a.page, ['**/api/me/invites'], held[0]);
+  await expect(link(a.page)).toHaveValue(second);
+});
+
+// ------------------------------------------------- what waits, and for whom
+
+test('a detour of one person does not open for whoever signs in next in the tab', async ({ app, seed, open }) => {
+  const host = await inviter(app, seed);
+  const guest = await person(app, seed, open, 'Novyk', { named: false, linked: false });
+  await visit(guest.page, host.code);
+  await view(guest.page).getByRole('link', { name: 'Задати ім’я профілю' }).click();
+  await expect(guest.page.getByRole('link', { name: 'До запрошення' })).toBeVisible();
+  // Straight to the sign-in page, with no sign-out that would take the code.
+  await viaProvider(guest.page, app, 'google', { sub: 'invite-next' });
+  await expect(guest.page.locator('.auth')).toContainText('Профіль створено, ви увійшли.');
+  await expect(view(guest.page)).toHaveCount(0);
+  expect(await stored(guest.page)).toBeNull();
+});
+
+test('a linking that did not happen keeps the way back to the invitation', async ({ app, seed, open }) => {
+  const host = await inviter(app, seed);
+  await seed({ google: 'invite-owner', games: [7600] });
+  const guest = await person(app, seed, open, 'Novyk', { linked: false });
+  await visit(guest.page, host.code);
+  for (const mode of ['cancel', 'approve']) {
+    await view(guest.page).getByRole('link', { name: 'прив’яжіть WG-акаунт' }).click();
+    await expect(guest.page.getByRole('link', { name: 'До запрошення' })).toBeVisible();
+    app.provider.wg.mode = mode;
+    // Another profile has this account: the linking is refused.
+    app.state.wgAccount = 7600;
+    await guest.page.getByRole('button', { name: 'Додати WG-акаунт' }).first().click();
+    await guest.page.waitForURL(/#\/auth\/result\/(?!linked)/);
+    await expect(guest.page.locator('.auth').getByRole('link', { name: 'До запрошення' })).toBeVisible();
+    expect((await stored(guest.page)).code).toBe(host.code);
+    await guest.page.locator('.auth').getByRole('link', { name: 'До запрошення' }).click();
+    await expect(who(guest.page)).toContainText(host.name);
+    expect(await stored(guest.page)).toBeNull();
+  }
+});
+
+test('unsaved choices beside the name keep the person on the page', async ({ app, seed, open }) => {
+  const host = await inviter(app, seed);
+  const guest = await person(app, seed, open, 'Novyk', { named: false, linked: false });
+  for (const [form, choose] of [
+    ['[data-notices]', (card) => card.getByRole('radiogroup', { name: 'Запити в друзі' }).getByLabel('Ні').check()],
+    ['[data-privacy]', (card) => card.locator('input[name="profile"][value="friends"]').check()],
+  ]) {
+    setProfile(app, guest.user, { name: null });
+    await visit(guest.page, host.code);
+    await view(guest.page).getByRole('link', { name: 'Задати ім’я профілю' }).click();
+    await expect(guest.page.locator('[data-notices] input').first()).toBeVisible();
+    await choose(guest.page.locator(form));
+    await guest.page.locator('[data-profile] input[name="display_name"]').fill('Novyk');
+    // Leaving would follow the answer to whose detour it is.
+    await readAll(guest.page, ['**/api/auth/me'], () => guest.page.getByRole('button', { name: 'Зберегти профіль' }).click());
+    await expect(guest.page.locator('[data-profile] [role=status]')).toHaveText('Зміни збережено.');
+    await expect(guest.page).toHaveURL(/#\/me\/settings$/);
+    await expect(guest.page.getByRole('link', { name: 'До запрошення' })).toBeVisible();
+    await guest.page.goto('/#/');
+  }
+});
+
+test('where the storage refuses a new code, an older one does not stay', async ({ app, seed, open }) => {
+  const older = await inviter(app, seed, 'Pershyi');
+  const newer = await inviter(app, seed, 'Druhyi');
+  const { page, context } = await open();
+  await registerByEmail(page, app, 'full@example.test');
+  await context.clearCookies();
+  await page.goto('/#/');
+  await page.reload();
+  await visit(page, older.code);
+  await expect.poll(async () => (await stored(page))?.code).toBe(older.code);
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  await page.goto('/#/invite/' + newer.code);
+  await expect(page.locator('.auth')).toContainText('відкрийте посилання ще раз');
+  await page.locator('.auth a[href="#/auth/login"]').click();
+  await page.getByLabel('Пошта').fill('full@example.test');
+  await page.getByLabel('Пароль', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Увійти', exact: true }).click();
+  await expect(who(page)).toContainText('Druhyi');
+});

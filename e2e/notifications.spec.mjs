@@ -1,7 +1,7 @@
 // The bell, the screen «Сповіщення», the card of the settings and the header (Phase 08.2).
 import { test, expect } from './fixtures.mjs';
 import {
-  apiGet, apiSend, fits, inReach, recordMotion, setProfile, still, viaProvider, widerText,
+  apiGet, apiSend, cookieFor, fits, holdEnter, inReach, readAll, recordMotion, RELATION_LISTS, settle, setHidden, setProfile, still, viaProvider, widerText,
 } from './support/helpers.mjs';
 
 const route = '/#/me/notifications';
@@ -593,13 +593,17 @@ test('an unsaved choice survives a refresh, a lost answer is checked, a failure 
 
 test('leaving the page does not abort the change, and its failure is told', async ({ app, seed, open }) => {
   const { page, stored } = await settingsOf(app, seed, open);
-  const change = await hold(page, '**/api/me/notifications/settings', 'PATCH');
+  // Held before it is sent: an abort on leaving would keep it from the server.
+  let send;
+  await onPatch(page, (request) => { send = () => request.continue().catch(() => {}); });
   await choice(page, 'Запити в друзі').getByLabel('Ні').check();
   await save(page);
-  await expect.poll(change.count).toBe(1);
+  await expect.poll(() => Boolean(send)).toBe(true);
   await page.goto('/#/me/overview');
-  await change.release();
-  expect(stored().requests).toBe('off');
+  await expect(card(page)).toHaveCount(0);
+  await send();
+  await expect.poll(() => stored()?.requests).toBe('off');
+  await page.unroute('**/api/me/notifications/settings');
   await page.goto('/#/me/settings');
   await expect(choice(page, 'Запити в друзі').getByLabel('Ні')).toBeChecked();
   let fail;
@@ -678,4 +682,243 @@ test('the card alone fails when its settings cannot be read', async ({ app, seed
   await card(a.page).getByRole('button', { name: 'Спробувати ще раз' }).click();
   await expect(choice(a.page, 'Запити в друзі').getByLabel('На сайті')).toBeChecked();
   await expect(choice(a.page, 'Запити в друзі').getByLabel('На сайті')).toBeFocused();
+});
+
+// --------------------------------------------------- answers that never came
+
+test('a lost block whose row has gone for another reason keeps the problem, a done one is said', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster', '/#/me/settings');
+  const b = await person(app, seed, open, 'Birch', '/#/me/settings');
+  const c = await person(app, seed, open, 'Cedar', '/#/me/settings');
+  await ask(b, a);
+  await a.page.goto(route);
+  await expect(row(a.page, 'Birch')).toBeVisible();
+  // Not blocked: the request is taken back while the answer is on its way.
+  await a.page.route('**/api/me/blocks/*', async (request) => {
+    await act(b, 'DELETE', `/api/me/friend-requests/${a.user.publicId}`);
+    await refuse(request);
+  });
+  const block = async (name) => {
+    await panel(a.page).getByLabel(`Інші дії — ${name}`).click();
+    await action(a.page, 'Заблокувати', name).click();
+    await panel(a.page).getByRole('button', { name: 'Підтвердити', exact: true }).click();
+  };
+  await readAll(a.page, RELATION_LISTS, () => block('Birch'));
+  await expect(rows(a.page)).toHaveCount(0);
+  await expect(panel(a.page).getByRole('alert')).toBeVisible();
+  await expect(said(a.page)).toBeEmpty();
+
+  await ask(c, a);
+  await refocus(a.page);
+  await expect(row(a.page, 'Cedar')).toBeVisible();
+  await a.page.unroute('**/api/me/blocks/*');
+  await a.page.route('**/api/me/blocks/*', lose);
+  await block('Cedar');
+  await expect(said(a.page)).toHaveText('Профіль заблоковано');
+  await expect(panel(a.page).getByRole('alert')).toHaveCount(0);
+});
+
+// The check of the session is held, so the section stays concealed for as long as the test wants.
+async function returnConcealed(app, seed, open) {
+  const a = await person(app, seed, open, 'Aster', '/#/me/settings');
+  const b = await person(app, seed, open, 'Birch', '/#/me/settings');
+  await ask(b, a);
+  const marks = [];
+  a.page.on('request', (request) => { if (request.url().endsWith('/notifications/read')) marks.push(1); });
+  const list = await hold(a.page, '**/api/me/notifications');
+  await a.page.goto(route);
+  await expect.poll(list.count).toBe(1);
+  await setHidden(a.page, true);
+  const session = await hold(a.page, '**/api/auth/session');
+  await setHidden(a.page, false);
+  await expect.poll(session.count).toBe(1);
+  await list.release();
+  await expect(rows(a.page)).toHaveCount(1);
+  await settle(a.page);
+  expect(marks).toHaveLength(0);
+  return { ...a, marks, session };
+}
+
+test('rows of a section still concealed are not seen, and are when it is revealed', async ({ app, seed, open }) => {
+  const a = await returnConcealed(app, seed, open);
+  await a.session.release();
+  await expect(row(a.page, 'Birch')).toBeVisible();
+  await expect.poll(() => a.marks.length).toBeGreaterThan(0);
+  await expect(bellNumber(a.page)).toBeHidden();
+});
+
+test('leaving before the section is revealed marks nothing', async ({ app, seed, open }) => {
+  const a = await returnConcealed(app, seed, open);
+  await setHidden(a.page, true);
+  await a.page.goto('/#/services');
+  await a.session.release();
+  await answered(a.page, '**/api/me/social/summary', () => setHidden(a.page, false));
+  expect(a.marks).toHaveLength(0);
+  await expect(bellNumber(a.page)).toHaveText('1');
+});
+
+test('an open menu keeps the list, and what it shows is marked', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster', '/#/me/settings');
+  const b = await person(app, seed, open, 'Birch', '/#/me/settings');
+  const d = await person(app, seed, open, 'Dub', '/#/me/settings');
+  await ask(b, a);
+  let marks = 0;
+  await a.page.route('**/api/me/notifications/read', (request) => { marks++; return marks === 1 ? refuse(request) : request.fallback(); });
+  await answered(a.page, '**/api/me/notifications/read', () => a.page.goto(route));
+  await ask(d, a);
+  // The refresh is under way when the person opens a menu.
+  const list = await hold(a.page, '**/api/me/notifications');
+  await refocus(a.page);
+  await expect.poll(list.count).toBe(1);
+  await panel(a.page).getByLabel('Інші дії — Birch').click();
+  await action(a.page, 'Заблокувати', 'Birch').click();
+  await answered(a.page, '**/api/me/notifications', list.release);
+  await expect(panel(a.page).getByRole('button', { name: 'Підтвердити', exact: true })).toBeVisible();
+  await expect(rows(a.page)).toHaveCount(1);
+  expect(marks).toBe(1);
+  await refocus(a.page);
+  await expect.poll(() => marks).toBe(2);
+});
+
+test('a held Enter does not confirm a block', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster', '/#/me/settings');
+  const b = await person(app, seed, open, 'Birch', '/#/me/settings');
+  await ask(b, a);
+  await a.page.goto(route);
+  let blocks = 0;
+  a.page.on('request', (request) => { if (request.url().includes('/api/me/blocks/')) blocks++; });
+  await panel(a.page).getByLabel('Інші дії — Birch').click();
+  await holdEnter(a.page, action(a.page, 'Заблокувати', 'Birch'));
+  await expect(panel(a.page).getByRole('button', { name: 'Підтвердити', exact: true })).toBeFocused();
+  expect(blocks).toBe(0);
+});
+
+test('no knowingly old number stays when the counters cannot be read after an action', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster', '/#/me/settings');
+  const b = await person(app, seed, open, 'Birch', '/#/me/settings');
+  const c = await person(app, seed, open, 'Cedar', '/#/me/settings');
+  await ask(b, a);
+  await ask(c, a);
+  await a.page.goto(route);
+  await expect(friendsNumber(a.page)).toHaveText('2');
+  // One failure is tried again.
+  let reads = 0;
+  await a.page.route('**/api/me/social/summary', (request) => (++reads === 1 ? refuse(request) : request.fallback()));
+  await action(a.page, 'Прийняти', 'Birch').click();
+  await expect(friendsNumber(a.page)).toHaveText('1');
+  await a.page.unroute('**/api/me/social/summary');
+  await a.page.route('**/api/me/social/summary', refuse);
+  await action(a.page, 'Прийняти', 'Cedar').click();
+  await expect(rows(a.page)).toHaveCount(0);
+  await expect(friendsNumber(a.page)).toBeHidden();
+});
+
+// ----------------------------------------------------- the card, saved or not
+
+test('a choice changed while the save is under way is not called saved', async ({ app, seed, open }) => {
+  const { page, stored } = await settingsOf(app, seed, open);
+  const change = await hold(page, '**/api/me/notifications/settings', 'PATCH');
+  await choice(page, 'Запити в друзі').getByLabel('Ні').check();
+  await save(page);
+  await expect.poll(change.count).toBe(1);
+  await choice(page, 'Запити в друзі').getByLabel('На сайті').check();
+  await change.release();
+  await expect(told(page)).toHaveText('Зміни збережено. Зміни, зроблені під час збереження, ще не збережено.');
+  expect(stored().requests).toBe('off');
+  await expect(choice(page, 'Запити в друзі').getByLabel('На сайті')).toBeChecked();
+});
+
+test('an unsaved «І листом» that stops being offered is told', async ({ app, seed, open }) => {
+  const { page } = await settingsOf(app, seed, open);
+  let mail = 'ready';
+  await page.route('**/api/me/notifications/settings', (request) => request.fulfill({ json: { requests: 'site', accepted: 'site', joined: 'site', mail } }));
+  await page.reload();
+  await choice(page, 'Запити в друзі').getByLabel('І листом').check();
+  mail = 'off';
+  await refocus(page);
+  await expect(told(page)).toHaveText('Незбережений вибір «І листом» скасовано: листи зараз недоступні.');
+  await expect(choice(page, 'Запити в друзі').getByLabel('На сайті')).toBeChecked();
+});
+
+test('too many saves are named, and neither answer is not called a failure', async ({ app, seed, open }) => {
+  const { page } = await settingsOf(app, seed, open);
+  let status = 429;
+  let readable = true;
+  await page.route('**/api/me/notifications/settings', (request) => {
+    if (request.request().method() === 'PATCH') return request.fulfill({ status, json: { error: status === 429 ? 'rate_limited' : 'unavailable' } });
+    return readable ? request.fallback() : refuse(request);
+  });
+  await choice(page, 'Запити в друзі').getByLabel('Ні').check();
+  for (readable of [true, false]) {
+    await save(page);
+    await expect(told(page)).toHaveText('Не вдалося зберегти. Забагато спроб, спробуйте пізніше.');
+  }
+  status = 503;
+  await save(page);
+  await expect(told(page)).toHaveText('Не вдалося підтвердити, чи збережено. Спробуйте ще раз.');
+});
+
+test('a save refused because the session is another one draws the page of that account', async ({ app, seed, open }) => {
+  const { page, context, stored } = await settingsOf(app, seed, open);
+  const other = await seed({ google: 'notices-other' });
+  setProfile(app, other, { name: 'Cedar' });
+  app.db.prepare("INSERT INTO notification_settings(user_id, requests, accepted, joined, updated_at) VALUES (?,'off','site','site',0)").run(other.userId);
+  await choice(page, 'Запити в друзі').getByLabel('Ні').check();
+  await context.addCookies([cookieFor(app, other)]);
+  await save(page);
+  await expect(page.locator('[data-profile] input[name="display_name"]')).toHaveValue('Cedar');
+  await expect(choice(page, 'Запити в друзі').getByLabel('Ні')).toBeChecked();
+  await expect(told(page)).toHaveText('');
+  expect(stored()).toBeUndefined();
+});
+
+test('saving by Enter leaves the focus on the button', async ({ app, seed, open }) => {
+  const { page } = await settingsOf(app, seed, open);
+  await choice(page, 'Запити в друзі').getByLabel('Ні').check();
+  const button = card(page).getByRole('button', { name: 'Зберегти сповіщення' });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(told(page)).toHaveText('Зміни збережено.');
+  await expect(button).toBeFocused();
+});
+
+test('a late reading of the settings brings no old level back', async ({ app, seed, open }) => {
+  const { page } = await settingsOf(app, seed, open);
+  const reading = await hold(page, '**/api/me/notifications/settings');
+  await refocus(page);
+  await expect.poll(reading.count).toBe(1);
+  await choice(page, 'Запити в друзі').getByLabel('Ні').check();
+  await save(page);
+  await expect(told(page)).toHaveText('Зміни збережено.');
+  await answered(page, '**/api/me/notifications/settings', reading.release);
+  await expect(choice(page, 'Запити в друзі').getByLabel('Ні')).toBeChecked();
+  await expect(told(page)).toHaveText('Зміни збережено.');
+});
+
+test('a dropped «І листом» is told when the save fails for another reason', async ({ app, seed, open }) => {
+  const { page } = await settingsOf(app, seed, open);
+  let mail = 'ready';
+  await page.route('**/api/me/notifications/settings', (request) => (request.request().method() === 'PATCH' ? refuse(request)
+    : request.fulfill({ json: { requests: 'site', accepted: 'site', joined: 'site', mail } })));
+  await page.reload();
+  await choice(page, 'Запити в друзі').getByLabel('І листом').check();
+  mail = 'off';
+  await save(page);
+  await expect(told(page)).toHaveText('Не вдалося зберегти. Спробуйте ще раз. Незбережений вибір «І листом» скасовано: листи зараз недоступні.');
+});
+
+// Fonts of other systems are wide: more reserve than the header test of the sizes above asks for.
+test('the header fits at 320 px on the profile and the invitation, with «99+» and wide letters', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster', '/#/me/settings');
+  await a.page.route('**/api/me/social/summary', (request) => request.fulfill({ json: { incoming: 100, outgoing: 0, friends: 0, unread: 120, waiting: 100 } }));
+  await a.page.setViewportSize({ width: 320, height: 800 });
+  for (const at of ['/#/me', route, `/#/invite/${'A'.repeat(22)}`]) {
+    await a.page.goto(at);
+    await a.page.reload();
+    await expect(a.page.locator('.me-content')).toBeVisible();
+    await expect(bellNumber(a.page)).toHaveText('99+');
+    await a.page.addStyleTag({ content: '.top, .top * { letter-spacing: .16em !important; }' });
+    expect(await fits(a.page), at).toBe(true);
+    await inReach(a.page, a.page.locator('.top .auth-link, .top .tabs a'));
+  }
 });

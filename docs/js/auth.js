@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my1cbte4';
-import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my1cbte4';
+import { CONFIG } from './config.js?v=my1eglcj';
+import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my1eglcj';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -173,13 +173,15 @@ export function refreshSocialSummary({ afterMutation = false } = {}) {
   if (!signedIn) return Promise.resolve(null);
   if (socialRequest && !afterMutation) return socialRequest;
   socialReadings++;
+  const read = () => call('/api/me/social/summary');
+  // After a change the numbers on screen are old: one quiet second try, then none at all.
   // Who asked for a reading that a newer one has overtaken gets the newer answer.
-  const request = call('/api/me/social/summary').then((summary) => {
+  const request = (afterMutation ? read().catch(read) : read()).then((summary) => {
     if (socialRequest !== request) return socialRequest ?? null;
     takeCounts(summary);
     return summary;
   }).catch((error) => {
-    if (socialRequest === request && ['login_required', 'not_found'].includes(error.message)) takeCounts({});
+    if (socialRequest === request && (afterMutation || ['login_required', 'not_found'].includes(error.message))) takeCounts({});
     return null;
   }).finally(() => {
     if (socialRequest === request) socialRequest = null;
@@ -230,6 +232,10 @@ export function keepInvite(code, { user = null, back = null } = {}) {
     sessionStorage.setItem(INVITE, JSON.stringify(inviteMemory));
     return true;
   } catch {
+    // An older entry would count instead of the one in memory.
+    try {
+      sessionStorage.removeItem(INVITE);
+    } catch { /* nothing to remove */ }
     return false;
   }
 }
@@ -854,6 +860,10 @@ export async function viewAuthRoute(app, section, arg) {
     }
     app.innerHTML = authPage('Вхід', `<p class="note">${esc(message(arg))}</p>
       <p><a href="${signedIn ? '#/me' : '#/auth/login'}">${signedIn ? 'До профілю' : 'До входу'}</a></p>`);
+    // A linking that did not happen still leaves the way back to the invitation that waits for it.
+    const shown = app.querySelector('.auth');
+    const invite = signedIn && await inviteWayBack('games');
+    if (invite && shown.isConnected) shown.insertAdjacentHTML('beforeend', `<p><a href="#/invite/${invite}">До запрошення</a></p>`);
     return;
   }
   return viewLogin(app);

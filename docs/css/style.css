@@ -871,3 +871,5 @@ td.bd-crit { white-space: normal; min-width: 190px; max-width: 280px; }
 .auth details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .auth .token-once { padding: 8px; border: 1px dashed var(--gold); border-radius: var(--r-sm); overflow-wrap: anywhere; font-size: 13px; }
 .auth .muted { color: var(--muted); font-size: 13px; }
+/* The pages reached from a letter or a link, on phones. */
+@media (max-width: 760px) { .auth .auth-touch button { min-height: 44px; } }

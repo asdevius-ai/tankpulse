@@ -201,6 +201,30 @@ export function addRecord(app, accountId, ts = Math.floor(Date.now() / 1000) - 3
   app.db.prepare('UPDATE players SET rec_battles = rec_battles + 1, rec_records = rec_records + 1, rec_single = rec_single + 1 WHERE account_id=?').run(accountId);
 }
 
+// --- keyboard ------------------------------------------------------------------------------
+
+// Enter held down on a control: the second press is the repeat that a keyboard sends on its own.
+export async function holdEnter(page, control) {
+  await control.focus();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+}
+
+// Two frames: a barrier with no clock in it, for what the page does right after an answer.
+export const settle = (page) => page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+
+// Waits until the page has got every one of these reads that the trigger leads to, and has drawn what
+// follows from them. Two frames are a barrier with no clock in it.
+export async function readAll(page, patterns, trigger) {
+  const reads = patterns.map((pattern) => page.waitForResponse(pattern));
+  await trigger();
+  for (const response of await Promise.all(reads)) await response.finished();
+  await settle(page);
+}
+// The lists that tell the relation with a person after a lost answer.
+export const RELATION_LISTS = ['**/api/me/blocks', '**/api/me/friends', '**/api/me/friend-requests?direction=incoming', '**/api/me/friend-requests?direction=outgoing'];
+
 // --- look and motion ----------------------------------------------------------------------
 
 export const setHidden = (page, hidden) => page.evaluate((value) => {

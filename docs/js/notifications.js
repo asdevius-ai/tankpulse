@@ -1,10 +1,11 @@
 // Notifications (Phase 08.2): the screen behind the bell at #/me/notifications and the card of
 // «Налаштування». The rows, their buttons and their motion are those of friends.js.
-import { canAddEmail, markNotificationsRead, send } from './auth.js?v=my1cbte4';
+import { canAddEmail, markNotificationsRead, send, syncSession } from './auth.js?v=my1eglcj';
 import {
-  actOn, actsHtml, announce, apiFor, cardName, closeMenu, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick,
-} from './friends.js?v=my1cbte4';
-import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my1cbte4';
+  actOn, actsHtml, announce, apiFor, cardName, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick, sectionKeys,
+  settleGone,
+} from './friends.js?v=my1eglcj';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my1eglcj';
 
 const TEXT = {
   friend_request: 'Хоче додати вас у друзі',
@@ -55,10 +56,11 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
   const listHtml = (list) => (list.length ? `<ul class="rows">${list.map(rowHtml).join('')}</ul>`
     : emptyHtml('bell', 'Сповіщень немає', 'Тут з’являються запити в друзі, відповіді на ваші запити й гравці, які прийшли за вашим запрошенням'));
 
-  // Only what is on the screen of a visible page counts as seen.
+  // Only what is on the screen of a visible page counts as seen. After a return the section stays
+  // concealed, inert, until the session is checked (app.js).
   function mark() {
     const unseen = items.filter((item) => item.unread).map(({ kind, person, at }) => ({ kind, id: person.public_id, at }));
-    if (unseen.length && !document.hidden) void markNotificationsRead(unseen);
+    if (unseen.length && !document.hidden && !shell.closest('[inert]')) void markNotificationsRead(unseen);
   }
 
   async function load({ quiet = false, focusIndex } = {}) {
@@ -108,14 +110,15 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
     if (!live()) return;
     if (outcome.problem) {
       alert.innerHTML = failure(outcome.problem);
+      const problem = alert.firstElementChild;
       setBusy(false);
       if (destructive[action]) restoreActs(target, index, listHtml(items));
       else focus(`[data-friends-row="${index}"] [data-friends-action="${action}"]`) || focus(`[data-friends-row="${index}"]`);
       if (outcome.unsure) {
         void onSocialChange({ afterMutation: true });
         await load({ quiet: true });
-        // The list no longer has the row: it was done, only the answer got lost.
-        if (live() && !busy && drawn && !drawn.includes(keyOf(item))) alert.innerHTML = '';
+        // The list no longer has the row: done, or something else happened meanwhile.
+        if (live() && !busy && drawn && !drawn.includes(keyOf(item))) await settleGone(api, action, item.person.public_id, problem, feedback);
       }
       return;
     }
@@ -138,12 +141,14 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
     const index = Number(row.dataset.friendsRow);
     rowClick(event, button, cardName(items[index].person), () => restoreActs(target, index, listHtml(items)), (action) => void change(action, index));
   });
-  shell.addEventListener('keydown', closeMenu);
+  shell.addEventListener('keydown', sectionKeys);
 
   const refresh = () => {
     if (!live() || busy) return;
     void onSocialChange();
-    if (!interacting()) return load({ quiet: true });
+    // An open menu or question keeps the list as it is; what it shows is seen now.
+    if (interacting()) return mark();
+    return load({ quiet: true });
   };
   root.refreshFriends = refresh;
   signal.addEventListener('abort', () => {
@@ -161,6 +166,11 @@ const KINDS = [
 ];
 const LEVELS = { off: 'Ні', site: 'На сайті', mail: 'І листом' };
 const lost = 'Не вдалося підтвердити зміну сповіщень. Відкрийте «Налаштування» і перевірте.';
+const DROPPED = 'Незбережений вибір «І листом» скасовано: листи зараз недоступні.';
+const why = (error) => ({
+  email_unavailable: 'Листів зараз не надсилаємо.', email_required: 'Для листів потрібна пошта в профілі.',
+  rate_limited: 'Забагато спроб, спробуйте пізніше.',
+})[error.message] ?? 'Спробуйте ще раз.';
 
 function hintHtml(values) {
   if (values.mail === 'ready') return 'Лист приходить на пошту, якою ви входите. У ньому лише посилання на сайт, без імен. Відписатися можна з самого листа.';
@@ -185,9 +195,15 @@ export function noticeSettings(form, { signal, onSocialChange }) {
   const chosen = (kind) => form.querySelector(`input[name="${kind}"]:checked`)?.value;
   const news = () => `Налаштування тим часом змінилися, показано нові.${touched.size ? ' Ваші незбережені зміни лишилися.' : ''}`;
 
-  // Takes over what the server says, except in rows touched and not saved. Tells whether a level is other
-  // than the form knew it; those of `sent` were changed by the person just now.
+  const joined = (...parts) => parts.filter(Boolean).join(' ');
+  // Touched rows that differ from what the server has.
+  const differs = (values) => [...touched].some((kind) => chosen(kind) !== values[kind]);
+
+  // Takes over what the server says, except in rows touched and not saved. `moved`: a level is other than
+  // the form knew it; those of `sent` were changed by the person just now. `dropped`: an unsaved choice is
+  // not offered any more.
   function show(values, sent = {}) {
+    let dropped = false;
     const moved = Boolean(known) && KINDS.some(([kind]) => known[kind] !== values[kind] && !(kind in sent));
     known = values;
     for (const [kind] of KINDS) {
@@ -201,12 +217,12 @@ export function noticeSettings(form, { signal, onSocialChange }) {
         if (held) group.querySelector('input').focus({ preventScroll: true });
       }
       // A choice that is no longer offered gives way to the stored one.
-      if (!offered.includes(value)) touched.delete(kind);
+      if (!offered.includes(value) && touched.delete(kind)) dropped = true;
       const level = offered.includes(value) ? value : values[kind];
       for (const input of group.querySelectorAll('input')) input.checked = input.value === level;
     }
     form.querySelector('[data-hint]').innerHTML = hintHtml(values);
-    return moved;
+    return { moved, dropped };
   }
 
   function draw(values) {
@@ -235,7 +251,10 @@ export function noticeSettings(form, { signal, onSocialChange }) {
       draw(values);
       play(form.querySelector('.me-priv'), appear);
       if (retry) form.querySelector('input:checked').focus();
-    } else if (show(values)) form.querySelector('[role=status]').textContent = news();
+    } else {
+      const { moved, dropped } = show(values);
+      if (moved || dropped) form.querySelector('[role=status]').textContent = joined(moved && news(), dropped && DROPPED);
+    }
   }
 
   // Sends the rows touched and tells what came of it. Without an answer the levels are read again: they
@@ -252,7 +271,16 @@ export function noticeSettings(form, { signal, onSocialChange }) {
         : await api('notifications/settings');
     } catch (error) {
       if (!some) throw error;
-      answer = await api('notifications/settings').catch(() => { throw error; });
+      // The session may belong to somebody else now: their levels must not be read into this form. The
+      // check of the session draws the page anew if so.
+      if (error.message === 'forbidden') {
+        await syncSession();
+        return 'Не вдалося зберегти. Оновіть сторінку.';
+      }
+      answer = await api('notifications/settings').catch(() => null);
+      if (!answer) {
+        return error.message === 'unavailable' ? 'Не вдалося підтвердити, чи збережено. Спробуйте ще раз.' : `Не вдалося зберегти. ${why(error)}`;
+      }
       if (Object.entries(sent).some(([kind, level]) => answer[kind] !== level)) failure = error;
     } finally {
       saving = false;
@@ -262,13 +290,15 @@ export function noticeSettings(form, { signal, onSocialChange }) {
     if (!live()) return '';
     // The person may have gone on choosing meanwhile.
     if (!failure) for (const kind in sent) if (chosen(kind) === sent[kind]) touched.delete(kind);
-    const moved = show(answer, failure ? {} : sent);
+    const { moved, dropped } = show(answer, failure ? {} : sent);
+    // A refusal of letters says itself why the choice of them has gone.
     if (failure) {
-      const why = { email_unavailable: 'Листів зараз не надсилаємо.', email_required: 'Для листів потрібна пошта в профілі.' }[failure.message];
-      return `Не вдалося зберегти. ${why ?? 'Спробуйте ще раз.'}${moved ? ` ${news()}` : ''}`;
+      const refused = ['email_unavailable', 'email_required'].includes(failure.message);
+      return joined('Не вдалося зберегти.', why(failure), moved && news(), dropped && !refused && DROPPED);
     }
-    if (!some) return moved ? news() : 'Змін немає.';
-    return `Зміни збережено.${moved ? ` ${news()}` : ''}`;
+    const told = joined(moved && news(), dropped && DROPPED);
+    if (!some) return told || 'Змін немає.';
+    return joined('Зміни збережено.', differs(answer) && 'Зміни, зроблені під час збереження, ще не збережено.', told);
   }
 
   form.addEventListener('change', ({ target }) => {
@@ -283,6 +313,8 @@ export function noticeSettings(form, { signal, onSocialChange }) {
     event.preventDefault();
     const button = form.querySelector('button[type=submit]');
     const status = form.querySelector('[role=status]');
+    // A disabled button loses the focus.
+    const held = document.activeElement === button;
     button.disabled = true;
     status.textContent = '';
     try {
@@ -291,8 +323,9 @@ export function noticeSettings(form, { signal, onSocialChange }) {
       status.textContent = 'Не вдалося зберегти. Спробуйте ще раз.';
     } finally {
       button.disabled = false;
+      if (held && document.activeElement === document.body) button.focus({ preventScroll: true });
     }
   });
   void read();
-  return { read };
+  return { read, unsaved: () => Boolean(known) && differs(known) };
 }

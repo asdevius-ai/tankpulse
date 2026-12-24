@@ -3,14 +3,14 @@
 // closed field and an empty one look the same. The answer lives in this closure only and goes with the
 // page.
 import {
-  actOn, apiFor, askInPlace, cardName, closeMenu, destructive, failure, loading, menuHtml, nextTab, renderRows,
-} from './friends.js?v=my1cbte4';
-import { friendHistory } from './history.js?v=my1cbte4';
-import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my1cbte4';
-import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my1cbte4';
+  actOn, announce, apiFor, askInPlace, cardName, destructive, failure, loading, menuHtml, nextTab, renderRows, sectionKeys, settleGone,
+} from './friends.js?v=my1eglcj';
+import { friendHistory } from './history.js?v=my1eglcj';
+import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my1eglcj';
+import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my1eglcj';
 import {
   accentFor, appear, bandInfo, changeHtml, countUp, emptyHtml, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, play, wn8Html, wn8Ring,
-} from './ui.js?v=my1cbte4';
+} from './ui.js?v=my1eglcj';
 
 const TABS = [['stats', 'Статистика'], ['compare', 'Порівняння'], ['battles', 'Історія боїв'], ['friends', 'Друзі']];
 const KPI = [['Бої', 'battles', '0'], ['Вінрейт', 'winrate', 'p'], ['Сер. шкода', 'damage', '0'], ['Фраги / бій', 'frags', '2'],
@@ -58,7 +58,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
   let period = 'd30';
   let frame = null;
   let battles = null; // the open history
-  let doubt = null; // an action whose answer was lost: {person, relation} from the list, {} for the friend
+  let doubt = null; // an action whose answer was lost, with its problem; `person` and `relation` for one of the list
 
   const find = (selector) => shell.querySelector(selector);
   const focus = (selector) => find(selector)?.focus({ preventScroll: true });
@@ -70,6 +70,13 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
   const setBusy = (value) => {
     busy = value;
     shell.querySelectorAll('button').forEach((button) => { button.disabled = value; });
+  };
+
+  // The problem of a lost answer goes only if the relation is now one that the action gives.
+  const settleDoubt = () => {
+    const { action, person = publicId, shown } = doubt;
+    doubt = null;
+    void settleGone(api, action, person, shown, feedback);
   };
 
   // ------------------------------------------------------------------ the card
@@ -184,7 +191,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
 
   // Not a friend any more, blocked, closed or never there: one text for all of it.
   function gone() {
-    if (doubt) say(); // it was done after all
+    if (doubt) settleDoubt();
     const held = shell.contains(document.activeElement);
     data = null;
     frame = null;
@@ -211,7 +218,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
       if (!live() || busy) return false;
       const quiet = Boolean(data);
       data = answer;
-      if (doubt?.person && data.friends?.find((person) => person.public_id === doubt.person)?.relation !== doubt.relation) say();
+      if (doubt?.person && data.friends?.find((person) => person.public_id === doubt.person)?.relation !== doubt.relation) settleDoubt();
       read = Date.now() / 1000;
       failed = null;
       drawCard();
@@ -243,7 +250,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
     setBusy(false);
     if (outcome.problem) {
       say('', outcome.problem);
-      if (outcome.unsure) doubt = {};
+      if (outcome.unsure) doubt = { action, shown: alert.firstElementChild };
       drawActs();
       focus('.rt-head summary');
     } else {
@@ -265,7 +272,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
     setBusy(false);
     if (outcome.problem) {
       say('', outcome.problem);
-      if (outcome.unsure) doubt = { person: person.public_id, relation: person.relation };
+      if (outcome.unsure) doubt = { action, person: person.public_id, relation: person.relation, shown: alert.firstElementChild };
       focus(`[data-friends-row="${index}"] [data-friends-action="${action}"]`);
     } else {
       person.relation = outcome.relation;
@@ -316,7 +323,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
     if (destructive[friendsAction]) return askInPlace(button.closest('.me-acts'), friendsAction, cardName(data.person));
     if (friendsAction) return void ask(friendsAction, Number(button.closest('[data-friends-row]').dataset.friendsRow));
   });
-  shell.addEventListener('keydown', closeMenu);
+  shell.addEventListener('keydown', sectionKeys);
   shell.addEventListener('keydown', (event) => {
     const index = TABS.findIndex(([key]) => key === event.target.dataset.tab);
     const next = index < 0 || busy ? null : nextTab(event.key, index, TABS.length);

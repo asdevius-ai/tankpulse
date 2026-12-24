@@ -1,5 +1,5 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my1cbte4';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my1cbte4';
+import { INVITE_CODE, call, send } from './auth.js?v=my1eglcj';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my1eglcj';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -99,6 +99,33 @@ export function outcomeOf(action, result, error) {
   return { code: error.message, unsure: error.message === 'unavailable', problem: action === 'accept' && error.message === 'request_unavailable' ? 'Зараз не вдалося прийняти' : errorMessage(error) };
 }
 
+// The relations that each action itself gives. After a lost answer only one of them says it was done:
+// any other means that something else happened meanwhile.
+const GIVEN = { send: ['outgoing', 'friend'], accept: ['friend'], decline: ['none'], cancel: ['none'], remove: ['none'], block: ['blocked'] };
+export const doneBy = (action, relation) => (action === 'unblock' ? relation !== 'blocked' : Boolean(GIVEN[action]?.includes(relation)));
+
+// The relation with one person as the lists tell it: there is no reading of one person.
+async function relationWith(api, publicId) {
+  const lists = [['blocks', 'blocks', 'blocked'], ['friends', 'friends', 'friend'],
+    ['friend-requests?direction=incoming', 'requests', 'incoming'], ['friend-requests?direction=outgoing', 'requests', 'outgoing']];
+  const found = await Promise.all(lists.map(async ([path, key]) => (await api(path))[key].some(({ person }) => person.public_id === publicId)));
+  return lists[found.indexOf(true)]?.[2] ?? 'none';
+}
+
+// The person has left what is shown after a lost answer. `shown` is the problem that was drawn then: it
+// gives way to the notice only if the action was really done, and only if nothing has replaced it.
+export async function settleGone(api, action, publicId, shown, feedback) {
+  let relation;
+  try {
+    relation = await relationWith(api, publicId);
+  } catch {
+    return;
+  }
+  if (!doneBy(action, relation) || !shown?.isConnected) return;
+  shown.remove();
+  announce(feedback, outcomeOf(action, { relation }).notice);
+}
+
 export const actionButton = (action, name) => `<button class="btn sm${buttonTone[action] || ''}" type="button" data-friends-action="${action}" aria-label="${labels[action]} — ${esc(name)}">${labels[action]}</button>`;
 export const menuHtml = (list, name) => `<details class="me-menu" name="friends-more"><summary class="btn sm" aria-label="Інші дії — ${esc(name)}">${icon('dots')}</summary><div>${list.map((action) => actionButton(action, name)).join('')}</div></details>`;
 
@@ -196,7 +223,10 @@ export function moveRows(panel, target, drawn, keys, draw) {
   [...before.values()].slice(0, 3).forEach(({ row, top }) => leave(panel, row, top));
 }
 
-export function closeMenu(event) {
+// The keys of a section. A held Enter goes on clicking whatever gets the focus: it must not answer the
+// question that it has just opened.
+export function sectionKeys(event) {
+  if (event.key === 'Enter' && event.repeat && event.target.closest('button, summary')) return event.preventDefault();
   const menu = event.key === 'Escape' && event.target.closest('.me-menu[open]');
   if (!menu) return;
   menu.open = false;
@@ -388,12 +418,13 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const version = ++summaryVersion;
     try {
       const value = await onSocialChange?.({ afterMutation });
-      if (!live() || !value || version !== summaryVersion) return;
-      summary = value;
+      // Without an answer after a change the numbers on screen are old: better none.
+      if (!live() || (!value && !afterMutation) || version !== summaryVersion) return;
+      summary = value ?? null;
       updateTabs();
       panel.querySelectorAll('[data-friends-direction]').forEach((button) => {
         const key = button.dataset.friendsDirection;
-        button.textContent = `${Object.fromEntries(directions)[key]} (${summary[key]})`;
+        button.textContent = `${Object.fromEntries(directions)[key]}${summary ? ` (${summary[key]})` : ''}`;
       });
     } catch {
       // The list remains usable when its independent summary read fails.
@@ -533,9 +564,16 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       try {
         link = (await api('invites/link', off ? 'DELETE' : 'POST', off ? undefined : {}, 'Не вдалося підтвердити зміну посилання-запрошення. Відкрийте «Друзі» і перевірте.')).link ?? null;
       } catch (error) {
-        const now = live() && error.message === 'unavailable' && await api('invites').catch(() => null);
-        if (!now || !(off ? !now.link : now.link && now.link.code !== before)) throw error;
+        if (!live() || error.message !== 'unavailable') throw error;
+        const now = await api('invites').catch(() => null);
+        // Neither answer: the link on screen may be dead, so it is no longer offered for copying.
+        if (!now) {
+          invite = null;
+          return;
+        }
+        // Whatever came of this change, the block shows what the server has.
         invite = now;
+        if (!(off ? !now.link : now.link && now.link.code !== before)) throw error;
         link = now.link;
       }
       if (!live()) return;
@@ -547,8 +585,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       if (live()) {
         setBusy(false);
         asking = '';
-        drawInvite();
-        play(panel.querySelector('[data-invite] .me-acts'), appear, 200);
+        if (invite) {
+          drawInvite();
+          play(panel.querySelector('[data-invite] .me-acts'), appear, 200);
+        } else {
+          panel.querySelector('[data-invite]').innerHTML = `${inviteTitle()}${failure('Не вдалося підтвердити зміну посилання', 'invite')}`;
+        }
         focus(`[data-invite] [data-invite-ask="${kind}"]`) || focus('[data-invite-copy]') || focus('[data-invite] button');
       }
     }
@@ -572,6 +614,8 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       const why = {
         rate_limited: 'Забагато листів. Можна надіслати до 5 на добу, спробуйте пізніше', invalid_email: 'Перевірте адресу пошти',
         link_required: 'Ваше посилання зараз не діє, листа не надіслано', email_unavailable: 'Листів-запрошень поки не надсилаємо',
+        // The server may have taken it: a repeat counts into the limit again.
+        unavailable: 'Не вдалося підтвердити, чи прийнято запрошення. Повторна спроба теж лічиться в ліміт 5 листів на добу',
       }[error.message];
       alert.innerHTML = failure(why || errorMessage(error));
       stale = ['link_required', 'email_unavailable'].includes(error.message);
@@ -679,14 +723,15 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (!live()) return;
     if (outcome.problem) {
       alert.innerHTML = failure(outcome.problem);
+      const shown = alert.firstElementChild;
       setBusy(false);
       if (destructive[action]) restoreRow(index);
       else focus(`${actionFocus} [data-friends-action="${action}"]`) || focus(actionFocus);
       if (outcome.unsure && !fromFind) {
         void loadSummary(true);
         await loadList({ quiet: true });
-        // The list no longer has the person: it was done, only the answer got lost.
-        if (live() && !busy && drawn && !rows.some(({ person }) => person.public_id === card.public_id)) problem();
+        // The list no longer has the person: done, or something else happened meanwhile.
+        if (live() && !busy && drawn && !rows.some(({ person }) => person.public_id === card.public_id)) await settleGone(api, action, card.public_id, shown, feedback);
       }
       return;
     }
@@ -847,7 +892,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   shell.addEventListener('input', ({ target }) => {
     if (target.matches('[data-invite-email]')) mailDraft = target.value;
   });
-  shell.addEventListener('keydown', closeMenu);
+  shell.addEventListener('keydown', sectionKeys);
   root.querySelector('.me-tabs').addEventListener('keydown', (event) => {
     const index = tabButtons.indexOf(event.target);
     if (index < 0 || busy) return;
