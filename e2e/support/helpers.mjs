@@ -50,6 +50,17 @@ export async function installGuards(context, app) {
   });
 }
 
+// Answers the first matching request only. Playwright's own `times: 1` removes the handler while the
+// request may still be passing through it, and now and then the request is then handled twice.
+export function routeOnce(page, url, answer) {
+  let used = false;
+  return page.route(url, (route) => {
+    if (used) return route.fallback();
+    used = true;
+    return answer(route);
+  });
+}
+
 export const freshProvider = () => ({ google: { mode: 'approve', state: null }, wg: { mode: 'approve' }, lastCallback: null });
 
 // --- seeded users (in-process, never a production hook) ------------------------------------

@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib';
 import { test, expect } from './fixtures.mjs';
-import { addRecord, age, gameCard, RECENT_PLUS } from './support/helpers.mjs';
+import { addRecord, age, gameCard, RECENT_PLUS, routeOnce } from './support/helpers.mjs';
 
 test('settings save a profile and avatar, preserve text, and keep two browser profiles separate', async ({ app, seed, open }) => {
   const first = await open(await seed({ google: 'g-first' }));
@@ -106,7 +106,7 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
   await a.page.goto('/#/account');
   await expect(a.page).toHaveURL(/#\/me\/security$/);
   await expect(a.page.getByRole('heading', { name: 'Безпека' })).toBeVisible();
-  await a.page.route('**/api/me/profile', (r) => r.fulfill({ status: 503, json: { error: 'unavailable' } }), { times: 1 });
+  await routeOnce(a.page, '**/api/me/profile', (r) => r.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await a.page.goto('/#/me/overview/990');
   await expect(a.page.getByRole('alert')).toHaveText('Не вдалося завантажити профіль.');
   await a.page.getByRole('button', { name: 'Спробувати ще раз' }).click();

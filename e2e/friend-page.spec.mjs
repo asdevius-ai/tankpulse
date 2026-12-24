@@ -1,6 +1,6 @@
 // Phase 07.4: the page of a friend at #/me/friends/<public_id> and the links to it.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still, holdEnter, readAll, RELATION_LISTS } from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still, holdEnter, readAll, RELATION_LISTS, routeOnce } from './support/helpers.mjs';
 
 const PATH = '/api/me/social/friends/';
 const url = (user) => '/#/me/friends/' + user.publicId;
@@ -214,7 +214,7 @@ for (const [verb, sql, notice] of [
     await expect(more(page, 'Birch')).toBeFocused();
     expect(count(app, sql)).toBe(1);
 
-    await page.route('**/api/me/{friends,blocks}/*', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }), { times: 1 });
+    await routeOnce(page, '**/api/me/{friends,blocks}/*', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
     await more(page, 'Birch').click();
     await action(page, verb, 'Birch').click();
     await view(page).getByRole('button', { name: 'Підтвердити' }).click();
@@ -242,11 +242,11 @@ test('an action whose answer is lost is settled by the next reading', async ({ a
   await page.goto(url(birch));
   await tab(page, 'Друзі').click();
   const lose = async (route) => { await route.fetch(); await route.abort('connectionreset'); };
-  await page.route('**/api/me/friend-requests', lose, { times: 1 });
+  await routeOnce(page, '**/api/me/friend-requests', lose);
   await action(page, 'Надіслати запит', 'Cedar').click();
   await expect(action(page, 'Скасувати', 'Cedar')).toBeVisible();
   await expect(view(page).getByRole('alert')).toHaveCount(0);
-  await page.route('**/api/me/friends/*', lose, { times: 1 });
+  await routeOnce(page, '**/api/me/friends/*', lose);
   await more(page, 'Birch').click();
   await action(page, 'Видалити', 'Birch').click();
   await view(page).getByRole('button', { name: 'Підтвердити' }).click();

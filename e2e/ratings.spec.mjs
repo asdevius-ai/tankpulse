@@ -1,7 +1,7 @@
 // Phase 07.4: the rating among friends at #/me/ratings.
 import { test, expect } from './fixtures.mjs';
 import {
-  addBattles, apiGet, apiSend, befriend, cookieFor, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText,
+  addBattles, apiGet, apiSend, befriend, cookieFor, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce,
 } from './support/helpers.mjs';
 
 const PATH = '/api/me/ratings/friends';
@@ -130,7 +130,7 @@ test('closed statistics: the own row says so, one button opens only them and nam
   await expect(share).toContainText('до прив’язки');
   const button = panel(page).getByRole('button', { name: 'Відкрити друзям' });
 
-  await page.route('**/api/me/privacy', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }), { times: 1 });
+  await routeOnce(page, '**/api/me/privacy', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await button.click();
   await expect(panel(page).getByRole('alert')).toHaveText('Не вдалося виконати запит');
   await expect(button).toBeFocused();
@@ -151,7 +151,7 @@ test('opening the statistics whose answer is lost is settled by the next reading
   await page.goto('/#/me/ratings');
   const share = page.locator('.ratings-panel').getByRole('button', { name: 'Відкрити друзям' });
   const alert = page.locator('.ratings-panel').getByRole('alert');
-  const patches = (answer) => page.route('**/api/me/privacy', (route) => (route.request().method() === 'PATCH' ? answer(route) : route.fallback()), { times: 1 });
+  const patches = (answer) => routeOnce(page, '**/api/me/privacy', (route) => (route.request().method() === 'PATCH' ? answer(route) : route.fallback()));
   await patches((route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await share.click();
   await expect(alert).toHaveText('Не вдалося виконати запит');

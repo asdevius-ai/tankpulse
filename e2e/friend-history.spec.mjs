@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { test, expect } from './fixtures.mjs';
-import { apiSend, befriend, count, fits, recordMotion, setLevels, setProfile, still } from './support/helpers.mjs';
+import { apiSend, befriend, count, fits, recordMotion, setLevels, setProfile, still, routeOnce } from './support/helpers.mjs';
 
 const ROUTE = /\/api\/me\/social\/friends\/[^/]+\/battles(\?|$)/;
 const TANKS = /\/api\/me\/social\/friends\/[^/]+\/battles\/tanks$/;
@@ -205,12 +205,12 @@ test('another main account in the middle of the list: it begins anew and keeps n
   let release;
   const held = new Promise((done) => { release = done; });
   const early = new Promise((reached) => {
-    void page.route(TANKS, async (route) => {
+    void routeOnce(page, TANKS, async (route) => {
       const response = await route.fetch();
       reached();
       await held;
       await route.fulfill({ response });
-    }, { times: 1 });
+    });
   });
   await select(page).focus();
   await early;
@@ -434,12 +434,12 @@ test('late answers of an earlier filter, of a closed tab and after signing out a
     const held = new Promise((done) => { release = done; });
     let reached;
     const asked = new Promise((done) => { reached = done; });
-    await page.route(pattern, async (route) => {
+    await routeOnce(page, pattern, async (route) => {
       const response = await route.fetch();
       reached();
       await held;
       await route.fulfill({ response }).catch(() => {}); // the page may have given it up
-    }, { times: 1 });
+    });
     return { asked, release };
   };
   // The first filter answers after the second.
@@ -509,7 +509,7 @@ test('errors: a retry without a list, a note under a list that stays, the tanks,
   await expect(button(page, 'Поразки')).toHaveAttribute('aria-pressed', 'true');
 
   // The tanks: a refusal leaves the list alone, and the next touch asks again.
-  await page.route(TANKS, (route) => route.fulfill({ status: 429, json: { error: 'rate_limited' } }), { times: 1 });
+  await routeOnce(page, TANKS, (route) => route.fulfill({ status: 429, json: { error: 'rate_limited' } }));
   await select(page).focus();
   await expect(line).toContainText('Забагато запитів.');
   await expect(rows(page)).toHaveCount(20);
@@ -520,7 +520,7 @@ test('errors: a retry without a list, a note under a list that stays, the tanks,
   // A cursor the server does not take any more, as after a change of its secret.
   await button(page, 'Усі').click();
   await expect(rows(page)).toHaveCount(25);
-  await page.route(/cursor=/, (route) => route.fulfill({ status: 400, json: { error: 'bad_request' } }), { times: 1 });
+  await routeOnce(page, /cursor=/, (route) => route.fulfill({ status: 400, json: { error: 'bad_request' } }));
   await button(page, 'Показати ще').click();
   await expect(line).toHaveText('');
   await expect(rows(page)).toHaveCount(25);

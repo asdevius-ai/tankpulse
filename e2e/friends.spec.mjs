@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, befriend, cookieFor, count, fits, holdEnter, readAll, recordMotion, RELATION_LISTS, setHidden, still } from './support/helpers.mjs';
+import { apiGet, apiSend, befriend, cookieFor, count, fits, holdEnter, readAll, recordMotion, RELATION_LISTS, setHidden, still, routeOnce } from './support/helpers.mjs';
 
 const route = '/#/me/friends';
 const tabs = (page) => page.locator('.friends-panel').getByRole('tab');
@@ -242,10 +242,10 @@ test('the friends list exposes loading, retry and empty states', async ({ seed, 
   const { page } = await open(user);
   let release;
   const loading = new Promise((resolve) => { release = resolve; });
-  await page.route('**/api/me/friends', async (route) => {
+  await routeOnce(page, '**/api/me/friends', async (route) => {
     await loading;
     await route.fulfill({ status: 503, json: { error: 'unavailable' } });
-  }, { times: 1 });
+  });
   await page.goto(route);
   try {
     await expect(page.locator('.friends-panel').getByRole('status').filter({ hasText: /завантаж/i })).toBeVisible();
@@ -945,7 +945,7 @@ test('changes whose answer is lost are settled by reading again', async ({ app, 
   await page.reload();
   const lose = async (route) => { await route.fetch(); await route.abort('connectionreset'); };
   const alert = page.locator('.friends-panel').getByRole('alert');
-  await page.route('**/api/me/friends/*', lose, { times: 1 });
+  await routeOnce(page, '**/api/me/friends/*', lose);
   await more(page, 'Birch').click();
   await action(page, 'Видалити', 'Birch').click();
   await confirm(page);
@@ -960,7 +960,7 @@ test('changes whose answer is lost are settled by reading again', async ({ app, 
   await expect(alert).toHaveCount(0);
 
   const code = (await apiGet(page, '/api/me/social/settings')).body.friend_code;
-  await page.route('**/api/me/social/friend-code/rotate', lose, { times: 1 });
+  await routeOnce(page, '**/api/me/social/friend-code/rotate', lose);
   await page.locator('[data-friends-rotate=ask]').click();
   await page.locator('[data-friends-rotate=confirm]').click();
   await expect(page.locator('.friends-feedback')).not.toHaveText('');

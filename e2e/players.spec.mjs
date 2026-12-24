@@ -1,7 +1,7 @@
 // Phase 07.6: the rating of all players at #/me/ratings/all, joining it and leaving it.
 import { test, expect } from './fixtures.mjs';
 import {
-  addBattles, apiGet, apiSend, befriend, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText,
+  addBattles, apiGet, apiSend, befriend, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce,
 } from './support/helpers.mjs';
 
 const PATH = '/api/me/ratings/global';
@@ -502,7 +502,7 @@ test('who goes away while the terms are read again has not joined, and is told',
   await expect(join(page)).toBeVisible();
   await settled(page);
   const slow = gate();
-  await page.route('**/api/me/profile', async (route) => { await slow.held; await route.continue().catch(() => {}); }, { times: 1 });
+  await routeOnce(page, '**/api/me/profile', async (route) => { await slow.held; await route.continue().catch(() => {}); });
   const asked = page.waitForRequest('**/api/me/profile');
   await join(page).click();
   await asked;
