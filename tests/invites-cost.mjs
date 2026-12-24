@@ -19,9 +19,9 @@ const LIMITS = {
   press: 180, // the newness check is repeated by the four statements of the batch
   pressExtra: 90, // above an ordinary request
   // At the bounds. Without MATERIALIZED on the ordinary decision a press there costs over 3000.
-  ordinaryFull: 2200,
-  pressFull: 2200,
-  pressBusy: 2300,
+  ordinaryFull: 2000,
+  pressFull: 2400,
+  pressBusy: 2200,
 };
 
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)(process.argv[2] || 'miniflare');
@@ -55,8 +55,8 @@ try {
   const env = { DB, APP_ORIGIN: origin, USER_CORE: 'enabled', AUTH_SESSIONS: 'enabled', AUTH_SECRET: 'x'.repeat(40) };
 
   const batches = async (list) => { for (let i = 0; i < list.length; i += 90) await D.batch(list.slice(i, i + 90)); };
-  async function users(count, tag) {
-    const list = Array.from({ length: count }, (_, i) => ({ id: crypto.randomUUID(), pub: crypto.randomUUID(), i }));
+  async function users(count, tag, last = false) {
+    const list = Array.from({ length: count }, (_, i) => ({ id: last ? 'ffffffff' + crypto.randomUUID().slice(8) : crypto.randomUUID(), pub: crypto.randomUUID(), i }));
     await batches(list.map((u) => D.prepare("INSERT INTO users VALUES (?,?,'active',1,1,1)").bind(u.id, u.pub)));
     await batches(list.map((u) => D.prepare('UPDATE user_profiles SET display_name = ? WHERE user_id = ?').bind(tag + u.i, u.id)));
     return list;
@@ -127,7 +127,8 @@ try {
   const pair = (from, to, status) => D.prepare('INSERT INTO friendships VALUES (?,?,?,?,?,?,?,NULL,NULL)')
     .bind(...[from, to].sort(), status, from, T - 100, T - 100, status === 'accepted' ? T - 100 : null);
   async function fill(me, friends, incoming, outgoing) {
-    const list = await users(friends + incoming + outgoing, 'p');
+    // Ids that sort after everybody: the costliest order of the pairs. Random ids gave 1445 to 2340 rows.
+    const list = await users(friends + incoming + outgoing, 'p', true);
     await batches(list.map((u, i) => (i < friends ? pair(me.id, u.id, 'accepted')
       : i < friends + incoming ? pair(u.id, me.id, 'pending') : pair(me.id, u.id, 'pending'))));
   }
