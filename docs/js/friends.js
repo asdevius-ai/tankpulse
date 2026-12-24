@@ -1,5 +1,5 @@
-import { call } from './auth.js?v=my0slx2j';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my0slx2j';
+import { call } from './auth.js?v=my0tuuo6';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my0tuuo6';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {

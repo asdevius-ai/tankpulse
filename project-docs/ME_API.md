@@ -83,7 +83,7 @@
  "source":"api","verified":true,"arena":null}],"next":"<непрозорий курсор>|null"}
 ```
 
-Сортування за замовчуванням `ts DESC, id DESC`. Для іншого порядку останнім ключем теж є id у тому самому напрямку. `id` у відповіді — непрозорий стабільний HMAC (16 hex). `arena` заповнене лише для читабельної деталі. Підтверджені бої BattleSync, записані до першої прив’язки, входять в історію, статистику й лічильники з `arena: null` ([ADR-024](../DECISIONS.md#adr-024)). `verified:false` — BattleSync-запис в очікуванні підтвердження. Курсор запечатаний (AES-GCM із ключем із `AUTH_SECRET`) і прив’язаний до користувача, гри, фільтрів і порядку. Невідповідний курсор дає `400 bad_request`. Після оновлення контракту старий курсор потребує почати з першої сторінки. `next: null` означає кінець вибірки.
+Сортування за замовчуванням `ts DESC, id DESC`. Для іншого порядку останнім ключем теж є id у тому самому напрямку. `id` у відповіді — непрозорий стабільний HMAC (16 hex). `arena` заповнене лише для читабельної деталі. Підтверджені бої BattleSync, записані до першої прив’язки, входять в історію, статистику й лічильники з `arena: null` ([ADR-024](../DECISIONS.md#adr-024)). `verified:false` — BattleSync-запис в очікуванні підтвердження. Курсор запечатаний (AES-GCM із ключем із `AUTH_SECRET`) і прив’язаний до користувача, гри, фільтрів і порядку. Невідповідний курсор дає `400 bad_request`. З 07.5 усі курсори мають однакову довжину. Після оновлення контракту старий курсор потребує почати з першої сторінки. `next: null` означає кінець вибірки.
 
 `/api/me/battles/tanks` повертає `{"tanks":[…]}` за тими ж правилами видимості, включно з доступними записами BattleSync, що очікують підтвердження.
 
@@ -93,7 +93,7 @@
 
 ### GET /api/me/privacy · PATCH /api/me/privacy
 
-`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, крім `leaderboard`, і `friends` для `battles`, `battle_details`, `achievements` і `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Рівень `friends` приймають лише `profile`, `games`, `stats` і `friends`: саме їх друг уже може прочитати, і діє рівень з наступного запиту ([RATINGS_API](RATINGS_API.md)). Перелік — `FRIEND_CATEGORIES` в `worker/src/access.js`. Міграція 0008 один раз скидає всі рівні на `private`, новий профіль теж починає з `private` в усіх категоріях.
+`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, крім `leaderboard`, і `friends` для `battle_details`, `achievements` і `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Рівень `friends` приймають лише `profile`, `games`, `stats`, `battles` (з 07.5) і `friends`: саме їх друг уже може прочитати, і діє рівень з наступного запиту ([RATINGS_API](RATINGS_API.md)). Перелік — `FRIEND_CATEGORIES` в `worker/src/access.js`. Міграція 0008 один раз скидає всі рівні на `private`, новий профіль теж починає з `private` в усіх категоріях.
 
 **Участь у загальному рейтингу** — `leaderboard`: `public` або `private`. Стан після запиту перевіряє та сама команда SQL, що його записує:
 

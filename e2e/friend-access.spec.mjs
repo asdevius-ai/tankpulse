@@ -1,11 +1,11 @@
 // Phase 07.2: what one person opens in the settings form is what a friend's session can read, and
-// nothing after it is closed. The pages of a friend come later, so the friend asks the API.
+// nothing after it is closed. The friend asks the API; the page is in friend-page and friend-history.
 import { test, expect } from './fixtures.mjs';
 import { addRecord, apiGet, apiSend } from './support/helpers.mjs';
 
-const ROWS = { Профіль: true, 'Ігрові акаунти': true, Статистика: true, 'Історія боїв': false, 'Деталі боїв': false, Друзі: true, Досягнення: false, Рейтинги: false };
+const ROWS = { Профіль: true, 'Ігрові акаунти': true, Статистика: true, 'Історія боїв': true, 'Деталі боїв': false, Друзі: true, Досягнення: false, Рейтинги: false };
 
-test('the settings form opens four categories to a friend and closes them again', async ({ app, seed, open }) => {
+test('the settings form opens five categories to a friend and closes them again', async ({ app, seed, open }) => {
   const bob = await seed({ google: 'g-access-bob', games: [985] });
   const alice = await open(await seed({ google: 'g-access-alice' }));
   const stranger = await open(await seed({ google: 'g-access-stranger' }));
@@ -21,9 +21,15 @@ test('the settings form opens four categories to a friend and closes them again'
     expect(status).toBe(200);
     return [body.bio, body.games && body.games[0].name, body.stats && body.stats.d30.battles, body.friends];
   };
+  const history = async () => {
+    const { status, body } = await apiGet(alice.page, `/api/me/social/friends/${bob.publicId}/battles`);
+    expect(status).toBe(200);
+    return body.items.length;
+  };
   const inRating = async () => (await apiGet(alice.page, '/api/me/ratings/friends')).body.rows.map((r) => r.person.name);
   expect(await seen()).toEqual([null, null, null, null]);
   expect(await inRating()).toEqual(['Alice']);
+  expect(await history()).toBe(0);
 
   await page.goto('/#/me/settings');
   const form = page.locator('[data-privacy]');
@@ -41,6 +47,7 @@ test('the settings form opens four categories to a friend and closes them again'
   // Bob's only friend is Alice, who is not shown to herself: an empty list looks like a closed one.
   expect(await seen()).toEqual(['Synthetic bio', 'P985', 1, null]);
   expect(await inRating()).toEqual(['Alice', 'Bob']);
+  expect(await history()).toBe(1);
   expect((await apiGet(stranger.page, '/api/me/social/friends/' + bob.publicId)).status).toBe(404);
   expect((await apiGet((await open()).page, '/api/me/social/friends/' + bob.publicId)).status).toBe(401);
 
@@ -66,10 +73,12 @@ test('the settings form opens four categories to a friend and closes them again'
   await page.reload();
   for (const [name, friends] of Object.entries(ROWS)) await expect(choice(name).getByLabel(friends ? 'Друзі' : 'Лише я')).toBeChecked();
   await choice('Статистика').getByLabel('Лише я').check();
+  await choice('Історія боїв').getByLabel('Лише я').check();
   await choice('Профіль').getByLabel('Лише я').check();
   await save();
   expect(await seen()).toEqual([null, 'P985', null, null]);
   expect(await inRating()).toEqual(['Alice']);
+  expect(await history()).toBe(0);
   expect((await apiSend(page, 'DELETE', '/api/me/friends/' + aliceId)).status).toBe(204);
   expect((await apiGet(alice.page, '/api/me/social/friends/' + bob.publicId)).status).toBe(404);
 });
@@ -94,7 +103,7 @@ test('the settings form cannot join the rating of all players, only leave it', a
   // Everything the form can open is opened: the rating of all players is not among it.
   for (const group of await form.getByRole('radiogroup').all()) await group.getByRole('radio').last().check();
   await save('Зміни збережено.');
-  expect(sent.pop()).toEqual({ profile: 'friends', games: 'friends', stats: 'friends', friends: 'friends' });
+  expect(sent.pop()).toEqual({ profile: 'friends', games: 'friends', stats: 'friends', battles: 'friends', friends: 'friends' });
   expect(await joined()).toBe(false);
 
   // Joined through the API: the form leaves it alone when another row is saved, and can end it.

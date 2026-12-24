@@ -5,7 +5,7 @@
 // In all fragments ?1 is the viewer, `u` the users row of the other person and `f` the friendship.
 
 // Categories a friend can read by now, and so the only ones that may be opened to friends.
-export const FRIEND_CATEGORIES = ['profile', 'games', 'stats', 'friends'];
+export const FRIEND_CATEGORIES = ['profile', 'games', 'stats', 'battles', 'friends'];
 
 // A person without a row has not opened the category.
 export const opened = (category) => `EXISTS (SELECT 1 FROM user_privacy o

@@ -154,15 +154,18 @@ test('the shape of both answers, and no account number, second name or inner id 
   }
 });
 
-test('each of the four categories opens its own field and nothing else', async () => {
+// The battles have routes of their own: tests/friend-history.test.mjs.
+test('each category opens its own field and nothing else, and the battles none', async () => {
   const { t, alice, bob } = await world();
   const field = { stats: 'stats', friends: 'friends', profile: 'bio', games: 'games' };
-  for (let mask = 0; mask < 16; mask++) {
+  assert.deepEqual(FRIEND_CATEGORIES.filter((c) => !field[c]), ['battles']);
+  for (let mask = 0; mask < 32; mask++) {
     const levels = Object.fromEntries(FRIEND_CATEGORIES.map((c, i) => [c, mask & (1 << i) ? 'friends' : 'private']));
     // Direct, because one person may change the levels 30 times in a quarter of an hour.
     for (const [c, level] of Object.entries(levels)) t.db.prepare('UPDATE user_privacy SET level = ? WHERE user_id = ? AND category = ?').run(level, bob.userId, c);
     const { json } = await page(t, alice, bob);
-    for (const [c, level] of Object.entries(levels)) assert.equal(json[field[c]] !== null, level === 'friends', `${mask} ${c}`);
+    for (const [c, level] of Object.entries(levels)) if (field[c]) assert.equal(json[field[c]] !== null, level === 'friends', `${mask} ${c}`);
+    assert.deepEqual(Object.keys(json), ['person', 'since', 'updating', 'bio', 'games', 'stats', 'friends', 'me']);
     assert.deepEqual(json.person, card(bob, 'friend'));
     assert.deepEqual(names(await rating(t, alice)), levels.stats === 'friends' ? ['Alice', 'Bob'] : ['Alice']);
   }

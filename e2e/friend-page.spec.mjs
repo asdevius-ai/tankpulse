@@ -27,7 +27,7 @@ async function person(app, seed, name, { battles = [], open: categories = [], ga
   setLevels(app, user, 'friends', ...categories);
   return { ...user, games: ids };
 }
-const ALL = ['profile', 'games', 'stats', 'friends'];
+const ALL = ['profile', 'games', 'stats', 'battles', 'friends'];
 
 async function pair(app, seed, { mine = {}, theirs = {} } = {}) {
   const aster = await person(app, seed, 'Aster', { battles: [{ battles: 60, damage: 1500, wins: 33 }], ...mine });
@@ -124,7 +124,7 @@ test('closed and empty look the same and the page says neither', async ({ app, s
     const texts = [];
     await page.goto(url(user));
     await expect(heading(page)).toHaveText('Birch');
-    for (const name of ['Статистика', 'Порівняння', 'Друзі']) {
+    for (const name of ['Статистика', 'Порівняння', 'Історія боїв', 'Друзі']) {
       await tab(page, name).click();
       await expect(view(page).locator('.me-empty')).toHaveCount(1);
       texts.push(await view(page).innerText());
@@ -134,7 +134,8 @@ test('closed and empty look the same and the page says neither', async ({ app, s
   expect(seen[0]).toEqual(seen[1]);
   expect(seen[0][0]).toContain(NOTHING);
   expect(seen[0][1]).toContain(NOTHING);
-  expect(seen[0][2]).toContain('Поки нікого показати');
+  expect(seen[0][2]).toContain('Боїв для показу немає');
+  expect(seen[0][3]).toContain('Поки нікого показати');
   expect(seen[0].join()).not.toMatch(/hidden bio|закри/);
 });
 
@@ -421,7 +422,7 @@ test('the tabs work from the keyboard and tell what is open', async ({ app, seed
   const { page } = await open(aster);
   await page.goto(url(birch));
   await tab(page, 'Статистика').focus();
-  for (const [key, name] of [['ArrowRight', 'Порівняння'], ['End', 'Друзі'], ['ArrowRight', 'Статистика'], ['ArrowLeft', 'Друзі'], ['Home', 'Статистика']]) {
+  for (const [key, name] of [['ArrowRight', 'Порівняння'], ['ArrowRight', 'Історія боїв'], ['End', 'Друзі'], ['ArrowRight', 'Статистика'], ['ArrowLeft', 'Друзі'], ['Home', 'Статистика']]) {
     await page.keyboard.press(key);
     await expect(tab(page, name)).toBeFocused();
     await expect(tab(page, name)).toHaveAttribute('aria-selected', 'true');
@@ -445,12 +446,13 @@ for (const width of [1440, 390, 320]) {
     const { page } = await open(aster);
     await page.setViewportSize({ width, height: 800 });
     await page.goto(url(birch));
-    for (const name of ['Статистика', 'Порівняння', 'Друзі']) {
+    for (const name of ['Статистика', 'Порівняння', 'Історія боїв', 'Друзі']) {
       await tab(page, name).click();
+      if (name === 'Історія боїв') await expect(view(page).locator('.me-battle')).toHaveCount(1);
       await still(page);
       expect(await fits(page), name).toBe(true);
       for (const target of await view(page).locator('a:not(.me-note a), button:visible, summary').all()) {
-        const lower = width > 760 && await target.getAttribute('data-window') !== null;
+        const lower = width > 760 && await target.evaluate((element) => element.matches('[data-window], [data-days], [data-result], [data-sort], select'));
         expect((await target.boundingBox()).height).toBeGreaterThan(lower ? 29.9 : 43.9);
       }
     }
@@ -468,7 +470,9 @@ test('reduced motion: nothing moves', async ({ app, seed, open }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await recordMotion(page);
   await page.goto(url(birch));
-  for (const name of ['Порівняння', 'Друзі', 'Статистика']) await tab(page, name).click();
+  for (const name of ['Порівняння', 'Історія боїв']) await tab(page, name).click();
+  await expect(view(page).locator('.me-battle')).toHaveCount(1);
+  for (const name of ['Друзі', 'Статистика']) await tab(page, name).click();
   await expect(view(page).locator('.me-kpi').first()).toContainText('80');
   expect((await page.evaluate(() => window.takeMotion())).filter(({ frames }) => typeof frames !== 'string')).toEqual([]);
 });
@@ -480,6 +484,9 @@ test('the privacy form tells the truth about what friends see', async ({ app, se
   const form = page.locator('[data-privacy]');
   await expect(form.locator('.me-note')).toContainText('друзі бачать ці розділи на вашій сторінці');
   await expect(form.locator('.me-note')).toContainText('бої до прив’язки теж враховано');
+  await expect(form.locator('.me-note')).toContainText('В історії боїв друзі бачать підтверджені бої основного акаунта. Деталі боїв лишаються закритими.');
+  await expect(form).toContainText('Кожен бій: точний час, танк, результат і всі показники, також до прив’язки акаунта. З боїв видно й статистику');
+  await expect(form).not.toContainText('Списку боїв друзі не бачать');
   await expect(form).not.toContainText('сторінки друга на сайті ще немає');
   await expect(form).not.toContainText('збігається з ніком');
   setProfile(app, aster, { name: 'p' + aster.games[0] });

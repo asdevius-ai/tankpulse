@@ -1,15 +1,17 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my0slx2j';
-import { CONFIG } from './config.js?v=my0slx2j';
-import { tooMany, viewFriends } from './friends.js?v=my0slx2j';
-import { viewFriend } from './friend.js?v=my0slx2j';
-import { viewRatings } from './ratings.js?v=my0slx2j';
-import { rollingWn8, summarize } from './wn8.js?v=my0slx2j';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my0tuuo6';
+import { readBattle } from './battledata.js?v=my0tuuo6';
+import { CONFIG } from './config.js?v=my0tuuo6';
+import { tooMany, viewFriends } from './friends.js?v=my0tuuo6';
+import { viewFriend } from './friend.js?v=my0tuuo6';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my0tuuo6';
+import { viewRatings } from './ratings.js?v=my0tuuo6';
+import { rollingWn8, summarize } from './wn8.js?v=my0tuuo6';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my0slx2j';
+} from './ui.js?v=my0tuuo6';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -21,7 +23,7 @@ const SECTION_IDS = SECTIONS.map(([key]) => key);
 const SOCIAL = ['friends', 'ratings'];
 const PRIVACY = {
   profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],
-  battles: ['Історія боїв', 'Список боїв'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів і ваше місце в списках ваших друзів'],
+  battles: ['Історія боїв', 'Кожен бій: точний час, танк, результат і всі показники, також до прив’язки акаунта. З боїв видно й статистику'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів і ваше місце в списках ваших друзів'],
   achievements: ['Досягнення', 'Нагороди й рекорди'], leaderboard: ['Рейтинги', 'Участь у таблицях'],
 };
 const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Публічно' };
@@ -42,8 +44,6 @@ const HUES = [32, 210, 150, 8, 265, 190, 340, 85, 20, 230, 120, 300, 50, 170, 0,
 const DAY = 86400;
 const dayShort = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const dayShortLocal = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
-const timeShort = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit' });
-const dayLong = new Intl.DateTimeFormat('uk-UA', { weekday: 'short', day: 'numeric', month: 'short' });
 // Staggered entrance for the panels of a section; the site's .rise animation honours prefers-reduced-motion.
 function reveal(container) {
   container.querySelectorAll(':scope > .me-panel, :scope > form, .me-grid > *, .me-two > .me-panel, .me-two > form, .me-stack > .me-panel').forEach((el, i) => {
@@ -55,7 +55,6 @@ const idx = (i) => `style="--i:${Math.min(i, 12)}"`;
 const route = (section, game) => `#/me/${section}${game ? '/' + game : ''}`;
 const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + new URLSearchParams(params) : ''), { signal });
 const save = (path, body) => call('/api/me/' + path, { method: 'PATCH', body, withCsrf: true });
-const option = (value, label, active) => `<option value="${esc(value)}"${String(active) === String(value) ? ' selected' : ''}>${esc(label)}</option>`;
 
 // ----------------------------------------------------------------- shared blocks
 
@@ -168,12 +167,6 @@ function recentRows(items, state, game) {
     <span class="me-rb-t">${dayShortLocal.format(b.ts * 1000)} ${timeShort.format(b.ts * 1000)}</span>${tankHtml(state.veh, b.tank_id, false)}
     <span class="me-rb-r">${resultHtml(b)}</span><span class="num"><span class="sr-only">Шкода </span>${fmt0(b.damage)}</span>
     ${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</a>`).join('');
-}
-
-function resultHtml(b) {
-  if (b.battles > 1) return `<span class="res multi">${fmt0(b.battles)} боїв разом · ${fmt0(b.wins)}П / ${fmt0(b.losses)}Н</span>`;
-  if (b.wins) return '<span class="res win">Перемога</span>';
-  return b.losses ? '<span class="res loss">Поразка</span>' : '<span class="res draw">Нічия</span>';
 }
 
 function tankRows(rows, state, key, ascending) {
@@ -294,24 +287,15 @@ async function statistics(panel, game, state, section, signal) {
 
 // ---------------------------------------------------------------------- history
 
-function battleRows(items, state, lastDay, sorted) {
-  let previous = lastDay;
-  const html = items.map((b, i) => {
-    const day = Math.floor(b.ts / DAY);
-    const separator = sorted && day !== previous ? `<div class="me-daysep">${esc(dayLong.format(b.ts * 1000))}</div>` : '';
-    previous = day;
-    const verified = b.verified;
-    const source = b.source === 'mod'
-      ? `<span class="tag ${verified ? '' : 'warn'}" title="${verified ? 'Дані мода підтверджені Wargaming' : 'Бій від мода ще не підтверджено Wargaming'}">${icon('puzzle')}BattleSync${verified ? '' : ' · перевіряється'}</span>`
-      : '<span class="tag">WG API</span>';
-    return `${separator}<article class="me-battle" ${idx(i)}><div class="c-t">${timeShort.format(b.ts * 1000)}</div><div class="c-k">${tankHtml(state.veh, b.tank_id, false)}</div>
-      <div class="c-r">${resultHtml(b)}</div>
-      <div class="c-d num"><span class="l">Шкода</span>${fmt0(b.damage)}</div><div class="c-f num"><span class="l">Фраги</span>${fmt0(b.frags)}</div>
-      <div class="c-s num"><span class="l">Засвіти</span>${fmt0(b.spotted)}</div><div class="c-x num"><span class="l">Досвід</span>${fmt0(b.xp)}</div>
-      <div class="c-w num">${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</div><div class="c-src">${source}</div>
-      <div class="c-det">${b.arena ? `<button type="button" class="link-b me-detail" data-arena="${esc(b.arena)}">Деталі ${icon('next')}</button>` : '<span class="faint small">—</span>'}</div></article>`;
-  }).join('');
-  return { html, lastDay: previous };
+// The columns that only the owner sees.
+const OWN_COLUMNS = '<div>Джерело</div><div>Деталі</div>';
+function ownCells(b) {
+  const verified = b.verified;
+  const source = b.source === 'mod'
+    ? `<span class="tag ${verified ? '' : 'warn'}" title="${verified ? 'Дані мода підтверджені Wargaming' : 'Бій від мода ще не підтверджено Wargaming'}">${icon('puzzle')}BattleSync${verified ? '' : ' · перевіряється'}</span>`
+    : '<span class="tag">WG API</span>';
+  return `<div class="c-src">${source}</div>
+      <div class="c-det">${b.arena ? `<button type="button" class="link-b me-detail" data-arena="${esc(b.arena)}">Деталі ${icon('next')}</button>` : '<span class="faint small">—</span>'}</div>`;
 }
 
 function bindDetails(container, game, signal) {
@@ -332,9 +316,7 @@ function bindDetails(container, game, signal) {
           cache: 'no-store', credentials: 'same-origin', signal,
         });
         if (!response.ok) throw new Error('unavailable');
-        const { normalized: { battle, me, tank, economy } } = await new Response(
-          response.body.pipeThrough(new DecompressionStream('deflate')),
-        ).json();
+        const { battle, me, tank, economy } = await readBattle(new Uint8Array(await response.arrayBuffer()));
         status.innerHTML = `<dl><div><dt>Карта</dt><dd>${esc(battle.map?.display || battle.map?.name || '—')}</dd></div>
           <div><dt>Танк</dt><dd>${esc(tank?.short_name || tank?.user_name || '—')}</dd></div>
           <div><dt>Допомога розвідкою</dt><dd>${fmt0(me.assist_radio)}</dd></div>
@@ -351,7 +333,7 @@ async function history(panel, game, state, signal) {
   const { tanks } = await api('battles/tanks', { game }, signal);
   const filters = { tank: '', days: '', result: 'all', source: 'all', sort: 'recent' };
   panel.innerHTML = `<section class="me-panel"><div class="me-sec"><h2>Історія боїв</h2><span class="muted small" data-total></span></div>
-    <div class="me-filters"><label class="me-field">Танк <select name="tank">${option('', 'Усі танки')}${tanks.map((id) => option(id, state.veh[id]?.n || `Танк #${id}`)).join('')}</select></label>
+    <div class="me-filters"><label class="me-field">Танк <select name="tank">${tankOptions(tanks, state)}</select></label>
       <span data-segments></span></div>
     <p class="me-status-line" role="status"></p><div data-list></div>
     <div class="me-more"><button type="button" class="btn" data-more hidden>Показати ще</button></div></section>`;
@@ -364,15 +346,8 @@ async function history(panel, game, state, signal) {
   let next = null, params, request = 0, loaded = 0, lastDay = null, body = null;
   const dirty = () => filters.tank || filters.days || filters.result !== 'all' || filters.source !== 'all';
   const drawSegments = () => {
-    segments.innerHTML = `${segment('days', 'Період', [['', 'Увесь час'], [7, '7 днів'], [30, '30 днів'], [90, '90 днів']], filters.days)}
-      ${segment('result', 'Результат', [['all', 'Усі'], ['win', 'Перемоги'], ['loss', 'Поразки'], ['draw', 'Нічиї']], filters.result)}
+    segments.innerHTML = `${historySegments(filters)}
       ${segment('source', 'Джерело', [['all', 'Усі джерела'], ['api', 'WG API'], ['mod', 'BattleSync']], filters.source)}`;
-  };
-  const head = () => {
-    const recent = filters.sort === 'recent' || filters.sort === 'oldest';
-    return `<div class="me-bhead"><div><button type="button" data-sort="time" aria-pressed="${recent}" class="${recent ? 'sorted' : ''}">Час${recent ? (filters.sort === 'oldest' ? ' ▲' : ' ▼') : ''}</button></div>
-      <div>Танк</div><div>Результат</div><div class="num"><button type="button" data-sort="damage" aria-pressed="${filters.sort === 'damage'}" class="${filters.sort === 'damage' ? 'sorted' : ''}">Шкода${filters.sort === 'damage' ? ' ▼' : ''}</button></div>
-      <div class="num">Фраги</div><div class="num">Засвіти</div><div class="num">Досвід</div><div class="num">WN8</div><div>Джерело</div><div>Деталі</div></div>`;
   };
   async function load(append) {
     const id = ++request;
@@ -390,14 +365,14 @@ async function history(panel, game, state, signal) {
       const page = await api('battles', append ? { ...params, cursor: next } : params, signal);
       if (id !== request || signal.aborted) return;
       if (!body && page.items.length) {
-        list.innerHTML = `<div class="me-blist">${head()}<div data-body></div></div>`;
+        list.innerHTML = `<div class="me-blist">${battleHead(filters.sort, OWN_COLUMNS)}<div data-body></div></div>`;
         body = list.querySelector('[data-body]');
         list.querySelectorAll('[data-sort]').forEach((button) => button.addEventListener('click', () => {
-          filters.sort = button.dataset.sort === 'damage' ? 'damage' : filters.sort === 'recent' ? 'oldest' : 'recent';
+          filters.sort = nextSort(button.dataset.sort, filters.sort);
           load(false);
         }));
       }
-      const rendered = battleRows(page.items, state, lastDay, filters.sort !== 'damage');
+      const rendered = battleRows(page.items, state, lastDay, filters.sort !== 'damage', { more: ownCells });
       lastDay = rendered.lastDay;
       if (body) body.insertAdjacentHTML('beforeend', rendered.html);
       loaded += page.items.length;
@@ -464,7 +439,7 @@ async function settings(panel, root, signal) {
         <small>${esc(hintOf(category))}</small></div>
         <div class="me-seg" role="radiogroup" aria-label="${esc((PRIVACY[category] || [category])[0])}">${allowed.map((value) =>
     `<label><input type="radio" name="${esc(category)}" value="${esc(value)}"${value === level ? ' checked' : ''}>${esc(LEVELS[value] || value)}</label>`).join('')}</div></div>`).join('')}</div>
-      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: друзі бачать ці розділи на вашій сторінці. Статистика — це кількість боїв, WN8, вінрейт і середні показники основного акаунта за 7 днів, 30 днів та останні 100 боїв, бої до прив’язки теж враховано. З нею ви потрапляєте в рейтинг ваших друзів. Списку боїв друзі не бачать. Зі списком друзів вас видно й у списках ваших друзів, які відкрили свої. «Публічно» й загальний рейтинг поки недоступні. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
+      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: друзі бачать ці розділи на вашій сторінці. Статистика — це кількість боїв, WN8, вінрейт і середні показники основного акаунта за 7 днів, 30 днів та останні 100 боїв, бої до прив’язки теж враховано. З нею ви потрапляєте в рейтинг ваших друзів. В історії боїв друзі бачать підтверджені бої основного акаунта. Деталі боїв лишаються закритими. Зі списком друзів вас видно й у списках ваших друзів, які відкрили свої. «Публічно» й загальний рейтинг поки недоступні. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний. <a href="#/me/friends">Хто може вас знайти</a></span></p>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
   reveal(panel);
   panel.querySelectorAll('[data-count]').forEach((counter) => {
@@ -563,7 +538,7 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
       root.refreshFriends = () => panel.refreshFriends?.();
       const view = publicId ? viewFriend : section === 'ratings' ? viewRatings : viewFriends;
       view(panel, {
-        profile, publicId, hasGame: Boolean(game), signal, renderAvatar: avatar, reveal,
+        profile, publicId, state, hasGame: Boolean(game), signal, renderAvatar: avatar, reveal,
         onSocialChange: refreshSocialSummary,
       });
     }

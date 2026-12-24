@@ -1,16 +1,18 @@
 // The page of a friend at #/me/friends/<public_id> (Phase 07.4): card, statistics, comparison with the
-// viewer and the friend's friends. Every reading asks the server again, a closed field and an empty one
-// look the same. The answer lives in this closure only and goes with the page.
+// viewer, battle history (history.js) and the friend's friends. Every reading asks the server again, a
+// closed field and an empty one look the same. The answer lives in this closure only and goes with the
+// page.
 import {
   apiFor, askInPlace, cardName, closeMenu, destructive, failure, loading, menuHtml, nextTab, outcomeOf, renderRows, requestFor,
-} from './friends.js?v=my0slx2j';
-import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my0slx2j';
-import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my0slx2j';
+} from './friends.js?v=my0tuuo6';
+import { friendHistory } from './history.js?v=my0tuuo6';
+import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my0tuuo6';
+import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my0tuuo6';
 import {
   accentFor, appear, bandInfo, changeHtml, countUp, emptyHtml, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, play, wn8Html, wn8Ring,
-} from './ui.js?v=my0slx2j';
+} from './ui.js?v=my0tuuo6';
 
-const TABS = [['stats', 'Статистика'], ['compare', 'Порівняння'], ['friends', 'Друзі']];
+const TABS = [['stats', 'Статистика'], ['compare', 'Порівняння'], ['battles', 'Історія боїв'], ['friends', 'Друзі']];
 const KPI = [['Бої', 'battles', '0'], ['Вінрейт', 'winrate', 'p'], ['Сер. шкода', 'damage', '0'], ['Фраги / бій', 'frags', '2'],
   ['Засвіти / бій', 'spotted', '2'], ['Виживання', 'survived', 'p'], ['Сер. досвід', 'xp', '0']];
 // Label, field, format, digits and unit of the difference; the number of battles is not better or worse.
@@ -27,12 +29,13 @@ const FRAMES = {
     <div class="me-table rt-compare" tabindex="0" role="region" aria-label="Порівняння показників"><table><thead><tr><th scope="col">Показник</th>
       <th scope="col" class="num">Ви</th><th scope="col" class="num">Друг</th><th scope="col" class="num">Різниця</th></tr></thead><tbody></tbody></table></div>
     <div data-own></div>${basis}<div data-fresh></div></section>`,
+  battles: () => '<section class="me-panel rt-history"></section>',
   // Closed or empty: the page does not say which.
   nothing: () => `<section class="me-panel">${emptyHtml('chart', 'Статистики для показу немає', 'Друг ще не відкрив її або поки не має записаних боїв')}</section>`,
   friends: () => `<section class="me-panel">${heading('Список друзів')}<div data-people></div>${noteHtml('info', 'Тут лише ті, хто теж відкрив свій список друзям')}</section>`,
 };
 
-export function viewFriend(root, { publicId, profile, hasGame, signal, onSocialChange, renderAvatar, reveal }) {
+export function viewFriend(root, { publicId, profile, state, hasGame, signal, onSocialChange, renderAvatar, reveal }) {
   root.innerHTML = `<section class="me-stack me-touch friends-panel friend-page" aria-label="Сторінка друга">
     <div class="me-panel rt-card">${back}<div class="rt-stack" data-friend-head></div></div>
     <div id="friend-tab-panel" class="me-stack"></div>
@@ -54,6 +57,7 @@ export function viewFriend(root, { publicId, profile, hasGame, signal, onSocialC
   let active = 'stats';
   let period = 'd30';
   let frame = null;
+  let battles = null; // the open history
 
   const find = (selector) => shell.querySelector(selector);
   const focus = (selector) => find(selector)?.focus({ preventScroll: true });
@@ -112,14 +116,20 @@ export function viewFriend(root, { publicId, profile, hasGame, signal, onSocialC
   // ------------------------------------------------------------- the open tab
 
   function drawPanel(quiet) {
-    const wanted = active === 'friends' || data.stats ? active : 'nothing';
+    // The history and the list of friends are open or closed whatever the statistics are.
+    const wanted = ['battles', 'friends'].includes(active) || data.stats ? active : 'nothing';
     const fresh = frame !== wanted;
     if (fresh) {
       const held = panel.contains(document.activeElement);
       frame = wanted;
+      battles?.end();
+      battles = null;
       panel.innerHTML = FRAMES[wanted](period);
       [...panel.querySelectorAll('.me-panel')].forEach((box, i) => play(box, appear, 280, i * 55));
       if (held) focus('#friend-heading');
+      // It reads on its own: the page asks again and again while numbers are counted. While an action runs,
+      // the result of that action decides.
+      if (wanted === 'battles') battles = friendHistory(find('.rt-history'), { path: `social/friends/${id}/battles`, api, state, live, gone: () => { if (!busy) gone(); } });
     }
     ({ stats: drawStats, compare: drawCompare, friends: drawPeople })[wanted]?.(quiet && !fresh);
     drawFresh();
@@ -175,6 +185,8 @@ export function viewFriend(root, { publicId, profile, hasGame, signal, onSocialC
     const held = shell.contains(document.activeElement);
     data = null;
     frame = null;
+    battles?.end();
+    battles = null;
     panel.replaceChildren();
     panel.removeAttribute('role');
     panel.removeAttribute('aria-labelledby');
@@ -280,7 +292,7 @@ export function viewFriend(root, { publicId, profile, hasGame, signal, onSocialC
       markPeriod(panel, period);
       return drawPanel(false);
     }
-    if (friendsRetry) {
+    if (friendsRetry === 'view') {
       retrying = true;
       failed = null;
       if (data) drawFresh();
@@ -311,10 +323,13 @@ export function viewFriend(root, { publicId, profile, hasGame, signal, onSocialC
   root.refreshFriends = () => {
     if (!live() || busy) return;
     void onSocialChange();
+    void battles?.refresh();
     return page.now();
   };
   signal.addEventListener('abort', () => {
     page.end();
+    battles?.end();
+    battles = null;
     delete root.refreshFriends;
     data = null;
     root.replaceChildren();

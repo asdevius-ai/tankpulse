@@ -205,6 +205,7 @@ $skill-installer install https://github.com/heydamir/unslop/tree/7b01aa91a3f0074
 Перемикач | `segment()` з `ui.js`: `.me-seg` з `button`, вибраний має `.on` і `aria-pressed`. Вкладки всередині розділу — `.me-seg.me-tabs` з `role="tablist"`, `aria-selected`, стрілками, Home і End
 Список | `ul.rows > li`: `.ava` або `.r-ico`, далі `.me-who` (`b` і `p.muted.small`), далі `.me-acts` з кнопками. До 760 px кнопки переходять на свій рядок. Ім’я, що веде на сторінку людини, — `a.me-who`. Рядки людей малює `renderRows()` з `friends.js`
 Таблиця | `.me-table`, числа з `.num`. Вона прокручується у власній рамці. Різниця двох чисел — `changeHtml()` з `ui.js` (`.dl`)
+Історія боїв | `battleHead()` і `battleRows()` з `history.js`: `.me-blist`, рядки `.me-battle`, дні `.me-daysep`. Зайві стовпці додає лише власна вкладка
 Аватар | функція `avatar()` з `profile.js`, відтінок задає `--h`. Розміри: звичайний, `.sm`, `.lg`. Іконка замість людини — `.r-ico`
 Мітка | `.tag`, тон `good`, `warn`, `bad` або `gold`. Крапка стану — `<i class="dot-s">`
 Лічильник | `.count`

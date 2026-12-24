@@ -7,7 +7,7 @@
 // his own epochs of the game, plus confirmed battles from before the first link while he holds
 // the game. Hidden rows never enter a list, a total, an average, a count or an error message.
 import { enabled } from '../sessions.js';
-import { AuthError, b64url, fromB64url, hex, hmac, now, reply } from './common.js';
+import { AuthError, hex, hmac, now, reply } from './common.js';
 import { auditStatement, limit, secret } from './guard.js';
 import { reserve, softLimit, withinBurst } from './quota.js';
 import { body, session } from './request.js';
@@ -17,11 +17,11 @@ import { SUM_COLS, lastNSql, periodSql, totals, visibleBattles, visibleRecords }
 import { initialsOf, profileName, searchKey } from '../social-policy.js';
 import { FRIEND_CATEGORIES, hasName, statsOpen } from '../access.js';
 import { friendPage, friendsRating, globalRating } from './compare.js';
+import { BATTLE_ORDER, BATTLE_RESULTS, battleFilters, friendBattleTanks, friendBattles, intParam, seal, unseal } from './history.js';
 import { socialHandler } from './social.js';
 
 export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me/');
 
-const MAX_PAGE = 100;
 const DEFAULT_PAGE = 50;
 const MAX_LAST_N = 5000;
 const MAX_DAILY_CELLS = 2500;
@@ -41,17 +41,6 @@ const ALLOWED_LEVELS = Object.fromEntries(CATEGORIES.map((c) => [c, FRIEND_CATEG
 const isJoining = (category, level) => category === 'leaderboard' && level === 'public';
 
 // --- parameters -------------------------------------------------------------------------
-function intParam(url, name, { min, max, fallback }) {
-  const raw = url.searchParams.get(name);
-  if (raw === null) {
-    if (fallback === undefined) throw new AuthError('bad_request');
-    return fallback;
-  }
-  if (!/^\d{1,16}$/.test(raw)) throw new AuthError('bad_request');
-  const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n < min || n > max) throw new AuthError('bad_request');
-  return n;
-}
 const gameParam = (url) => intParam(url, 'game', { min: 1, max: Number.MAX_SAFE_INTEGER });
 
 // The game must be linked to the session user now. The same 404 covers "unknown" and "not yours".
@@ -256,38 +245,7 @@ async function getLifetime(req, env, s, url) {
 }
 
 // --- battle history -----------------------------------------------------------------------------------
-// The cursor is opaque and sealed: it carries the keyset position (ts, id), the user and the game,
-// so row numbers never reach the client and a cursor cannot be moved to another user or game.
-async function sealKey(env) {
-  return crypto.subtle.importKey('raw', await hmac(secret(env), 'me-cursor'), 'AES-GCM', false, ['encrypt', 'decrypt']);
-}
-async function seal(env, payload) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await sealKey(env), new TextEncoder().encode(JSON.stringify(payload)));
-  return b64url(new Uint8Array([...iv, ...new Uint8Array(data)]));
-}
-async function unseal(env, text) {
-  try {
-    if (typeof text !== 'string' || !/^[A-Za-z0-9_-]{20,512}$/.test(text)) throw new Error('shape');
-    const raw = fromB64url(text);
-    const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, await sealKey(env), raw.slice(12));
-    return JSON.parse(new TextDecoder().decode(data));
-  } catch {
-    throw new AuthError('bad_request');
-  }
-}
-
-const BATTLE_ORDER = new Map([
-  ['recent', ['r.ts', 'DESC', '<']],
-  ['oldest', ['r.ts', 'ASC', '>']],
-  ['damage', ['r.damage', 'DESC', '<']],
-]);
-const BATTLE_RESULTS = new Map([
-  ['all', '1'],
-  ['win', 'r.battles = 1 AND r.wins = 1'],
-  ['loss', 'r.battles = 1 AND r.losses = 1'],
-  ['draw', 'r.battles = 1 AND r.wins = 0 AND r.losses = 0'],
-]);
+const OWN_CURSOR = 'me-cursor';
 const BATTLE_SCOPE = `FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
   WHERE r.account_id = ?2 AND (r.status = 'final' OR ${VISIBLE_PENDING}) AND ${visibleRecords('r', 1, '?2')}`;
 
@@ -302,29 +260,14 @@ async function getBattleTanks(req, env, s, url) {
 
 async function getBattles(req, env, s, url) {
   const accountId = gameParam(url);
-  const limitN = intParam(url, 'limit', { min: 1, max: MAX_PAGE, fallback: DEFAULT_PAGE });
-  const tank = url.searchParams.has('tank') ? intParam(url, 'tank', { min: 1, max: 2 ** 31 }) : null;
-  const from = intParam(url, 'from', { min: 0, max: 2 ** 31, fallback: 0 });
-  const to = intParam(url, 'to', { min: 0, max: 2 ** 31, fallback: 2 ** 31 });
-  const result = url.searchParams.get('result') ?? 'all';
-  const sort = url.searchParams.get('sort') ?? 'recent';
+  const { limit: limitN, tank, from, to, result, sort, scans } = battleFilters(url, DEFAULT_PAGE);
   const source = url.searchParams.get('source') ?? 'all';
-  if (from >= to || !BATTLE_ORDER.has(sort) || !BATTLE_RESULTS.has(result) || !['all', 'api', 'mod'].includes(source)) {
-    throw new AuthError('bad_request');
-  }
+  if (!['all', 'api', 'mod'].includes(source)) throw new AuthError('bad_request');
   const [sortColumn, direction, comparison] = BATTLE_ORDER.get(sort);
-  const scope = JSON.stringify([tank, from, to, result, sort, source]);
-  let before = { value: null, id: null };
-  if (url.searchParams.has('cursor')) {
-    const c = await unseal(env, url.searchParams.get('cursor'));
-    if (c.u !== s.userId || c.g !== accountId || c.q !== scope || !Number.isSafeInteger(c.v) || !Number.isSafeInteger(c.id)) {
-      throw new AuthError('bad_request');
-    }
-    before = { value: c.v, id: c.id };
-  }
+  const scope = { u: s.userId, g: accountId, q: JSON.stringify([tank, from, to, result, sort, source]) };
+  const after = url.searchParams.has('cursor') ? await unseal(env, OWN_CURSOR, url.searchParams.get('cursor'), scope) : null;
   await ownGame(env, s.userId, accountId);
-  // Newest or oldest first without a filter follows the index; anything else may read the whole period.
-  if (sort === 'damage' || tank !== null || result !== 'all' || source !== 'all') await reserve(env, req, { games: [accountId] });
+  if (scans || source !== 'all') await reserve(env, req, { games: [accountId] });
   const { results } = await env.DB.prepare(`SELECT r.id, r.tank_id, r.ts, ${SUM_COLS.map((c) => 'r.' + c).join(', ')},
       r.source, r.status, r.arena_unique_id, ${sortColumn} AS sort_value,
       EXISTS (SELECT 1 FROM mod_battles m WHERE r.arena_unique_id IS NOT NULL AND m.arena_unique_id = r.arena_unique_id
@@ -332,9 +275,9 @@ async function getBattles(req, env, s, url) {
     ${BATTLE_SCOPE}
       AND (?3 IS NULL OR r.tank_id = ?3) AND r.ts >= ?4 AND r.ts < ?5
       AND (${BATTLE_RESULTS.get(result)}) AND (?6 = 'all' OR r.source = ?6)
-      ${before.value === null ? '' : `AND (${sortColumn}, r.id) ${comparison} (?8, ?9)`}
+      ${after ? `AND (${sortColumn}, r.id) ${comparison} (?8, ?9)` : ''}
     ORDER BY ${sortColumn} ${direction}, r.id ${direction} LIMIT ?7`)
-    .bind(s.userId, accountId, tank, from, to, source, limitN + 1, ...(before.value === null ? [] : [before.value, before.id]))
+    .bind(s.userId, accountId, tank, from, to, source, limitN + 1, ...(after ? [after.v, after.id] : []))
     .all();
   const page = results.slice(0, limitN);
   const last = page[page.length - 1];
@@ -351,9 +294,7 @@ async function getBattles(req, env, s, url) {
   return reply(200, {
     game: accountId,
     items,
-    next: results.length > limitN
-      ? await seal(env, { u: s.userId, g: accountId, q: scope, v: last.sort_value, id: last.id })
-      : null,
+    next: results.length > limitN ? await seal(env, OWN_CURSOR, { ...scope, v: last.sort_value, id: last.id }) : null,
   });
 }
 
@@ -448,6 +389,8 @@ const GET = {
   '/api/me/ratings/friends': friendsRating,
   '/api/me/ratings/global': globalRating,
 };
+// /api/me/social/friends/:public_id and what follows it.
+const FRIEND = { '': friendPage, '/battles': friendBattles, '/battles/tanks': friendBattleTanks };
 const PATCH = {
   '/api/me/profile': patchProfile,
   '/api/me/privacy': patchPrivacy,
@@ -468,8 +411,8 @@ export async function meRoute(req, env, url) {
   try {
     const detail = /^\/api\/me\/battles\/(\d{1,20})$/.exec(path);
     const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
-    const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)$/.exec(path);
-    const social = friend ? { handler: friendPage, id: friend[1] } : socialHandler(req.method, path);
+    const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)(\/battles(?:\/tanks)?)?$/.exec(path);
+    const social = friend ? { handler: FRIEND[friend[2] ?? ''], id: friend[1] } : socialHandler(req.method, path);
     const handler = social?.handler || (routes && routes[path]);
     if (!handler && !detail) {
       const status = social?.status ?? (routes ? 404 : 405);
