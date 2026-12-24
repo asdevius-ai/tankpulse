@@ -12,10 +12,11 @@
 .me-view [data-friends-results]:empty { display: none; }
 
 /* Motion: friends.js plays what belongs to one change, this is the leaving row, hover and press. */
-.me-view #friends-tab-panel { position: relative; }
+.me-view :is(#friends-tab-panel, .notices-panel) { position: relative; }
 .me-view .friends-ghost { position: absolute; inset-inline: 17px; z-index: 1; display: flex; align-items: center; gap: 12px; padding-block: 11px; pointer-events: none; }
 .me-view .friends-panel .btn { transition: background .2s, border-color .2s, transform .15s var(--ease), filter .2s, opacity .2s .15s; }
 .me-view .friends-copied .ico { color: var(--good); }
+.me-view .notices-panel .rows .tag { animation: none; }
 @media (prefers-reduced-motion: no-preference) {
   .me-view .friends-person :is(.ava, .r-ico) { transition: transform .3s var(--ease); }
   .me-view .friends-person:hover :is(.ava, .r-ico) { transform: rotate(-4deg) scale(1.05); }

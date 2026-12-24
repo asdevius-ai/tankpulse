@@ -52,23 +52,27 @@ test('two sessions can send, cancel, accept and remove a friendship', async ({ s
   await expect(action(a, 'Скасувати', 'Birch')).toBeVisible();
   await b.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(tab(b, 'Запити')).toContainText('1');
-  await expect(b.locator('#auth-link').getByLabel('Нових запитів: 1')).toBeVisible();
+  // A new request is on the bell only.
+  await expect(b.locator('#bell b')).toHaveText('1');
+  await expect(b.locator('#auth-link .auth-incoming-dot')).toBeHidden();
   const nav = b.getByRole('navigation', { name: 'Розділи профілю' });
-  await expect(nav.getByLabel('Нових запитів: 1')).toBeVisible();
+  await expect(nav.locator('.me-incoming-count')).toBeHidden();
   await requests(b, 'Вхідні');
   await expect(action(b, 'Прийняти', 'Aster')).toBeVisible();
 
   await action(a, 'Скасувати', 'Birch').click();
   await expect(action(a, 'Скасувати', 'Birch')).toHaveCount(0);
   await b.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(nav.getByLabel('Нових запитів: 1')).toHaveCount(0);
+  await expect(b.locator('#bell b')).toBeHidden();
+  await expect(nav.locator('.me-incoming-count')).toBeHidden();
   await expect(action(b, 'Прийняти', 'Aster')).toHaveCount(0);
 
   await sendRequest(a, 'bIRCH', 'Birch');
   await b.reload();
   await requests(b, 'Вхідні');
   await action(b, 'Прийняти', 'Aster').click();
-  await expect(b.locator('#auth-link').getByLabel('Нових запитів: 1')).toHaveCount(0);
+  await expect(b.locator('#bell b')).toBeHidden();
+  await expect(b.locator('#auth-link .auth-incoming-dot')).toBeHidden();
   await tab(b, /^Друзі/).click();
   await expect(b.locator('.friends-panel').getByText('Aster', { exact: true })).toBeVisible();
   await a.reload();
@@ -588,10 +592,15 @@ async function switchedAccount({ app, seed, open }) {
   expect((await apiSend(friend, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
   expect((await apiSend(page, 'POST', `/api/me/friend-requests/${friendUser.publicId}/accept`, {})).status).toBe(200);
   expect((await apiSend(sender, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+  // Cedar's request has been seen, Elm's is new: both numbers of the header are on.
+  app.db.prepare('UPDATE notifications SET read_at = 1').run();
+  const { page: newcomer } = await player(seed, open, 'Elm');
+  expect((await apiSend(newcomer, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
   await page.reload();
   await expect(more(page, 'Birch')).toBeVisible();
-  await expect(page.locator('#auth-link').getByLabel('Нових запитів: 1')).toBeVisible();
-  await expect(page.locator('.me-navigation').getByLabel('Нових запитів: 1')).toBeVisible();
+  await expect(page.locator('#auth-link').getByLabel('Є запити, що чекають відповіді')).toBeVisible();
+  await expect(page.locator('.me-navigation').getByLabel('Чекають відповіді: 1')).toBeVisible();
+  await expect(page.locator('#bell b')).toHaveText('1');
   // One step, as a sign-in in another tab does it: there is never a moment without a session.
   const swap = () => page.context().addCookies([cookieFor(app, other)]);
   return { page, other, swap };
@@ -614,7 +623,7 @@ for (const [trigger, notify] of [
     await expect(page.locator('.friends-panel')).toContainText('Поки немає друзів');
     await expect(page.getByText('Birch', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Профіль');
-    await expect(page.locator('[data-incoming-requests]:not([hidden])')).toHaveCount(0);
+    await expect(page.locator('[data-incoming-requests]:not([hidden]), #bell b:not([hidden])')).toHaveCount(0);
     // The new account can act at once: its own CSRF token is in use.
     await tab(page, 'Знайти').click();
     await page.getByLabel('Хто може знайти мене', { exact: true }).selectOption('hidden');
@@ -640,7 +649,7 @@ for (const [trigger, notice] of [
     await swap();
     await notice(page);
     await expect(name).toHaveValue('');
-    await expect(page.locator('[data-incoming-requests]:not([hidden])')).toHaveCount(0);
+    await expect(page.locator('[data-incoming-requests]:not([hidden]), #bell b:not([hidden])')).toHaveCount(0);
     await name.fill('Dahlia');
     await page.getByRole('button', { name: 'Зберегти профіль' }).click();
     await expect(page.getByText('Зміни збережено.')).toBeVisible();
@@ -672,7 +681,7 @@ test('an ended session leaves no counter of the previous profile on the sign-in 
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page).toHaveURL(/#\/auth\/login$/);
   await expect(page.locator('#auth-link')).toHaveText('Увійти');
-  await expect(page.locator('[data-incoming-requests]:not([hidden])')).toHaveCount(0);
+  await expect(page.locator('[data-incoming-requests]:not([hidden]), #bell')).toHaveCount(0);
 });
 
 test('requests can be closed after the profile name was cleared', async ({ seed, open }) => {

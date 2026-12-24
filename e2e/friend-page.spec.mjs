@@ -179,11 +179,14 @@ test('the friends of a friend show the relation and only the request that follow
   await expect(action(page, 'Скасувати', 'Dahlia')).toBeVisible();
   await action(page, 'Скасувати', 'Fir').click();
   await expect(action(page, 'Надіслати запит', 'Fir')).toBeVisible();
-  await expect(page.locator('.me-navigation').getByLabel('Нових запитів: 1')).toBeVisible();
+  // Elm's request is new, so it is counted on the bell and not beside «Друзі».
+  await expect(page.locator('#bell b')).toHaveText('1');
+  await expect(page.locator('.me-navigation .me-incoming-count')).toBeHidden();
   await action(page, 'Прийняти', 'Elm').click();
   await expect(view(page).locator('.friends-feedback')).toHaveText('Додано в друзі');
   await expect(row('Elm').getByRole('link')).toHaveAttribute('href', '#/me/friends/' + elm.publicId);
-  await expect(page.locator('.me-navigation').getByLabel('Нових запитів: 1')).toHaveCount(0);
+  await expect(page.locator('#bell b')).toBeHidden();
+  await expect(page.locator('.me-navigation .me-incoming-count')).toBeHidden();
   await row('Elm').getByRole('link').click();
   await expect(heading(page)).toHaveText('Elm');
   await page.goBack();

@@ -831,6 +831,23 @@ td.bd-crit { white-space: normal; min-width: 190px; max-width: 280px; }
 /* ------------------------------------------------------------- auth ---- */
 .auth-link { margin-left: auto; padding: 6px 12px; border-radius: 999px; font-size: 13px; color: var(--text); background: var(--surface2); border: 1px solid var(--line); }
 .auth-link:empty { display: none; }
+/* The bell beside «Акаунт» (Phase 08.2). One wrapper keeps both at the right edge. */
+.top-me { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.top-me .auth-link { margin-left: 0; }
+.top-bell { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-variant-numeric: tabular-nums; }
+.top-bell .ico { width: 17px; height: 17px; }
+.top-bell b { color: var(--gold); font-weight: 700; }
+.top-bell[aria-current] { border-color: var(--gold); }
+/* The pill is 32px high, the target 44px. */
+.top-bell::after { content: ""; position: absolute; inset: -6px -4px; }
+/* The header never makes the page scroll sideways: what does not fit goes to the next line, and the
+   short labels of the site come earlier than on phones. */
+.top-in { flex-wrap: wrap; }
+@media (max-width: 1240px) {
+  .status .long, .tabs a .lg { display: none; }
+  .tabs a .sm { display: inline; }
+}
+@media (min-width: 761px) and (max-width: 900px) { .top-in { column-gap: 12px; } .tabs a { padding-inline: 9px; } .brand small { display: none; } }
 .auth { max-width: 520px; display: grid; gap: 18px; }
 .auth form, .auth section { display: grid; gap: 12px; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .auth h2 { font-size: 16px; margin: 0; }

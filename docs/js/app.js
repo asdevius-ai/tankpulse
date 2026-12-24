@@ -1,13 +1,13 @@
-import { CONFIG } from './config.js?v=my13ofxg';
-import { rollingWn8, summarize } from './wn8.js?v=my13ofxg';
+import { CONFIG } from './config.js?v=my174cr8';
+import { rollingWn8, summarize } from './wn8.js?v=my174cr8';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my13ofxg';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my13ofxg';
-import { viewBattle } from './battle.js?v=my13ofxg';
-import { initAuth, onAccountChange, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my13ofxg';
-import { viewProfile } from './profile.js?v=my13ofxg';
+} from './ui.js?v=my174cr8';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my174cr8';
+import { viewBattle } from './battle.js?v=my174cr8';
+import { initAuth, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my174cr8';
+import { viewProfile } from './profile.js?v=my174cr8';
 
 const app = document.getElementById('app');
 const state = {
@@ -795,6 +795,7 @@ async function route() {
   const view = ++state.view;
   state.reload = null;
   syncTabs(tabFor(a));
+  paintSocialIndicators(); // the bell marks its own page
   window.scrollTo({ top: 0, behavior: 'instant' });
   try {
     if (a === 'player' && b) await viewPlayer(b, view);
@@ -855,7 +856,7 @@ function resumeProfile(root) {
 
 window.addEventListener('focus', () => {
   if (document.hidden) return;
-  const root = app.querySelector('.me-view:is([data-section="friends"], [data-section="ratings"], [data-section="settings"])');
+  const root = app.querySelector('.me-view:is([data-section="friends"], [data-section="ratings"], [data-section="settings"], [data-section="notifications"])');
   if (root?.revalidate) void resumeProfile(root);
   else if (app.querySelector('.me-view')) void syncSession();
   else void refreshSocialSummary();

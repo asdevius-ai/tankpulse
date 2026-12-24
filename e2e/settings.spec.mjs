@@ -114,7 +114,8 @@ test('returning to the window also brings a new request to the counter', async (
   const birch = await open(sender);
   expect((await apiSend(birch.page, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.locator('.me-navigation').getByLabel('Нових запитів: 1')).toBeVisible();
+  // A new request is counted on the bell.
+  await expect(page.locator('#bell b')).toHaveText('1');
 });
 
 test('statistics being closed are closed also when a membership has begun meanwhile', async ({ app, seed, open }) => {

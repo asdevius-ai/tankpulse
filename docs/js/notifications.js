@@ -1,0 +1,298 @@
+// Notifications (Phase 08.2): the screen behind the bell at #/me/notifications and the card of
+// «Налаштування». The rows, their buttons and their motion are those of friends.js.
+import { canAddEmail, markNotificationsRead, send } from './auth.js?v=my174cr8';
+import {
+  actOn, actsHtml, announce, apiFor, cardName, closeMenu, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick,
+} from './friends.js?v=my174cr8';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my174cr8';
+
+const TEXT = {
+  friend_request: 'Хоче додати вас у друзі',
+  friend_accepted: 'Ваш запит у друзі прийнято',
+  invite_joined: 'Тут за вашим запрошенням, хоче додати вас у друзі',
+};
+const keyOf = ({ kind, person }) => `${kind}:${person.public_id}`;
+
+export function viewNotifications(root, { signal, onSocialChange, renderAvatar, reveal }) {
+  root.innerHTML = `<section class="me-stack me-touch friends-panel notices-panel" aria-labelledby="notices-heading">
+    <div class="me-panel"><div class="me-sec"><h2 id="notices-heading" tabindex="-1">Сповіщення</h2><a class="btn" href="#/me/settings">${icon('gear')}Налаштувати</a></div>
+      <div data-notices-list></div>
+      <p class="me-note">${icon('clock')}<span>Сповіщення зберігаються 90 днів. Неактуальні зникають самі</span></p></div>
+    <p class="me-feedback friends-feedback" role="status"></p><div class="me-alert" data-friends-alert></div>
+  </section>`;
+  const shell = root.querySelector('.notices-panel');
+  const target = shell.querySelector('[data-notices-list]');
+  const feedback = shell.querySelector('.friends-feedback');
+  const alert = shell.querySelector('[data-friends-alert]');
+  const live = () => !signal.aborted && shell.isConnected;
+  const api = apiFor(signal, live);
+  const fresh = new Set(); // shown as new during this visit: the label stays until the person leaves
+  let items = [];
+  let drawn = null; // keys of the rows on screen, null while there is a skeleton or an error instead
+  let shown = ''; // their markup
+  let version = 0; // a reading that began before a newer one or before an action is too old
+  let busy = false;
+
+  const interacting = () => Boolean(target.querySelector('[data-friends-confirm], .me-menu[open]'));
+  const focus = (selector) => {
+    const element = shell.querySelector(selector);
+    element?.focus();
+    return document.activeElement === element;
+  };
+  const setBusy = (value) => {
+    busy = value;
+    shell.querySelectorAll('button').forEach((button) => { button.disabled = value; });
+  };
+
+  function rowHtml(item, index) {
+    const { kind, person, at } = item;
+    const name = cardName(person);
+    const text = `<b>${esc(name)}</b><p class="muted small">${TEXT[kind]} · ${esc(fmtDate(at).replaceAll(' ', '\u00a0'))}</p>`;
+    const who = person.relation === 'friend' ? `<a class="me-who" href="${friendHref(person)}">${text}</a>` : `<div class="me-who">${text}</div>`;
+    const acts = person.relation === 'incoming' ? actsHtml('incoming', name) : '';
+    return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${renderAvatar(person)}${who}${fresh.has(keyOf(item)) ? '<span class="tag gold">Нове</span>' : ''}${acts ? `<div class="me-acts">${acts}</div>` : ''}</li>`;
+  }
+  const listHtml = (list) => (list.length ? `<ul class="rows">${list.map(rowHtml).join('')}</ul>`
+    : emptyHtml('bell', 'Сповіщень немає', 'Тут з’являються запити в друзі, відповіді на ваші запити й гравці, які прийшли за вашим запрошенням'));
+
+  // Only what is on the screen of a visible page counts as seen.
+  function mark() {
+    const unseen = items.filter((item) => item.unread).map(({ kind, person, at }) => ({ kind, id: person.public_id, at }));
+    if (unseen.length && !document.hidden) void markNotificationsRead(unseen);
+  }
+
+  async function load({ quiet = false, focusIndex } = {}) {
+    const asked = ++version;
+    if (!quiet) {
+      drawn = null;
+      target.innerHTML = loading('Завантажуємо сповіщення…');
+    }
+    // A background refresh never redraws a row the person is acting on.
+    const yields = () => quiet && focusIndex == null && (busy || interacting());
+    try {
+      const answer = await api('notifications');
+      if (!live() || asked !== version || yields()) return;
+      const next = answer.items.filter((item) => TEXT[item.kind]);
+      for (const item of next) if (item.unread) fresh.add(keyOf(item));
+      const html = listHtml(next);
+      items = next;
+      if (!drawn || focusIndex != null || html !== shown) {
+        const row = document.activeElement?.closest('[data-friends-row]');
+        const held = row && target.contains(row) ? drawn?.[row.dataset.friendsRow] : null;
+        const before = drawn;
+        drawn = next.map(keyOf);
+        shown = html;
+        moveRows(shell, target, before, drawn, () => { target.innerHTML = html; });
+        const wanted = focusIndex ?? (held == null ? null : drawn.indexOf(held));
+        if (wanted != null) focus(`[data-friends-row="${wanted}"]`) || focus('#notices-heading');
+      }
+      mark();
+    } catch {
+      if (!live() || asked !== version || yields()) return;
+      const changed = !quiet || drawn;
+      items = [];
+      drawn = null;
+      target.innerHTML = failure('Не вдалося завантажити сповіщення', 'list');
+      if (changed) play(target.firstElementChild, appear);
+      if (focusIndex != null) focus('[data-friends-retry="list"]');
+    }
+  }
+
+  async function change(action, index) {
+    const item = items[index];
+    alert.innerHTML = '';
+    announce(feedback);
+    version++;
+    setBusy(true);
+    const outcome = await actOn(api, action, encodeURIComponent(item.person.public_id));
+    if (!live()) return;
+    if (outcome.problem) {
+      alert.innerHTML = failure(outcome.problem);
+      setBusy(false);
+      if (destructive[action]) restoreActs(target, index, listHtml(items));
+      else focus(`[data-friends-row="${index}"] [data-friends-action="${action}"]`) || focus(`[data-friends-row="${index}"]`);
+      if (outcome.unsure) {
+        void onSocialChange({ afterMutation: true });
+        await load({ quiet: true });
+        // The list no longer has the row: it was done, only the answer got lost.
+        if (live() && !busy && drawn && !drawn.includes(keyOf(item))) alert.innerHTML = '';
+      }
+      return;
+    }
+    announce(feedback, outcome.notice);
+    // Counters refresh on their own: the screen must not stay locked while they load.
+    void onSocialChange({ afterMutation: true });
+    try {
+      await load({ quiet: true, focusIndex: index });
+    } finally {
+      if (live()) setBusy(false);
+    }
+  }
+
+  shell.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button || busy) return;
+    if (button.dataset.friendsRetry) return void load({ focusIndex: 0 });
+    const row = button.closest('[data-friends-row]');
+    if (!row) return;
+    const index = Number(row.dataset.friendsRow);
+    rowClick(event, button, cardName(items[index].person), () => restoreActs(target, index, listHtml(items)), (action) => void change(action, index));
+  });
+  shell.addEventListener('keydown', closeMenu);
+
+  const refresh = () => {
+    if (!live() || busy) return;
+    void onSocialChange();
+    if (!interacting()) return load({ quiet: true });
+  };
+  root.refreshFriends = refresh;
+  signal.addEventListener('abort', () => {
+    if (root.refreshFriends === refresh) delete root.refreshFriends;
+  }, { once: true });
+  reveal(root);
+  void load();
+}
+
+// --------------------------------------------------------------------- settings
+
+const KINDS = [
+  ['requests', 'Запити в друзі', 'Хтось хоче додати вас у друзі'], ['accepted', 'Прийняті запити', 'Ваш запит у друзі прийнято'],
+  ['joined', 'Запрошені гравці', 'Хтось прийшов за вашим запрошенням і надіслав запит'],
+];
+const LEVELS = { off: 'Ні', site: 'На сайті', mail: 'І листом' };
+const lost = 'Не вдалося підтвердити зміну сповіщень. Відкрийте «Налаштування» і перевірте.';
+
+function hintHtml(values) {
+  if (values.mail === 'ready') return 'Лист приходить на пошту, якою ви входите. У ньому лише посилання на сайт, без імен. Відписатися можна з самого листа.';
+  if (values.mail === 'no_address') {
+    return `Для листів потрібна пошта в профілі. ${canAddEmail() ? 'Її додають у розділі <a href="#/me/security">«Безпека»</a>' : 'Додати пошту поки не можна'}. Сповіщення на сайті працюють і без неї.`;
+  }
+  return KINDS.some(([kind]) => values[kind] === 'mail')
+    ? 'Листів поки не надсилаємо. Ваш вибір «І листом» збережено, а сповіщення поки є лише на сайті.'
+    : 'Листів поки не надсилаємо. Сповіщення є лише на сайті.';
+}
+
+// The card «Сповіщення». As in the privacy form, only the rows the person has touched are sent, and all
+// of them: what the form knows may be old. Returns `read`, which takes the newest levels from the server.
+export function noticeSettings(form, { signal, onSocialChange }) {
+  const live = () => !signal.aborted && form.isConnected;
+  const api = apiFor(signal, live);
+  const touched = new Set();
+  let known = null; // what the server said last, null while there is no form
+  let version = 0; // a reading that began before a newer one or before a save is too old
+  let saving = false;
+  const head = '<div class="me-sec"><h2 id="notices-title">Сповіщення</h2></div>';
+  const chosen = (kind) => form.querySelector(`input[name="${kind}"]:checked`)?.value;
+  const news = () => `Налаштування тим часом змінилися, показано нові.${touched.size ? ' Ваші незбережені зміни лишилися.' : ''}`;
+
+  // Takes over what the server says, except in rows touched and not saved. Tells whether a level is other
+  // than the form knew it; those of `sent` were changed by the person just now.
+  function show(values, sent = {}) {
+    const moved = Boolean(known) && KINDS.some(([kind]) => known[kind] !== values[kind] && !(kind in sent));
+    known = values;
+    for (const [kind] of KINDS) {
+      const value = touched.has(kind) ? chosen(kind) : values[kind];
+      // Letters are offered when they work, and where they are already chosen.
+      const offered = ['off', 'site', ...(values.mail === 'ready' || values[kind] === 'mail' ? ['mail'] : [])];
+      const group = form.querySelector(`[data-of="${kind}"]`);
+      if ([...group.querySelectorAll('input')].map((input) => input.value).join() !== offered.join()) {
+        const held = group.contains(document.activeElement);
+        group.innerHTML = offered.map((level) => `<label><input type="radio" name="${kind}" value="${level}">${LEVELS[level]}</label>`).join('');
+        if (held) group.querySelector('input').focus({ preventScroll: true });
+      }
+      // A choice that is no longer offered gives way to the stored one.
+      if (!offered.includes(value)) touched.delete(kind);
+      const level = offered.includes(value) ? value : values[kind];
+      for (const input of group.querySelectorAll('input')) input.checked = input.value === level;
+    }
+    form.querySelector('[data-hint]').innerHTML = hintHtml(values);
+    return moved;
+  }
+
+  function draw(values) {
+    form.innerHTML = `${head}<div class="me-priv">${KINDS.map(([kind, title, small]) => `<div class="me-priv-row"><div><b>${title}</b><small>${small}</small></div>
+      <div class="me-seg" role="radiogroup" data-of="${kind}" aria-label="${title}"></div></div>`).join('')}</div>
+      <p class="me-note">${icon('mail')}<span data-hint></span></p>
+      <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти сповіщення</button><span class="me-status-line" role="status"></span></div>`;
+    show(values);
+  }
+
+  async function read(retry = false) {
+    if (saving || !live()) return;
+    const asked = ++version;
+    if (!known) form.innerHTML = head + loading('Завантажуємо сповіщення…');
+    let values;
+    try {
+      values = await api('notifications/settings');
+    } catch {
+      if (!live() || asked !== version || known) return;
+      form.innerHTML = head + failure('Не вдалося завантажити налаштування сповіщень', 'notices');
+      if (retry) form.querySelector('button').focus();
+      return;
+    }
+    if (!live() || asked !== version) return;
+    if (!known) {
+      draw(values);
+      play(form.querySelector('.me-priv'), appear);
+      if (retry) form.querySelector('input:checked').focus();
+    } else if (show(values)) form.querySelector('[role=status]').textContent = news();
+  }
+
+  // Sends the rows touched and tells what came of it. Without an answer the levels are read again: they
+  // may have been saved.
+  async function save() {
+    const sent = Object.fromEntries([...touched].map((kind) => [kind, chosen(kind)]));
+    const some = touched.size > 0;
+    version++;
+    saving = true;
+    let answer;
+    let failure = null;
+    try {
+      answer = some ? await send('/api/me/notifications/settings', { method: 'PATCH', body: sent, live, lost })
+        : await api('notifications/settings');
+    } catch (error) {
+      if (!some) throw error;
+      answer = await api('notifications/settings').catch(() => { throw error; });
+      if (Object.entries(sent).some(([kind, level]) => answer[kind] !== level)) failure = error;
+    } finally {
+      saving = false;
+      // A kind switched off or on moves requests between the two numbers.
+      if (some) void onSocialChange({ afterMutation: true });
+    }
+    if (!live()) return '';
+    // The person may have gone on choosing meanwhile.
+    if (!failure) for (const kind in sent) if (chosen(kind) === sent[kind]) touched.delete(kind);
+    const moved = show(answer, failure ? {} : sent);
+    if (failure) {
+      const why = { email_unavailable: 'Листів зараз не надсилаємо.', email_required: 'Для листів потрібна пошта в профілі.' }[failure.message];
+      return `Не вдалося зберегти. ${why ?? 'Спробуйте ще раз.'}${moved ? ` ${news()}` : ''}`;
+    }
+    if (!some) return moved ? news() : 'Змін немає.';
+    return `Зміни збережено.${moved ? ` ${news()}` : ''}`;
+  }
+
+  form.addEventListener('change', ({ target }) => {
+    touched.add(target.name);
+    // Back to a stored «І листом» while letters are off: there is nothing to send, the server would refuse it.
+    if (target.value === 'mail' && known.mail !== 'ready' && known[target.name] === 'mail') touched.delete(target.name);
+  });
+  form.addEventListener('click', (event) => {
+    if (event.target.closest('[data-friends-retry]')) void read(true);
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button[type=submit]');
+    const status = form.querySelector('[role=status]');
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      status.textContent = await save();
+    } catch {
+      status.textContent = 'Не вдалося зберегти. Спробуйте ще раз.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+  void read();
+  return { read };
+}

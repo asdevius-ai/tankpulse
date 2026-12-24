@@ -1,15 +1,18 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my13ofxg';
-import { avatar, esc, icon, toast } from './ui.js?v=my13ofxg';
+import { CONFIG } from './config.js?v=my174cr8';
+import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my174cr8';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
 let csrf = null;
 let signedIn = false;
-let incomingRequests = 0;
+// The bell counts new notifications, «Друзі» the requests seen but not answered: one request, one number.
+let unread = 0;
+let waiting = 0;
 let socialRequest;
+let socialReadings = 0;
 const accountChanges = new BroadcastChannel('tankpulse-account-change');
 
 let accountChanged = () => {};
@@ -17,6 +20,9 @@ let accountChanged = () => {};
 export function onAccountChange(listener) {
   accountChanged = listener;
   accountChanges.addEventListener('message', async () => {
+    // The numbers go at once: the check of the session may be refused and leave the old ones.
+    forgetCounts();
+    paintSocialIndicators();
     await refreshState();
     listener();
   });
@@ -117,28 +123,63 @@ export async function deriveKey(email, password) {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+const counted = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+
+function forgetCounts() {
+  unread = 0;
+  waiting = 0;
+  socialRequest = null;
+  socialReadings++;
+}
+
+// A number that changes where it is shown answers with a short move, a first drawing does not.
+function changed(element, value) {
+  const before = element.dataset.value;
+  element.dataset.value = value;
+  if (before !== undefined && before !== String(value) && value) play(element, pop, 350);
+}
+
+function paintBell() {
+  const bell = document.getElementById('bell');
+  if (!bell) return;
+  bell.setAttribute('aria-label', unread ? `Сповіщення, нових: ${unread}` : 'Сповіщення');
+  if (/^#\/me\/notifications(\/|$)/.test(location.hash)) bell.setAttribute('aria-current', 'page');
+  else bell.removeAttribute('aria-current');
+  const number = bell.querySelector('b');
+  number.hidden = !unread;
+  number.textContent = unread > 99 ? '99+' : String(unread);
+  changed(number, unread);
+}
+
 export function paintSocialIndicators(root = document) {
   for (const indicator of root.querySelectorAll('[data-incoming-requests]')) {
-    indicator.hidden = incomingRequests === 0;
-    indicator.setAttribute('aria-label', `Нових запитів: ${incomingRequests}`);
-    if (indicator.dataset.incomingRequests === 'count') indicator.textContent = String(incomingRequests);
+    const count = indicator.dataset.incomingRequests === 'count';
+    indicator.hidden = waiting === 0;
+    indicator.setAttribute('aria-label', count ? `Чекають відповіді: ${waiting}` : 'Є запити, що чекають відповіді');
+    if (count) indicator.textContent = String(waiting);
+    changed(indicator, waiting);
   }
+  paintBell();
+}
+
+function takeCounts(value) {
+  unread = counted(value.unread);
+  // A server of before Phase 08 has one number only.
+  waiting = counted(value.waiting ?? value.incoming);
+  paintSocialIndicators();
 }
 
 export function refreshSocialSummary({ afterMutation = false } = {}) {
   if (!signedIn) return Promise.resolve(null);
   if (socialRequest && !afterMutation) return socialRequest;
+  socialReadings++;
+  // Who asked for a reading that a newer one has overtaken gets the newer answer.
   const request = call('/api/me/social/summary').then((summary) => {
-    if (socialRequest !== request) return null;
-    const { incoming } = summary;
-    incomingRequests = Number.isSafeInteger(incoming) && incoming > 0 ? incoming : 0;
-    paintSocialIndicators();
+    if (socialRequest !== request) return socialRequest ?? null;
+    takeCounts(summary);
     return summary;
   }).catch((error) => {
-    if (socialRequest === request && ['login_required', 'not_found'].includes(error.message)) {
-      incomingRequests = 0;
-      paintSocialIndicators();
-    }
+    if (socialRequest === request && ['login_required', 'not_found'].includes(error.message)) takeCounts({});
     return null;
   }).finally(() => {
     if (socialRequest === request) socialRequest = null;
@@ -146,6 +187,25 @@ export function refreshSocialSummary({ afterMutation = false } = {}) {
   socialRequest = request;
   return request;
 }
+
+// Tells the server what the screen has shown and takes the numbers of its answer. A failure is silent:
+// the rows stay unread and are sent again with the next reading of the list.
+export async function markNotificationsRead(items) {
+  const asked = csrf;
+  const readings = socialReadings;
+  let answer;
+  try {
+    answer = await call('/api/me/notifications/read', { method: 'POST', body: { items }, withCsrf: true, keepalive: true });
+  } catch {
+    return;
+  }
+  if (asked !== csrf) return;
+  // Another reading has begun meanwhile or is under way: which answer is newer is not known.
+  if (socialRequest || readings !== socialReadings) void refreshSocialSummary({ afterMutation: true });
+  else takeCounts(answer);
+}
+
+export const canAddEmail = () => Boolean(config?.email_signup);
 
 async function refreshState() {
   let token = null;
@@ -162,11 +222,19 @@ async function refreshState() {
 // Moves the CSRF token, the header link and the counters to one account together. Call it only when
 // the page of the previous account is no longer shown: its forms must not act for the new one.
 export function adoptSession(token) {
-  const changed = token !== csrf;
+  const other = token !== csrf;
   csrf = token;
   signedIn = token !== null;
   const link = document.getElementById('auth-link');
+  // The numbers of one person never stay for the next one.
+  if (other || !signedIn) {
+    forgetCounts();
+    document.getElementById('bell')?.remove();
+  }
   if (link) {
+    if (signedIn && !document.getElementById('bell')) {
+      link.insertAdjacentHTML('beforebegin', `<a class="auth-link top-bell" id="bell" href="#/me/notifications">${icon('bell')}<b hidden></b></a>`);
+    }
     link.textContent = signedIn ? 'Акаунт' : 'Увійти';
     link.href = signedIn ? '#/me' : '#/auth/login';
     if (signedIn) {
@@ -177,12 +245,8 @@ export function adoptSession(token) {
       link.append(indicator);
     }
   }
-  if (changed || !signedIn) {
-    incomingRequests = 0;
-    socialRequest = null;
-  }
   // Notices of one person do not stay for the next one.
-  if (changed) document.getElementById('toasts')?.replaceChildren();
+  if (other) document.getElementById('toasts')?.replaceChildren();
   paintSocialIndicators();
 }
 
@@ -222,10 +286,14 @@ export async function initAuth() {
   }
   const top = document.querySelector('.top-in');
   if (top && !document.getElementById('auth-link')) {
+    // One wrapper keeps the bell and the account together at the right edge.
+    const me = document.createElement('span');
+    me.className = 'top-me';
     const a = document.createElement('a');
     a.id = 'auth-link';
     a.className = 'auth-link';
-    top.append(a);
+    me.append(a);
+    top.append(me);
   }
   for (const ev of ['click', 'keydown']) document.addEventListener(ev, keepAlive, { passive: true });
   await refreshState();

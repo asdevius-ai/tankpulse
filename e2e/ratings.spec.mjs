@@ -290,8 +290,9 @@ test('returning to the window also brings a new request to the counter', async (
   for (const [i, path] of ['/#/me/ratings', '/#/me/friends/' + elm.publicId].entries()) {
     await page.goto(path);
     await expect(page.locator('.friends-panel h2').first()).toBeVisible();
-    const counter = page.locator('.me-navigation').getByLabel('Нових запитів: 1');
-    await expect(counter).toHaveCount(0);
+    // A new request is counted on the bell.
+    const counter = page.locator('#bell b');
+    await expect(counter).toBeHidden();
     const { page: sender } = await open(cedar);
     expect((await apiSend(sender, 'POST', '/api/me/friend-requests', { to: aster.publicId })).status).toBe(201);
     await focusWindow(page);
@@ -490,13 +491,15 @@ test('with wider letters every section, switch and tab stays in reach at every w
   const { page: sender } = await open(await person(app, seed, 'Newcomer'));
   expect((await apiSend(sender, 'POST', '/api/me/friend-requests', { to: aster.publicId })).status).toBe(201);
   setLevels(app, birch, 'friends', 'battles');
+  // Seen, so that the number stands beside «Друзі» and takes its width there.
+  app.db.prepare('UPDATE notifications SET read_at = 1').run();
   const { page } = await open(aster);
   for (const [path, ready] of [['/#/me/ratings', '.ratings-panel tbody tr'], ['/#/me/friends/' + birch.publicId, '#friend-heading'], ['/#/me/friends/' + dahlia.publicId, '#friend-heading'], ['/#/me/friends', '#friends-heading']]) {
     await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto('about:blank');
     await page.goto(path);
     await expect(page.locator(ready).first()).toBeVisible();
-    await expect(page.locator('.me-navigation').getByLabel('Нових запитів: 1')).toBeVisible();
+    await expect(page.locator('.me-navigation').getByLabel('Чекають відповіді: 1')).toBeVisible();
     await widerText(page);
     for (const width of [1440, 1100, 1081, 1080, 1040, 1000, 900, 780, 761, 760, 390, 320]) {
       await page.setViewportSize({ width, height: 800 });

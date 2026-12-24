@@ -1,5 +1,5 @@
 /* Player Center (Phase 05, concept D). Every rule is scoped to .me-view so other pages keep their own look. */
-html:has(.me-view:is([data-section="friends"], [data-section="ratings"])) { scrollbar-gutter: stable; }
+html:has(.me-view:is([data-section="friends"], [data-section="ratings"], [data-section="notifications"])) { scrollbar-gutter: stable; }
 body:has(.me-view) #status { display: none; }
 body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; max-width: 1240px; margin-inline: auto; padding-bottom: 32px; }
@@ -187,6 +187,8 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-priv-row small { color: var(--muted); font-size: 12.5px; }
 .me-note { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .me-note .ico { color: var(--gold); margin-top: 2px; flex: none; }
+/* Settings under a finger: switches and buttons 44px high, a mouse keeps the small ones. */
+@media (max-width: 760px), (pointer: coarse) { .me-view[data-section="settings"] :is(.me-priv .me-seg label, .me-form-foot .btn) { min-height: 44px; } }
 
 /* Security */
 .me-view .rows { display: grid; }
@@ -255,7 +257,7 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   body:has(.me-view) .top-in .tabs { position: static; grid-column: 1 / -1; grid-row: 2; background: transparent; padding: 0; border: 0; box-shadow: none; }
   body:has(.me-view) .tabs a { flex-direction: row; gap: 4px; min-height: 40px; }
   body:has(.me-view) .tabs a .ico { width: 16px; height: 16px; }
-  body:has(.me-view) .auth-link { grid-column: 2; grid-row: 1; }
+  body:has(.me-view) .top-me { grid-column: 2; grid-row: 1; }
   body:has(.me-view) #app, body:has(.me-view) .foot { padding-bottom: 40px; }
   body:has(.me-view) .toasts { bottom: calc(12px + env(safe-area-inset-bottom)); }
 }

@@ -1,5 +1,5 @@
-import { call, send } from './auth.js?v=my13ofxg';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my13ofxg';
+import { call, send } from './auth.js?v=my174cr8';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my174cr8';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -115,6 +115,86 @@ export const nextTab = (key, index, count) => ({
   ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1,
 }[key]);
 
+// One action on a person, as every section does it: the request and what its answer means.
+export function actOn(api, action, id) {
+  const [path, method, body] = requestFor(action, id);
+  return api(path, method, body, lostRelation).then((result) => outcomeOf(action, result), (error) => outcomeOf(action, null, error));
+}
+
+// The buttons of a person; `listed` rows have no menu.
+export function actsHtml(relation, name, view, hint = '') {
+  const [main, secondary, menu] = actions[relation] || actions.self;
+  return `${hint || (main ? actionButton(main, name) : '')}${secondary.map((action) => actionButton(action, name)).join('')}${menu.length && view !== 'listed' ? menuHtml(menu, name) : ''}`;
+}
+
+// A click among the buttons of a row: asks first, takes the question back or runs the action.
+export function rowClick(event, button, name, restore, run) {
+  const data = button.dataset;
+  if ('friendsBack' in data) return restore();
+  const action = data.friendsAction || data.friendsConfirm;
+  // The second click of a double click may land on what has just taken the place of the first target.
+  if (!action || event.detail > 1) return;
+  if (destructive[action] && !data.friendsConfirm) return askInPlace(button.closest('.me-acts'), action, name);
+  run(action);
+}
+
+// Puts the buttons of a row back after a question or a failure, from a fresh drawing of its list.
+export function restoreActs(panel, index, html) {
+  const row = panel.querySelector(`[data-friends-row="${index}"]`);
+  const markup = document.createElement('template');
+  markup.innerHTML = html;
+  const replacement = markup.content.querySelector(`[data-friends-row="${index}"]`);
+  if (!row || !replacement) return;
+  row.replaceWith(replacement);
+  play(replacement.querySelector('.me-acts'), appear, 200);
+  (replacement.querySelector('summary') || replacement.querySelector('button') || replacement).focus();
+}
+
+export function announce(box, text = '') {
+  box.textContent = '';
+  // Lets the entrance of a repeated message start again.
+  if (text) void box.offsetWidth;
+  box.textContent = text;
+}
+
+// The list is already redrawn without the person: this is only a picture of the row, out of reach
+// of the pointer, the keyboard and screen readers.
+function leave(panel, row, top) {
+  const ghost = document.createElement('div');
+  ghost.className = 'friends-ghost';
+  ghost.inert = true;
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.style.top = `${top}px`;
+  row.querySelector('a.me-who')?.removeAttribute('href');
+  ghost.append(row.querySelector('.ava, .r-ico'), row.querySelector('.me-who'));
+  panel.append(ghost);
+  const drop = () => ghost.remove();
+  ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(24px)' }], { duration: 240, easing: ease, fill: 'forwards' })
+    .finished.then(drop, drop);
+}
+
+// Redraws a list and animates only the difference: new rows come in, missing ones leave, the rest
+// slide to their new places. `drawn` are the keys of the rows on screen, null when there is no list;
+// `panel` is positioned and holds the leaving rows.
+export function moveRows(panel, target, drawn, keys, draw) {
+  const place = (row) => row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+  const before = new Map();
+  if (drawn && !reduced()) {
+    target.querySelectorAll('[data-friends-row]').forEach((row, index) => before.set(drawn[index], { row, top: place(row) }));
+  }
+  draw();
+  if (!keys.length && (!drawn || drawn.length)) play(target.firstElementChild, appear, 280, drawn?.length ? 120 : 0);
+  let entered = 0;
+  target.querySelectorAll('[data-friends-row]').forEach((row, index) => {
+    const known = before.get(keys[index]);
+    before.delete(keys[index]);
+    if (!known) return play(row, appear, 280, Math.min(entered++, 8) * 35);
+    const shift = known.top - place(row);
+    if (Math.abs(shift) > 1) play(row, [{ transform: `translateY(${shift}px)` }, { transform: 'none' }]);
+  });
+  [...before.values()].slice(0, 3).forEach(({ row, top }) => leave(panel, row, top));
+}
+
 export function closeMenu(event) {
   const menu = event.key === 'Escape' && event.target.closest('.me-menu[open]');
   if (!menu) return;
@@ -131,17 +211,15 @@ export function renderRows(rows, view, profile, renderAvatar) {
   return `<ul class="rows">${rows.map(({ person, since, requested_at }, index) => {
     const blockedList = view === 'blocks';
     const name = cardName(person, blockedList);
-    const button = (action) => actionButton(action, name);
-    const [main, secondary, menu] = actions[person.relation] || actions.self;
+    const [main] = actions[person.relation] || actions.self;
     const hint = main === 'send' && !profile.display_name ? `<a href="#/me/settings">${errors.profile_name_required}</a>` : '';
     const when = since ? fmtDate(since) : requested_at ? fmtDate(requested_at) : '';
     const note = view === 'friends' && when ? `Друзі з ${when}` : view === 'outgoing' ? 'Очікує відповіді'
       : view === 'incoming' && when ? `Запит від ${when}` : blockedList && when ? `Заблоковано ${when}` : when || relationText[person.relation] || '';
     const avatar = blockedList ? `<span class="r-ico" aria-hidden="true">${icon('user')}</span>` : renderAvatar(person);
-    const more = menu.length && view !== 'listed' ? menuHtml(menu, name) : '';
     const text = `<b>${esc(name)}</b>${note ? `<p class="muted small">${esc(note)}</p>` : ''}`;
     const who = person.relation === 'friend' ? `<a class="me-who" href="${friendHref(person)}">${text}</a>` : `<div class="me-who">${text}</div>`;
-    const acts = `${hint || (main ? button(main) : '')}${secondary.map(button).join('')}${more}`;
+    const acts = actsHtml(person.relation, name, view, hint);
     return `<li class="friends-person" data-friends-row="${index}" tabindex="-1">${avatar}${who}${acts || view !== 'listed' ? `<div class="me-acts">${acts}</div>` : ''}</li>`;
   }).join('')}</ul>`;
 }
@@ -236,12 +314,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     element?.focus();
     return document.activeElement === element;
   };
-  const status = (text = '') => {
-    feedback.textContent = '';
-    // Lets the entrance of a repeated message start again.
-    if (text) void feedback.offsetWidth;
-    feedback.textContent = text;
-  };
+  const status = (text = '') => announce(feedback, text);
   const problem = (error) => { alert.innerHTML = error ? failure(errorMessage(error)) : ''; };
 
   function updateTabs() {
@@ -293,48 +366,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     opened = true;
   }
 
-  const place = (row) => row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+  const keysOf = (list) => list.map(({ person }) => person.public_id);
 
-  // The list is already redrawn without the person: this is only a picture of the row, out of reach
-  // of the pointer, the keyboard and screen readers.
-  function leave(row, top) {
-    const ghost = document.createElement('div');
-    ghost.className = 'friends-ghost';
-    ghost.inert = true;
-    ghost.setAttribute('aria-hidden', 'true');
-    ghost.style.top = `${top}px`;
-    row.querySelector('a.me-who')?.removeAttribute('href');
-    ghost.append(row.querySelector('.ava, .r-ico'), row.querySelector('.me-who'));
-    panel.append(ghost);
-    const drop = () => ghost.remove();
-    ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(24px)' }], { duration: 240, easing: ease, fill: 'forwards' })
-      .finished.then(drop, drop);
-  }
-
-  // Draws the list and animates only the difference: new people come in, missing ones leave, the rest
-  // slide to their new places.
   function showRows(target, list, view) {
-    const before = new Map();
-    if (drawn && !reduced()) {
-      target.querySelectorAll('[data-friends-row]').forEach((row, index) => {
-        before.set(drawn[index].person.public_id, { row, top: place(row) });
-      });
-    }
-    const first = !drawn;
-    const hadRows = Boolean(drawn?.length);
+    const shown = drawn && keysOf(drawn);
     drawn = list;
-    drawRows(target, list, view);
-    if (!list.length && (first || hadRows)) play(target.firstElementChild, appear, 280, hadRows ? 120 : 0);
-    let entered = 0;
-    target.querySelectorAll('[data-friends-row]').forEach((row, index) => {
-      const id = list[index].person.public_id;
-      const known = before.get(id);
-      before.delete(id);
-      if (!known) return play(row, appear, 280, Math.min(entered++, 8) * 35);
-      const shift = known.top - place(row);
-      if (Math.abs(shift) > 1) play(row, [{ transform: `translateY(${shift}px)` }, { transform: 'none' }]);
-    });
-    [...before.values()].slice(0, 3).forEach(({ row, top }) => leave(row, top));
+    moveRows(panel, target, shown, keysOf(list), () => drawRows(target, list, view));
   }
 
   function drawRows(target, list, view) {
@@ -479,14 +516,13 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const card = rows[index]?.person;
     if (!card) return;
     const id = encodeURIComponent(card.public_id);
-    const [path, method, body] = requestFor(action, id);
     const fromFind = active === 'find';
     const actionFocus = `[data-friends-row="${index}"]`;
     problem();
     status();
     ++viewVersion;
     setBusy(true);
-    const outcome = await api(path, method, body, lostRelation).then((result) => outcomeOf(action, result), (error) => outcomeOf(action, null, error));
+    const outcome = await actOn(api, action, id);
     if (!live()) return;
     if (outcome.problem) {
       alert.innerHTML = failure(outcome.problem);
@@ -512,16 +548,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     }
   }
 
-  function restoreRow(index) {
-    const row = panel.querySelector(`[data-friends-row="${index}"]`);
-    const markup = document.createElement('template');
-    markup.innerHTML = renderRows(rows, active === 'find' ? 'search' : section(), profile, renderAvatar);
-    const replacement = markup.content.querySelector(`[data-friends-row="${index}"]`);
-    if (!row || !replacement) return;
-    row.replaceWith(replacement);
-    play(replacement.querySelector('.me-acts'), appear, 200);
-    (replacement.querySelector('summary') || replacement.querySelector('button') || replacement).focus();
-  }
+  const restoreRow = (index) => restoreActs(panel, index, renderRows(rows, active === 'find' ? 'search' : section(), profile, renderAvatar));
 
   async function saveSettings(form) {
     problem();
@@ -632,17 +659,10 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     }
     if (data.friendsRotate === 'ask' || data.friendsRotate === 'back') return showRotation(data.friendsRotate === 'ask');
     if (data.friendsRotate === 'confirm') return void rotateCode();
-    const action = data.friendsAction || data.friendsConfirm;
     const row = trigger.closest('[data-friends-row]');
     if (!row) return;
     const index = Number(row.dataset.friendsRow);
-    if ('friendsBack' in data) return restoreRow(index);
-    // The second click of a double click may land on what has just taken the place of the first target.
-    if (!action || event.detail > 1) return;
-    if (destructive[action] && !data.friendsConfirm) {
-      return askInPlace(row.querySelector('.me-acts'), action, cardName(rows[index].person, active === 'blocks'));
-    }
-    void changeRelation(action, index);
+    rowClick(event, trigger, cardName(rows[index].person, active === 'blocks'), () => restoreRow(index), (action) => void changeRelation(action, index));
   }
 
   function onSubmit(event) {

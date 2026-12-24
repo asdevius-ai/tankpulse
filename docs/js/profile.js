@@ -1,24 +1,26 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, send, viewAccount } from './auth.js?v=my13ofxg';
-import { viewRatings } from './boards.js?v=my13ofxg';
-import { readBattle } from './battledata.js?v=my13ofxg';
-import { CONFIG } from './config.js?v=my13ofxg';
-import { tooMany, viewFriends } from './friends.js?v=my13ofxg';
-import { viewFriend } from './friend.js?v=my13ofxg';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my13ofxg';
-import { rollingWn8, summarize } from './wn8.js?v=my13ofxg';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, send, viewAccount } from './auth.js?v=my174cr8';
+import { viewRatings } from './boards.js?v=my174cr8';
+import { readBattle } from './battledata.js?v=my174cr8';
+import { CONFIG } from './config.js?v=my174cr8';
+import { tooMany, viewFriends } from './friends.js?v=my174cr8';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my174cr8';
+import { viewFriend } from './friend.js?v=my174cr8';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my174cr8';
+import { rollingWn8, summarize } from './wn8.js?v=my174cr8';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my13ofxg';
+} from './ui.js?v=my174cr8';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
   ['friends', 'Друзі', 'users'], ['ratings', 'Рейтинги', 'trophy'], ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'],
   ['security', 'Безпека', 'shield'],
 ];
-const SECTION_IDS = SECTIONS.map(([key]) => key);
+// The bell of the header leads to the notifications: a section without a tab.
+const SECTION_IDS = [...SECTIONS.map(([key]) => key), 'notifications'];
 // Sections about other people: no account in the address, and app.js refreshes them when the person returns.
 const SOCIAL = ['friends', 'ratings'];
 const PRIVACY = {
@@ -429,7 +431,7 @@ async function settings(panel, root, signal) {
     return called && root.ctx.games.some((game) => game.nickname?.toLowerCase() === called);
   };
   const hintOf = (category) => (PRIVACY[category]?.[1] ?? '') + (category === 'games' && sameNick() ? '. Ім’я вашого профілю збігається з ніком, тому нік видно й так' : '');
-  panel.innerHTML = `<div class="me-two">
+  panel.innerHTML = `<div class="me-two"><div class="me-stack">
     <form class="me-panel" data-profile><div class="me-sec"><h2>Профіль</h2></div><div class="me-form">
       <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Нік першого WG-акаунта стає початковим іменем під час прив’язки, його можна змінити. Ім’я бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний, а в рейтингу всіх гравців — усі, хто увійшов. Порожнє: інші бачать «Профіль без імені»<span data-name-rating></span></span>
         <input name="display_name" maxlength="64" value="${esc(profile.display_name || '')}" placeholder="${esc(profile.primary_game?.nickname || '')}" autocomplete="off"><em class="me-count" data-count="display_name" data-max="32"></em></label>
@@ -441,6 +443,7 @@ async function settings(panel, root, signal) {
           ${avatar({ ...profile, avatar: id ? { kind: 'builtin', id } : { kind: 'initials' } }, 'sm')}</label>`).join('')}
       </div></fieldset>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти профіль</button><span class="me-status-line" role="status"></span></div></div></form>
+    <form class="me-panel" data-notices aria-labelledby="notices-title"></form></div>
     <form class="me-panel" data-privacy><div class="me-sec"><h2>Приватність</h2></div>
       <div class="me-priv">${categories.map(({ category, allowed, level }) => `<div class="me-priv-row"><div><b>${esc((PRIVACY[category] || [category])[0])}</b>
         <small data-hint="${esc(category)}">${esc(hintOf(category))}</small></div>
@@ -593,13 +596,15 @@ async function settings(panel, root, signal) {
     follow();
   });
   showLevels(categories);
+  const notices = noticeSettings(panel.querySelector('[data-notices]'), { signal, onSocialChange: refreshSocialSummary });
   root.refreshFriends = () => {
     void refreshSocialSummary();
+    void notices.read();
     return readLevels();
   };
   signal.addEventListener('abort', () => { delete root.refreshFriends; }, { once: true });
   if (stale) void readLevels();
-  for (const form of panel.querySelectorAll('form')) {
+  for (const form of panel.querySelectorAll('[data-profile], [data-privacy]')) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = form.querySelector('button[type=submit]'), status = form.querySelector('[role=status]');
@@ -645,7 +650,7 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     };
     const game = games.find((g) => String(g.account_id) === requestedGame) || games.find((g) => g.is_primary) || games[0];
     // Ratings and the page of a friend show main accounts only, so there is nothing to switch.
-    root.ctx = { profile, games, game, section, switchable: !publicId && section !== 'ratings' };
+    root.ctx = { profile, games, game, section, switchable: !publicId && !['ratings', 'notifications'].includes(section) };
     root.innerHTML = `<header class="me-strip me-identity rise"></header>
       <div class="me-navigation rise" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
     `<a href="${route(key, SOCIAL.includes(key) ? null : game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
@@ -656,6 +661,10 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     const panel = root.querySelector('.me-content');
     if (section === 'games' || section === 'security') { await viewAccount(panel, section); reveal(panel); }
     else if (section === 'settings') await settings(panel, root, signal);
+    else if (section === 'notifications') {
+      root.refreshFriends = () => panel.refreshFriends?.();
+      viewNotifications(panel, { signal, renderAvatar: avatar, reveal, onSocialChange: refreshSocialSummary });
+    }
     else if (SOCIAL.includes(section)) {
       root.refreshFriends = () => panel.refreshFriends?.();
       const view = publicId ? viewFriend : section === 'ratings' ? viewRatings : viewFriends;
