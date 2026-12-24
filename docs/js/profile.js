@@ -1,18 +1,18 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, send, viewAccount } from './auth.js?v=my18jotu';
-import { viewRatings } from './boards.js?v=my18jotu';
-import { readBattle } from './battledata.js?v=my18jotu';
-import { CONFIG } from './config.js?v=my18jotu';
-import { tooMany, viewFriends } from './friends.js?v=my18jotu';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my18jotu';
-import { viewFriend } from './friend.js?v=my18jotu';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my18jotu';
-import { rollingWn8, summarize } from './wn8.js?v=my18jotu';
+import { adoptSession, call, inviteWayBack, paintSocialIndicators, refreshSocialSummary, returnToInvite, send, viewAccount } from './auth.js?v=my19jt4p';
+import { viewRatings } from './boards.js?v=my19jt4p';
+import { readBattle } from './battledata.js?v=my19jt4p';
+import { CONFIG } from './config.js?v=my19jt4p';
+import { tooMany, viewFriends } from './friends.js?v=my19jt4p';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my19jt4p';
+import { viewFriend } from './friend.js?v=my19jt4p';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my19jt4p';
+import { rollingWn8, summarize } from './wn8.js?v=my19jt4p';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my18jotu';
+} from './ui.js?v=my19jt4p';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -47,7 +47,7 @@ const DAY = 86400;
 const dayShort = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const dayShortLocal = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
 // Staggered entrance for the panels of a section; the site's .rise animation honours prefers-reduced-motion.
-function reveal(container) {
+export function reveal(container) {
   container.querySelectorAll(':scope > .me-panel, :scope > form, .me-grid > *, .me-two > .me-panel, .me-two > form, .me-stack > .me-panel').forEach((el, i) => {
     el.classList.add('rise');
     el.style.setProperty('--i', Math.min(i, 8));
@@ -59,7 +59,7 @@ const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + n
 
 // ----------------------------------------------------------------- shared blocks
 
-function avatar(profile, size = '') {
+export function avatar(profile, size = '') {
   const { kind, id } = profile.avatar;
   if (kind === 'builtin' && EMBLEMS[id - 1]) {
     return `<span class="ava ${size}" style="--h:${HUES[id - 1]}" data-avatar="${Number(id)}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${EMBLEMS[id - 1]}</svg></span>`;
@@ -578,6 +578,8 @@ async function settings(panel, root, signal) {
     }
     if (!live()) return '';
     root.ctx.profile = updated.profile;
+    // The name was what an invitation waited for.
+    if (updated.profile.display_name) void returnToInvite('name', live);
     drawStrip(root);
     privacy.querySelector('[data-hint=games]').textContent = hintOf('games');
     // Without a name the server has ended it in the same step. Choices not saved yet stay.
@@ -679,6 +681,8 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
         `<a class="btn gold" href="#/me/games">${icon('link')}Перейти до WG-акаунтів</a>`)}</section>`;
     } else if (section === 'battles') await history(panel, game.account_id, state, signal);
     else await statistics(panel, game, state, section, signal);
+    const invite = !signal.aborted && await inviteWayBack(section);
+    if (invite && !signal.aborted) panel.insertAdjacentHTML('afterbegin', `<a class="link-b rt-back" href="#/invite/${invite}">${icon('back')}До запрошення</a>`);
   } catch (error) {
     if (signal.aborted) return;
     if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }

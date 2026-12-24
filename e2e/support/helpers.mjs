@@ -231,10 +231,11 @@ export async function recordMotion(page) {
 export const still = (page) => expect.poll(() => page.locator('.me-view').evaluate((view) =>
   view.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length)).toBe(0);
 // Fonts of other systems are wider than those of Windows: the sections took 24% more on the Linux of the CI.
-export async function widerText(page) {
-  const width = () => page.locator('.me-navigation a > span:not([data-incoming-requests])').evaluateAll((list) => list.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0));
+// `measure` and `scope` are for a page without the menu of the profile.
+export async function widerText(page, { measure = '.me-navigation a > span:not([data-incoming-requests])', scope = '.me-view, .me-view *', spacing = '.16em' } = {}) {
+  const width = () => page.locator(measure).evaluateAll((list) => list.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0));
   const before = await width();
-  await page.addStyleTag({ content: '.me-view, .me-view * { letter-spacing: .16em !important; }' });
+  await page.addStyleTag({ content: `${scope} { letter-spacing: ${spacing} !important; }` });
   expect(await width()).toBeGreaterThan(before * 1.24);
 }
 // The left and right edges of everything that matches lie inside the window, nothing hides behind a scroll.

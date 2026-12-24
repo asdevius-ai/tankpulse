@@ -1,5 +1,5 @@
-import { call, send } from './auth.js?v=my18jotu';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my18jotu';
+import { INVITE_CODE, call, send } from './auth.js?v=my19jt4p';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my19jt4p';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -77,9 +77,10 @@ const relationText = { self: 'Ваш профіль', friend: 'У друзях',
 const buttonTone = { accept: ' gold', send: ' gold', remove: ' danger-t', block: ' danger-t' };
 export const destructive = { remove: 'Видалити з друзів?', block: 'Заблокувати профіль?' };
 
-export function requestFor(action, id) {
+// `invite` is the code of an invitation link: the request then also says that the person came by it.
+export function requestFor(action, id, invite) {
   const request = `friend-requests/${id}`;
-  if (action === 'send') return ['friend-requests', 'POST', { to: id }];
+  if (action === 'send') return ['friend-requests', 'POST', invite ? { to: id, invite } : { to: id }];
   if (action === 'accept' || action === 'decline') return [`${request}/${action}`, 'POST', {}];
   if (action === 'cancel') return [request, 'DELETE'];
   if (action === 'remove') return [`friends/${id}`, 'DELETE'];
@@ -95,7 +96,7 @@ export function outcomeOf(action, result, error) {
     return { relation: error.relation || 'none', notice: action === 'accept' && error.relation === 'friend' ? statuses.accept : 'Запит уже неактуальний' };
   }
   // `unsure`: only the answer may be lost.
-  return { unsure: error.message === 'unavailable', problem: action === 'accept' && error.message === 'request_unavailable' ? 'Зараз не вдалося прийняти' : errorMessage(error) };
+  return { code: error.message, unsure: error.message === 'unavailable', problem: action === 'accept' && error.message === 'request_unavailable' ? 'Зараз не вдалося прийняти' : errorMessage(error) };
 }
 
 export const actionButton = (action, name) => `<button class="btn sm${buttonTone[action] || ''}" type="button" data-friends-action="${action}" aria-label="${labels[action]} — ${esc(name)}">${labels[action]}</button>`;
@@ -116,8 +117,8 @@ export const nextTab = (key, index, count) => ({
 }[key]);
 
 // One action on a person, as every section does it: the request and what its answer means.
-export function actOn(api, action, id) {
-  const [path, method, body] = requestFor(action, id);
+export function actOn(api, action, id, invite) {
+  const [path, method, body] = requestFor(action, id, invite);
   return api(path, method, body, lostRelation).then((result) => outcomeOf(action, result), (error) => outcomeOf(action, null, error));
 }
 
@@ -233,8 +234,37 @@ function renderList(view, direction, summary) {
   return `<div class="me-panel"><div class="me-sec"><h2>${cardTitles[view]}</h2>${extra}</div><div data-friends-list></div></div>`;
 }
 
+const inviteTitle = (joined = 0) => `<div class="me-sec"><h2 id="invite-title">Запросити в TankPulse</h2>${joined ? `<span class="tag">Прийшли за запрошенням: ${Number(joined)}</span>` : ''}</div>`;
+const inviteNote = (name, text, setting) => `<p class="me-note">${icon(name)}<span>${text} <button class="link-b" type="button" data-invite-setting="${setting}">Змінити</button></span></p>`;
+// The link leads to the invitation page of this very site.
+const inviteUrl = (code) => `${location.origin}${location.pathname}#/invite/${code}`;
+
+// The card «Запросити в TankPulse»; `asking` is the change waiting for a yes, '' when none is.
+function renderInvite({ link, state, joined, mail }, asking) {
+  const code = INVITE_CODE.test(link?.code) ? link.code : null;
+  const stands = {
+    hidden: [code ? 'Посилання зараз не діє' : 'Посилання не діятиме', 'у «Соціальній приватності» для «Хто може знайти мене» вибрано «Ніхто».', 'discoverability'],
+    no_requests: [code ? 'Посилання відкривається, але запит за ним не надіслати' : 'За посиланням запит не надіслати', 'у «Соціальній приватності» для «Хто може надсилати запити» вибрано «Ніхто».', 'request-policy'],
+  }[state];
+  const notice = stands ? inviteNote('alert', `${stands[0]}: ${stands[1]}`, stands[2]) : '';
+  const intro = '<p class="muted small">Хто відкриє посилання й увійде, побачить ваше ім’я й аватар і зможе надіслати вам запит у друзі. До входу видно лише, що запрошує гравець TankPulse</p>';
+  const letters = mail === 'off' ? '<p class="muted small">Листів-запрошень поки не надсилаємо. Передайте посилання самі</p>' : '';
+  if (!code) {
+    return `${inviteTitle(joined)}${notice}${intro}
+      <div class="me-acts"><button class="btn gold" type="button" data-invite-do="create">${icon('link')}Створити посилання</button></div>${letters}`;
+  }
+  const acts = asking ? `<p>${asking === 'off' ? 'Старе посилання перестане діяти назавжди.' : 'Старе посилання одразу перестане діяти.'}</p>
+      <button class="btn danger" type="button" data-invite-do="${asking}">Підтвердити</button><button class="btn" type="button" data-invite-ask="">Назад</button>`
+    : `<button class="btn" type="button" data-invite-ask="new">${icon('refresh')}Нове посилання</button><button class="btn danger-t" type="button" data-invite-ask="off">Вимкнути</button>`;
+  return `${inviteTitle(joined)}${notice}
+    <div class="me-form"><label class="me-lab" for="invite-link">Ваше посилання</label>
+      <div class="me-join"><input id="invite-link" type="text" readonly value="${esc(inviteUrl(code))}" data-invite-link><button class="btn" type="button" data-invite-copy>${icon('copy')}Копіювати</button></div></div>
+    ${intro}<div class="me-acts" data-invite-acts>${acts}</div>${letters}`;
+}
+
 function renderSearch() {
   return `<div class="me-two friends-find">
+    <section class="me-stack" aria-label="Пошук і запрошення">
     <section class="me-panel" aria-labelledby="friends-search-title">
       <div class="me-sec"><h2 id="friends-search-title">Знайти профіль</h2></div>
       <form class="me-form" data-friends-search="name">
@@ -249,6 +279,8 @@ function renderSearch() {
           <button class="btn">Шукати за кодом</button></div>
       </form>
       <div data-friends-results></div>
+    </section>
+    <section class="me-panel" aria-labelledby="invite-title" data-invite></section>
     </section>
     <section class="me-stack" aria-label="Код друга й соціальна приватність" data-friends-settings></section>
   </div>`;
@@ -301,6 +333,9 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   let summary = null;
   let settings = null;
   let search = null;
+  let invite = null;
+  let asking = '';
+  let inviteVersion = 0;
   let busy = false;
   let viewVersion = 0;
   let summaryVersion = 0;
@@ -441,6 +476,81 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (retry && live() && target.isConnected) focus('[data-friends-settings] button');
   }
 
+  function drawInvite() {
+    const target = panel.querySelector('[data-invite]');
+    const held = target.contains(document.activeElement) && document.activeElement.closest('button, input');
+    const again = held && ['data-invite-do', 'data-invite-ask', 'data-invite-copy', 'data-invite-link', 'data-invite-setting']
+      .find((name) => held.hasAttribute(name));
+    target.innerHTML = renderInvite(invite, asking);
+    if (again) focus(`[data-invite] [${again}="${held.getAttribute(again)}"]`);
+  }
+
+  // `quiet` keeps what is on the screen until a different answer has come, and on a failure.
+  async function loadInvite({ quiet = false, retry = false } = {}) {
+    const target = panel.querySelector('[data-invite]');
+    if (!target) return;
+    const version = ++inviteVersion;
+    const current = () => live() && target.isConnected && version === inviteVersion;
+    if (!quiet) {
+      invite = null;
+      asking = '';
+      target.innerHTML = `${inviteTitle()}${loading('Завантажуємо запрошення…')}`;
+    }
+    try {
+      const value = await api('invites');
+      if (!current() || (quiet && (busy || JSON.stringify(value) === JSON.stringify(invite)))) return;
+      invite = value;
+      drawInvite();
+      if (!quiet) play(target.lastElementChild, appear);
+    } catch {
+      if (!current() || (quiet && invite)) return;
+      target.innerHTML = `${inviteTitle()}${failure('Не вдалося завантажити запрошення', 'invite')}`;
+    }
+    if (retry && current()) focus('[data-invite] button');
+  }
+
+  // Creates, replaces or switches off the link. A lost answer is checked with what the server has now.
+  async function changeLink(kind) {
+    const before = invite.link?.code;
+    const off = kind === 'off';
+    problem();
+    status();
+    inviteVersion++;
+    setBusy(true);
+    try {
+      let link = null;
+      try {
+        link = (await api('invites/link', off ? 'DELETE' : 'POST', off ? undefined : {}, 'Не вдалося підтвердити зміну посилання-запрошення. Відкрийте «Друзі» і перевірте.')).link ?? null;
+      } catch (error) {
+        const now = live() && error.message === 'unavailable' && await api('invites').catch(() => null);
+        if (!now || !(off ? !now.link : now.link && now.link.code !== before)) throw error;
+        invite = now;
+        link = now.link;
+      }
+      if (!live()) return;
+      invite = { ...invite, link };
+      status(!link ? 'Посилання вимкнено' : kind === 'create' ? 'Посилання створено' : 'Посилання замінено');
+    } catch (error) {
+      if (live()) problem(error);
+    } finally {
+      if (live()) {
+        setBusy(false);
+        asking = '';
+        drawInvite();
+        play(panel.querySelector('[data-invite] .me-acts'), appear, 200);
+        focus(`[data-invite] [data-invite-ask="${kind}"]`) || focus('[data-invite-copy]') || focus('[data-invite] button');
+      }
+    }
+  }
+
+  function ask(kind) {
+    const before = asking;
+    asking = kind;
+    drawInvite();
+    play(panel.querySelector('[data-invite-acts]'), appear, 200);
+    focus(kind ? `[data-invite] [data-invite-do="${kind}"]` : `[data-invite] [data-invite-ask="${before}"]`);
+  }
+
   function select(key, focusTab = false) {
     if (busy) return;
     active = key;
@@ -454,6 +564,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       search = null;
       mount(renderSearch());
       void loadSettings();
+      void loadInvite();
     } else {
       mount(renderList(active, direction, summary));
       void loadList();
@@ -571,6 +682,8 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       if (live()) {
         setBusy(false);
         focus('[data-friends-privacy] button');
+        // What these settings mean for the link is said beside them.
+        void loadInvite({ quiet: true });
       }
     }
   }
@@ -605,6 +718,16 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
         if (renewed) play(panel.querySelector('[data-friends-own-code]'), appear, 400);
       }
     }
+  }
+
+  function copy(text, said, failed, button) {
+    problem();
+    status();
+    void Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => {
+      if (!live()) return;
+      status(said);
+      confirmCopy(button);
+    }).catch(() => { if (live()) alert.innerHTML = failure(failed); });
   }
 
   // The words are in the status message; the button answers with a tick for a moment.
@@ -647,16 +770,13 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (data.friendsRetry === 'list') return void loadList({ focusIndex: 0 });
     if (data.friendsRetry === 'settings') return void loadSettings(true);
     if (data.friendsRetry === 'search' && search) return void performSearch(search.kind, search.value, true);
-    if ('friendsCopy' in data) {
-      problem();
-      status();
-      void Promise.resolve().then(() => navigator.clipboard.writeText(settings.friend_code)).then(() => {
-        if (!live()) return;
-        status('Код скопійовано');
-        confirmCopy(trigger);
-      }).catch(() => { if (live()) alert.innerHTML = failure('Не вдалося скопіювати код'); });
-      return;
-    }
+    if ('friendsCopy' in data) return copy(settings.friend_code, 'Код скопійовано', 'Не вдалося скопіювати код', trigger);
+    if (data.friendsRetry === 'invite') return void loadInvite({ retry: true });
+    if ('inviteCopy' in data) return copy(inviteUrl(invite.link.code), 'Посилання скопійовано', 'Не вдалося скопіювати посилання', trigger);
+    if (data.inviteSetting) return void focus(`#friends-${data.inviteSetting}`);
+    // The second click of a double click may land on what has just taken the place of the first target.
+    if ('inviteAsk' in data) return event.detail > 1 ? undefined : ask(data.inviteAsk);
+    if (data.inviteDo) return event.detail > 1 ? undefined : void changeLink(data.inviteDo);
     if (data.friendsRotate === 'ask' || data.friendsRotate === 'back') return showRotation(data.friendsRotate === 'ask');
     if (data.friendsRotate === 'confirm') return void rotateCode();
     const row = trigger.closest('[data-friends-row]');
@@ -692,7 +812,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   });
   const refresh = async () => {
     if (!live() || busy) return;
-    await Promise.all([loadSummary(), active === 'find' || interacting() ? undefined : loadList({ quiet: true })]);
+    await Promise.all([loadSummary(), active === 'find' ? loadInvite({ quiet: true }) : interacting() ? undefined : loadList({ quiet: true })]);
   };
   root.refreshFriends = refresh;
   signal?.addEventListener('abort', () => {

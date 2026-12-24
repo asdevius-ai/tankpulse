@@ -1,13 +1,14 @@
-import { CONFIG } from './config.js?v=my18jotu';
-import { rollingWn8, summarize } from './wn8.js?v=my18jotu';
+import { CONFIG } from './config.js?v=my19jt4p';
+import { rollingWn8, summarize } from './wn8.js?v=my19jt4p';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my18jotu';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my18jotu';
-import { viewBattle } from './battle.js?v=my18jotu';
-import { initAuth, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my18jotu';
-import { viewProfile } from './profile.js?v=my18jotu';
+} from './ui.js?v=my19jt4p';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my19jt4p';
+import { viewBattle } from './battle.js?v=my19jt4p';
+import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my19jt4p';
+import { viewProfile } from './profile.js?v=my19jt4p';
+import { viewInvite } from './invite.js?v=my19jt4p';
 
 const app = document.getElementById('app');
 const state = {
@@ -779,7 +780,7 @@ function syncTabs(tab) {
 }
 
 const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
-const tabFor = (a) => (a === 'me' ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
+const tabFor = (a) => (a === 'me' || a === 'invite' ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 let profileRequest;
 let profileResume;
 
@@ -792,6 +793,7 @@ async function route() {
     history.replaceState(null, '', '#/me/security');
     return route();
   }
+  leaveInvite(a, b);
   const view = ++state.view;
   state.reload = null;
   syncTabs(tabFor(a));
@@ -813,6 +815,13 @@ async function route() {
       app.replaceChildren(root);
       await viewProfile(root, b, arg, state, profileRequest.signal);
     }
+    else if (a === 'invite') {
+      profileRequest = new AbortController();
+      const root = document.createElement('div');
+      app.replaceChildren(root);
+      // All that follows the prefix: anything more than a code is a code of a wrong form.
+      await viewInvite(root, h.slice('/invite/'.length), profileRequest.signal);
+    }
     else await viewRecorded(view);
   } catch (e) {
     console.error(e);
@@ -823,14 +832,14 @@ async function route() {
 window.addEventListener('hashchange', route);
 app.addEventListener('me-game-change', route);
 onAccountChange(() => {
-  if (!document.hidden && /^#\/me(\/|$)/.test(location.hash)) route();
+  if (!document.hidden && /^#\/(me|invite)(\/|$)/.test(location.hash)) route();
 });
 window.addEventListener('pagehide', () => {
   profileRequest?.abort();
   app.querySelector('.me-view')?.remove();
 });
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted && /^#\/(me|account)(\/|$)/.test(location.hash)) route();
+  if (event.persisted && /^#\/(me|account|invite)(\/|$)/.test(location.hash)) route();
 });
 function resumeProfile(root) {
   if (profileResume?.root === root) return profileResume.promise;
@@ -862,7 +871,7 @@ window.addEventListener('focus', () => {
   else void refreshSocialSummary();
 });
 document.addEventListener('visibilitychange', async () => {
-  if (!/^#\/me(\/|$)/.test(location.hash)) {
+  if (!/^#\/(me|invite)(\/|$)/.test(location.hash)) {
     if (!document.hidden) void refreshSocialSummary();
     return;
   }
@@ -877,7 +886,10 @@ document.addEventListener('visibilitychange', async () => {
     return;
   }
   if (root?.dataset.section !== 'friends') void refreshSocialSummary();
-  await resumeProfile(root);
+  // The invitation before a sign-in has no session to check, but the person may have signed in in
+  // another tab meanwhile.
+  if (root || /^#\/me(\/|$)/.test(location.hash)) await resumeProfile(root);
+  else if (isSignedIn()) route();
 });
 window.addEventListener('resize', () => {
   placeIndicator(document.querySelector('.tabs'));

@@ -1086,3 +1086,17 @@ CONFIRMED — 9 відповідей API збіглися побайтово д�
 Результати: `npm test` — 357/357; `invites-races`, `notifications-races`, `social-races`, `friends-races`, `user-races` — пройдено; `invites-cost` і `notifications-cost` — у межах порогів; Playwright (`--workers=4`) — 299/299; сканер артефактів чистий; `git diff --check` чистий.
 
 Не перевірено: staging, CPU, інтерфейс (08.4).
+
+## Phase 08.4 — запрошення, інтерфейс
+
+2026-12-24, локально. Синтетичні дані, віддалених операцій і листів не було. Сервер не змінено.
+
+| Перевірка | Що покриває |
+|---|---|
+| `e2e/invites.spec.mjs` | посилання: створення, копіювання, заміна, вимкнення, дві вкладки, `hidden` і `no_requests`; сторінка до входу однакова й без запитів із кодом; повернення після Google, Wargaming і пароля; строк коду, інша людина, заблоковане сховище, прихована вкладка; зв'язки, `join`, відмови, загублені й пізні відповіді; клавіатура, ролі, `prefers-reduced-motion`, ширини 320–1440 px із ширшими літерами |
+
+У `e2e/support/helpers.mjs` `widerText` отримав необов'язкові `measure`, `scope`, `spacing` (типово як було), у `e2e/fixtures.mjs` знімки маскують посилання-запрошення.
+
+Результати: `npm test` — 358/358; Playwright (`--workers=4`) — 338/339: один раз упав `settings.spec` «an opening whose answer is lost…» з `route.continue: Route is already handled`; на чистому HEAD без змін 08.4 цей тест так само падає (2 з 60), тобто нестабільність давніша й не виправлена; `invites` із `--repeat-each=3 --workers=6` — 120/120; сканер артефактів чистий; `git diff --check` чистий.
+
+Не перевірено: staging, справжні провайдери, телефони, Firefox і Safari, екранний читач, листи (08.6).

@@ -4,13 +4,13 @@
 // page.
 import {
   actOn, apiFor, askInPlace, cardName, closeMenu, destructive, failure, loading, menuHtml, nextTab, renderRows,
-} from './friends.js?v=my18jotu';
-import { friendHistory } from './history.js?v=my18jotu';
-import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my18jotu';
-import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my18jotu';
+} from './friends.js?v=my19jt4p';
+import { friendHistory } from './history.js?v=my19jt4p';
+import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my19jt4p';
+import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my19jt4p';
 import {
   accentFor, appear, bandInfo, changeHtml, countUp, emptyHtml, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, play, wn8Html, wn8Ring,
-} from './ui.js?v=my18jotu';
+} from './ui.js?v=my19jt4p';
 
 const TABS = [['stats', 'Статистика'], ['compare', 'Порівняння'], ['battles', 'Історія боїв'], ['friends', 'Друзі']];
 const KPI = [['Бої', 'battles', '0'], ['Вінрейт', 'winrate', 'p'], ['Сер. шкода', 'damage', '0'], ['Фраги / бій', 'frags', '2'],

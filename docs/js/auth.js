@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my18jotu';
-import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my18jotu';
+import { CONFIG } from './config.js?v=my19jt4p';
+import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my19jt4p';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -206,6 +206,101 @@ export async function markNotificationsRead(items) {
 }
 
 export const canAddEmail = () => Boolean(config?.email_signup);
+// null where the API has no sign-in at all.
+export const authConfig = () => config;
+export const isSignedIn = () => signedIn;
+
+// ------------------------------------------------- the invitation that waits in this tab
+
+export const INVITE_CODE = /^[A-Za-z0-9_-]{22}$/;
+const INVITE = 'tankpulse-invite';
+// Long enough to sign in, short enough not to meet whoever uses the tab later.
+const INVITE_LIFE = 30 * 60_000;
+// The section of the profile where the person goes for what the invitation still needs.
+const DETOURS = { name: 'settings', game: 'games' };
+// For a browser that blocks the storage: lasts as long as the page, so a sign-in by password keeps it.
+let inviteMemory = null;
+
+// A guest's code opens once after a sign-in. `user` and `back` are for a signed-in person who has left
+// for a name or a game: that code waits for the same person only. A code of a wrong form is kept as
+// '-', never as it came. False where the storage is blocked.
+export function keepInvite(code, { user = null, back = null } = {}) {
+  inviteMemory = { code: INVITE_CODE.test(code) ? code : '-', at: Date.now(), user, back };
+  try {
+    sessionStorage.setItem(INVITE, JSON.stringify(inviteMemory));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function dropInvite() {
+  inviteMemory = null;
+  try {
+    sessionStorage.removeItem(INVITE);
+  } catch { /* nothing was stored */ }
+}
+
+function pendingInvite() {
+  let entry = inviteMemory;
+  try {
+    entry = JSON.parse(sessionStorage.getItem(INVITE)) ?? entry;
+  } catch { /* blocked or spoiled: what the page remembers */ }
+  if (!entry) return null;
+  if (typeof entry.code === 'string' && (entry.code === '-' || INVITE_CODE.test(entry.code)) && Date.now() - entry.at < INVITE_LIFE) return entry;
+  dropInvite();
+  return null;
+}
+
+// Called for every page. The code waits only on the way to the invitation: the pages of the sign-in
+// and the section of its own detour. Anywhere else means the person has moved on.
+export function leaveInvite(page, section) {
+  const entry = pendingInvite();
+  if (!entry || page === 'invite' || page === 'auth' || (page === 'me' && entry.back && section === DETOURS[entry.back])) return;
+  dropInvite();
+}
+
+// The waiting code of a detour, only for the person who started it; anybody else's is dropped.
+async function ownDetour() {
+  let me;
+  try {
+    me = await call('/api/auth/me');
+  } catch {
+    return null;
+  }
+  const entry = pendingInvite();
+  if (!entry?.back) return null;
+  if (me.user.public_id === entry.user) return entry;
+  dropInvite();
+  return null;
+}
+
+// The code of a detour that leads through `section`, for the way back shown there.
+export async function inviteWayBack(section) {
+  const back = pendingInvite()?.back;
+  if (!back || DETOURS[back] !== section) return null;
+  return (await ownDetour())?.code ?? null;
+}
+
+// After a sign-in the invitation opens by itself, once. A detour of somebody signed in before is not it.
+function openPendingInvite() {
+  const entry = pendingInvite();
+  if (!entry) return false;
+  dropInvite();
+  if (entry.user) return false;
+  location.replace('#/invite/' + entry.code);
+  return true;
+}
+
+// After the detour, for the same person only. `live` tells whether the page that asks is still shown.
+export async function returnToInvite(back, live = () => true) {
+  if (pendingInvite()?.back !== back) return false;
+  const entry = await ownDetour();
+  if (!live() || entry?.back !== back) return false;
+  dropInvite();
+  location.replace('#/invite/' + entry.code);
+  return true;
+}
 
 async function refreshState() {
   let token = null;
@@ -223,6 +318,7 @@ async function refreshState() {
 // the page of the previous account is no longer shown: its forms must not act for the new one.
 export function adoptSession(token) {
   const other = token !== csrf;
+  if (signedIn && token === null) dropInvite();
   csrf = token;
   signedIn = token !== null;
   const link = document.getElementById('auth-link');
@@ -300,7 +396,7 @@ export async function initAuth() {
   return true;
 }
 
-const page = (title, inner) => `<div class="page-head rise"><div><h1>${esc(title)}</h1></div></div>
+export const authPage = (title, inner) => `<div class="page-head rise"><div><h1>${esc(title)}</h1></div></div>
   <div class="auth rise">${inner}</div>`;
 const field = (name, label, type = 'text', extra = '') =>
   `<label>${esc(label)}<input name="${name}" type="${type}" ${extra} required></label>`;
@@ -333,14 +429,14 @@ async function startProvider(provider, purpose) {
   location.assign(url);
 }
 
-function providerButtons(purpose) {
+export function providerButtons(purpose) {
   const buttons = [];
   if (config.google) buttons.push(`<button type="button" class="btn" data-provider="google">Google</button>`);
   if (config.wg) buttons.push(`<button type="button" class="btn" data-provider="wg">Wargaming (EU)</button>`);
   return buttons.length ? `<div class="auth-providers" data-purpose="${purpose}">${buttons.join('')}</div>` : '';
 }
 
-function bindProviders(app) {
+export function bindProviders(app) {
   app.querySelectorAll('[data-provider]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try {
@@ -355,7 +451,7 @@ function bindProviders(app) {
 async function viewLogin(app) {
   // Pages send an ended session here: the header must not keep the previous profile.
   if (signedIn) void refreshState();
-  app.innerHTML = page('Вхід', `<form>
+  app.innerHTML = authPage('Вхід', `<form>
     ${field('email', 'Пошта', 'email', 'autocomplete="username"')}
     ${field('password', 'Пароль', 'password', 'autocomplete="current-password"')}
     <button type="submit">Увійти</button><p class="note" role="status"></p></form>
@@ -367,7 +463,7 @@ async function viewLogin(app) {
     await call('/api/auth/login', { method: 'POST', body: { email, key: await deriveKey(email, password) } });
     await refreshState();
     accountChanges.postMessage(null);
-    location.hash = '#/me';
+    if (!openPendingInvite()) location.hash = '#/me';
   });
   bindProviders(app);
 }
@@ -375,7 +471,7 @@ async function viewLogin(app) {
 function viewEmailStart(app, kind) {
   const register = kind === 'register';
   if (!config.email_signup) {
-    app.innerHTML = page(register ? 'Реєстрація' : 'Відновлення пароля', `<p class="note">${register
+    app.innerHTML = authPage(register ? 'Реєстрація' : 'Відновлення пароля', `<p class="note">${register
       ? 'Реєстрація поштою поки закрита. Створіть профіль через Google або Wargaming.'
       : 'Листи для відновлення пароля поки не надсилаємо. Увійдіть через Google або Wargaming, якщо додали їх до профілю.'}</p>
       ${providerButtons('login')}
@@ -383,7 +479,7 @@ function viewEmailStart(app, kind) {
     bindProviders(app);
     return;
   }
-  app.innerHTML = page(register ? 'Реєстрація' : 'Відновлення пароля', `<form>
+  app.innerHTML = authPage(register ? 'Реєстрація' : 'Відновлення пароля', `<form>
     ${field('email', 'Пошта', 'email', 'autocomplete="email"')}
     <button type="submit">Надіслати посилання</button><p class="note" role="status"></p></form>`);
   bind(app, async ({ email }, note) => {
@@ -397,12 +493,12 @@ async function viewToken(app, token, reset) {
   try {
     info = await call('/api/auth/email/inspect', { method: 'POST', body: { token } });
   } catch (err) {
-    app.innerHTML = page('Посилання', `<p class="note">${esc(message(err.message))}</p>`);
+    app.innerHTML = authPage('Посилання', `<p class="note">${esc(message(err.message))}</p>`);
     return;
   }
   history.replaceState(null, '', '#/auth/link');
   const title = reset ? 'Новий пароль' : info.purpose === 'link_email' ? 'Додати пошту' : 'Завершення реєстрації';
-  app.innerHTML = page(title, `<form><p>${esc(info.email)}</p>
+  app.innerHTML = authPage(title, `<form><p>${esc(info.email)}</p>
     ${passwordFields('new-password')}
     <button type="submit">Зберегти</button><p class="note" role="status"></p></form>`);
   bind(app, async ({ password }) => {
@@ -416,7 +512,7 @@ async function viewToken(app, token, reset) {
 }
 
 // Shown before the first game is linked: its nickname becomes visible to other people (ADR-020).
-const wgNameNote = (me) => (config.wg && !me?.games.length ? `<p class="muted small">Якщо ім’я профілю порожнє, ним стане нік першого WG-акаунта. Його бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний. Змінити ім’я можна в налаштуваннях.</p>` : '');
+export const wgNameNote = (me) => (config.wg && !me?.games.length ? `<p class="muted small">Якщо ім’я профілю порожнє, ним стане нік першого WG-акаунта. Його бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний. Змінити ім’я можна в налаштуваннях.</p>` : '');
 
 const date = (ts) => new Date(ts * 1000).toLocaleString('uk-UA');
 const PROVIDERS = { email: 'Пошта', google: 'Google', wg: 'Wargaming' };
@@ -729,7 +825,7 @@ export async function viewAccount(app, section, freshToken = null) {
 
 export async function viewAuthRoute(app, section, arg) {
   if (!config) {
-    app.innerHTML = page('Вхід', '<p class="muted">Вхід поки недоступний.</p>');
+    app.innerHTML = authPage('Вхід', '<p class="muted">Вхід поки недоступний.</p>');
     return;
   }
   if (arg && (section === 'verify' || section === 'reset')) return viewToken(app, arg, section === 'reset');
@@ -737,8 +833,11 @@ export async function viewAuthRoute(app, section, arg) {
   if (section === 'result') {
     await refreshState();
     if (['registered', 'signed_in', 'linked', 'password_reset'].includes(arg)) accountChanges.postMessage(null);
-    const pending = sessionStorage.getItem(REAUTH_CONTEXT);
-    sessionStorage.removeItem(REAUTH_CONTEXT);
+    let pending = null;
+    try {
+      pending = sessionStorage.getItem(REAUTH_CONTEXT);
+      sessionStorage.removeItem(REAUTH_CONTEXT);
+    } catch { /* a blocked storage has no continuation */ }
     if (signedIn && pending) {
       let context;
       try { context = JSON.parse(pending); } catch { /* Discard an invalid continuation. */ }
@@ -749,7 +848,11 @@ export async function viewAuthRoute(app, section, arg) {
         return;
       }
     }
-    app.innerHTML = page('Вхід', `<p class="note">${esc(message(arg))}</p>
+    if (signedIn && (arg === 'signed_in' || arg === 'registered' ? openPendingInvite() : arg === 'linked' && await returnToInvite('game', () => app.isConnected))) {
+      toast(esc(message(arg)));
+      return;
+    }
+    app.innerHTML = authPage('Вхід', `<p class="note">${esc(message(arg))}</p>
       <p><a href="${signedIn ? '#/me' : '#/auth/login'}">${signedIn ? 'До профілю' : 'До входу'}</a></p>`);
     return;
   }

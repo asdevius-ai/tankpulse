@@ -10,6 +10,8 @@
 .me-view .friends-find select { width: 100%; }
 .me-view [data-friends-own-code] { justify-self: start; max-width: 100%; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, .22); color: var(--gold); font-size: 20px; overflow-wrap: anywhere; }
 .me-view [data-friends-results]:empty { display: none; }
+/* A link-like button inside a note: 44px to touch without a taller line. */
+.me-view [data-invite-setting] { min-height: 44px; margin-block: -14px; }
 
 /* Motion: friends.js plays what belongs to one change, this is the leaving row, hover and press. */
 .me-view :is(#friends-tab-panel, .notices-panel) { position: relative; }

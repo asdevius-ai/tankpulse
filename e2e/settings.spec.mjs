@@ -23,7 +23,12 @@ async function visit(app, seed, open, name = 'Aster', ids = [++game]) {
   const level = (category) => app.db.prepare('SELECT level FROM user_privacy WHERE user_id = ? AND category = ?').get(user.userId, category)?.level ?? 'private';
   return { user, page, sent, level };
 }
-const onChange = (page, answer, options) => page.route('**/api/me/privacy', (route) => (route.request().method() === 'PATCH' ? answer(route) : route.fallback()), options);
+// Counts by itself: with `times` of Playwright a reading that passes through uses up the turn, and the
+// removal of the handler can meet a request that is still being handled.
+function onChange(page, answer, { times = Infinity } = {}) {
+  let left = times;
+  return page.route('**/api/me/privacy', (route) => (route.request().method() === 'PATCH' && left-- > 0 ? answer(route) : route.fallback()));
+}
 // The server does it, and the answer does not arrive.
 const lose = async (route) => { await route.fetch(); await route.abort('connectionreset'); };
 const refuse = (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } });
