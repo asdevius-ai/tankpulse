@@ -1,7 +1,7 @@
 // The way out of the letters at #/unsubscribe/<token> (Phase 08.5 and 08.6), with no sign-in. The
 // token only turns letters off. It is sent in the body, never in an address, and leaves the address
 // bar once the work is done. The page never says whose it is.
-import { authPage, call } from './auth.js?v=my1eglcj';
+import { authPage, call } from './auth.js?v=my1fuz40';
 
 const TOKEN = /^(?:[0-9a-f]{64}|i1\.[0-9a-f]{64}\.[A-Za-z0-9_-]{43})$/;
 const TITLE = 'Листи TankPulse';

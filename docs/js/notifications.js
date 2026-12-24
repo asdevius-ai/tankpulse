@@ -1,11 +1,11 @@
 // Notifications (Phase 08.2): the screen behind the bell at #/me/notifications and the card of
 // «Налаштування». The rows, their buttons and their motion are those of friends.js.
-import { canAddEmail, markNotificationsRead, send, syncSession } from './auth.js?v=my1eglcj';
+import { UNCONFIRMED, UNSENT, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my1fuz40';
 import {
   actOn, actsHtml, announce, apiFor, cardName, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick, sectionKeys,
   settleGone,
-} from './friends.js?v=my1eglcj';
-import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my1eglcj';
+} from './friends.js?v=my1fuz40';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my1fuz40';
 
 const TEXT = {
   friend_request: 'Хоче додати вас у друзі',
@@ -195,6 +195,7 @@ export function noticeSettings(form, { signal, onSocialChange }) {
   const chosen = (kind) => form.querySelector(`input[name="${kind}"]:checked`)?.value;
   const news = () => `Налаштування тим часом змінилися, показано нові.${touched.size ? ' Ваші незбережені зміни лишилися.' : ''}`;
 
+  const again = () => readOwn(() => api('notifications/settings'));
   const joined = (...parts) => parts.filter(Boolean).join(' ');
   // Touched rows that differ from what the server has.
   const differs = (values) => [...touched].some((kind) => chosen(kind) !== values[kind]);
@@ -239,7 +240,7 @@ export function noticeSettings(form, { signal, onSocialChange }) {
     if (!known) form.innerHTML = head + loading('Завантажуємо сповіщення…');
     let values;
     try {
-      values = await api('notifications/settings');
+      values = await (known ? again() : api('notifications/settings'));
     } catch {
       if (!live() || asked !== version || known) return;
       form.innerHTML = head + failure('Не вдалося завантажити налаштування сповіщень', 'notices');
@@ -268,7 +269,7 @@ export function noticeSettings(form, { signal, onSocialChange }) {
     let failure = null;
     try {
       answer = some ? await send('/api/me/notifications/settings', { method: 'PATCH', body: sent, live, lost })
-        : await api('notifications/settings');
+        : await again();
     } catch (error) {
       if (!some) throw error;
       // The session may belong to somebody else now: their levels must not be read into this form. The
@@ -277,9 +278,9 @@ export function noticeSettings(form, { signal, onSocialChange }) {
         await syncSession();
         return 'Не вдалося зберегти. Оновіть сторінку.';
       }
-      answer = await api('notifications/settings').catch(() => null);
+      answer = await again().catch(() => null);
       if (!answer) {
-        return error.message === 'unavailable' ? 'Не вдалося підтвердити, чи збережено. Спробуйте ще раз.' : `Не вдалося зберегти. ${why(error)}`;
+        return error.message === 'unavailable' ? UNCONFIRMED : `Не вдалося зберегти. ${why(error)}`;
       }
       if (Object.entries(sent).some(([kind, level]) => answer[kind] !== level)) failure = error;
     } finally {
@@ -298,7 +299,7 @@ export function noticeSettings(form, { signal, onSocialChange }) {
     }
     const told = joined(moved && news(), dropped && DROPPED);
     if (!some) return told || 'Змін немає.';
-    return joined('Зміни збережено.', differs(answer) && 'Зміни, зроблені під час збереження, ще не збережено.', told);
+    return joined('Зміни збережено.', differs(answer) && UNSENT, told);
   }
 
   form.addEventListener('change', ({ target }) => {

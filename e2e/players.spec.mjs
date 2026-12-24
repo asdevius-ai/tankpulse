@@ -696,7 +696,8 @@ test('a refused save takes the earlier message away', async ({ app, seed, open }
   await save(page);
   await expect(said(page)).toHaveText('');
   release();
-  await expect(said(page)).toHaveText('Не вдалося зберегти. Спробуйте ще раз.');
+  // The reading after it fails too, so nobody knows.
+  await expect(said(page)).toHaveText('Не вдалося підтвердити, чи збережено. Спробуйте ще раз.');
 });
 
 test('clearing the name ends the membership and keeps choices that are not saved yet', async ({ app, seed, open }) => {

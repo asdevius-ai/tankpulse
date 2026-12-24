@@ -111,6 +111,26 @@ test('the page says what went wrong and what a broken link is', async ({ app, op
   await expect(page.locator('.auth [role=alert]')).toContainText('Посилання недійсне');
 });
 
+test('a held Enter in the address sends one invitation, also while answers are lost', async ({ app, seed, open }) => {
+  lettersOn(app);
+  const { page } = await findTab(app, seed, open);
+  await createLink(page);
+  let posts = 0;
+  await page.route('**/api/me/invites/mail', (route) => { posts++; return route.fulfill({ status: 503, json: { error: 'unavailable' } }); });
+  await field(page).fill('friend@example.test');
+  await field(page).focus();
+  await page.keyboard.down('Enter');
+  for (let i = 0; i < 3; i++) {
+    await expect(alert(page)).toContainText('Не вдалося підтвердити');
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.down('Enter');
+  }
+  await page.keyboard.up('Enter');
+  expect(posts).toBe(1);
+  await field(page).press('Enter');
+  await expect.poll(() => posts).toBe(2);
+});
+
 test('an invitation by letter: one text for every address, the field emptied, the own limit told', async ({ app, seed, open }) => {
   lettersOn(app);
   const { page } = await findTab(app, seed, open);

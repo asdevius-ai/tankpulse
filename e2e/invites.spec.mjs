@@ -1084,6 +1084,39 @@ test('unsaved choices beside the name keep the person on the page', async ({ app
   }
 });
 
+test('a description typed while the name is being saved keeps the person on the page', async ({ app, seed, open }) => {
+  const host = await inviter(app, seed);
+  const { page } = await person(app, seed, open, 'Novyk', { named: false, linked: false });
+  await visit(page, host.code);
+  await view(page).getByRole('link', { name: 'Задати ім’я профілю' }).click();
+  const held = await hold(page, '**/api/me/profile', 'PATCH');
+  await page.locator('[data-profile] [name=display_name]').fill('Novyk');
+  await page.getByRole('button', { name: 'Зберегти профіль' }).click();
+  await expect.poll(held.count).toBe(1);
+  await page.locator('[data-profile] [name=bio]').fill('typed meanwhile');
+  await readAll(page, ['**/api/auth/me'], () => held.release());
+  await expect(page.locator('[data-profile] [role=status]')).toContainText('ще не збережено');
+  await expect(page).toHaveURL(/#\/me\/settings$/);
+  await expect(page.locator('[data-profile] [name=bio]')).toHaveValue('typed meanwhile');
+});
+
+test('one failed check of the session after a cancelled linking does not lose the invitation', async ({ app, seed, open }) => {
+  const host = await inviter(app, seed);
+  const { page } = await person(app, seed, open, 'Novyk', { linked: false });
+  await visit(page, host.code);
+  await view(page).getByRole('link', { name: 'прив’яжіть WG-акаунт' }).click();
+  await expect(page.getByRole('link', { name: 'До запрошення' })).toBeVisible();
+  app.provider.wg.mode = 'cancel';
+  // Loaded anew, the page asks twice: for the header and then for the result.
+  let asked = 0;
+  await page.route('**/api/auth/session', (route) => (page.url().includes('#/auth/result') && ++asked === 2
+    ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.fallback()));
+  await page.getByRole('button', { name: 'Додати WG-акаунт' }).first().click();
+  await page.locator('.auth').getByRole('link', { name: 'До запрошення' }).click();
+  await expect(who(page)).toContainText(host.name);
+  expect(asked).toBeGreaterThanOrEqual(2);
+});
+
 test('where the storage refuses a new code, an older one does not stay', async ({ app, seed, open }) => {
   const older = await inviter(app, seed, 'Pershyi');
   const newer = await inviter(app, seed, 'Druhyi');

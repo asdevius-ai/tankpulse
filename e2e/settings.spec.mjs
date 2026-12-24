@@ -1,6 +1,6 @@
 // The form of the privacy settings when what it shows is old or an answer is lost.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiSend, setHidden, setLevels, setProfile } from './support/helpers.mjs';
+import { addBattles, apiSend, cookieFor, setHidden, setLevels, setProfile } from './support/helpers.mjs';
 
 const form = (page) => page.locator('[data-privacy]');
 const choice = (page, name) => form(page).getByRole('radiogroup', { name, exact: true });
@@ -54,7 +54,7 @@ test('a lost answer without a new reading: the closing is sent all the same', as
   await page.route('**/api/me/privacy', (route) => (route.request().method() === 'PATCH' ? lose(route) : route.abort('connectionreset')));
   await pick(page, HISTORY, 'Друзі');
   await save(page);
-  await expect(said(page)).toHaveText('Не вдалося зберегти. Спробуйте ще раз.');
+  await expect(said(page)).toHaveText('Не вдалося підтвердити, чи збережено. Спробуйте ще раз.');
   expect(level('battles')).toBe('friends');
   await page.unroute('**/api/me/privacy');
   await pick(page, HISTORY, 'Лише я');
@@ -166,11 +166,58 @@ test('a choice made while a save is on its way stays and is sent by the next one
   await asked;
   await pick(page, HISTORY, 'Лише я');
   release();
-  await expect(said(page)).toHaveText('Зміни збережено.');
+  await expect(said(page)).toHaveText('Зміни збережено. Зміни, зроблені під час збереження, ще не збережено.');
   await expect(choice(page, HISTORY).getByLabel('Лише я')).toBeChecked();
   await save(page);
   await expect.poll(() => level('battles')).toBe('private');
   expect(sent).toEqual([{ battles: 'friends' }, { battles: 'private' }]);
+});
+
+// Another tab has signed somebody else in and this one has not heard of it yet. Their levels are what this
+// person has just chosen: read into the form, they would look like a change that was saved.
+for (const [name, answer] of [['refused', null], ['lost', async (route) => { await route.abort('connectionreset'); }]]) {
+  test(`a save ${name} under the session of somebody else is never called saved`, async ({ app, seed, open }) => {
+    const { page, user } = await visit(app, seed, open);
+    setLevels(app, user, 'friends', 'stats');
+    await page.reload();
+    await expect(choice(page, 'Статистика').getByLabel('Друзі')).toBeChecked();
+    const other = await seed({ google: 'g-settings-other', games: [++game] });
+    setProfile(app, other, { name: 'Birch' });
+    if (answer) await onChange(page, answer);
+    // Every word that the form says is kept: the page may be drawn anew at once.
+    await form(page).evaluate((element) => {
+      window.told = [];
+      const line = element.querySelector('[role=status]');
+      new MutationObserver(() => window.told.push(line.textContent)).observe(line, { childList: true, characterData: true, subtree: true });
+    });
+    await page.context().addCookies([cookieFor(app, other)]);
+    await pick(page, 'Статистика', 'Лише я');
+    await save(page);
+    await expect(page.locator('.me-view')).toContainText('Birch');
+    expect((await page.evaluate(() => window.told)).join()).not.toContain('Зміни збережено');
+    expect(app.db.prepare("SELECT level FROM user_privacy WHERE user_id = ? AND category = 'stats'").get(user.userId).level).toBe('friends');
+  });
+}
+
+test('the profile form: a lost answer is not a failure, and what is typed during a save is not saved', async ({ app, seed, open }) => {
+  const { page } = await visit(app, seed, open);
+  const profile = page.locator('[data-profile]');
+  const press = () => profile.getByRole('button', { name: 'Зберегти профіль' }).click();
+  let answer = lose;
+  await page.route('**/api/me/profile', (route) => (route.request().method() === 'PATCH' ? answer(route) : route.fallback()));
+  await profile.locator('[name=bio]').fill('one');
+  await press();
+  await expect(profile.getByRole('status')).toHaveText('Не вдалося підтвердити, чи збережено. Спробуйте ще раз.');
+  let release;
+  const held = new Promise((done) => { release = done; });
+  answer = async (route) => { await held; await route.fallback(); };
+  const asked = page.waitForRequest((r) => r.method() === 'PATCH');
+  await press();
+  await asked;
+  await profile.locator('[name=bio]').fill('two');
+  release();
+  await expect(profile.getByRole('status')).toHaveText('Зміни збережено. Зміни, зроблені під час збереження, ще не збережено.');
+  await expect(profile.locator('[name=bio]')).toHaveValue('two');
 });
 
 test('a save that fails after the section is left is told', async ({ app, seed, open }) => {

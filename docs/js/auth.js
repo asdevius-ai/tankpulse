@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my1eglcj';
-import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my1eglcj';
+import { CONFIG } from './config.js?v=my1fuz40';
+import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my1fuz40';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -313,8 +313,8 @@ async function refreshState() {
   try {
     token = (await call('/api/auth/session')).csrf;
   } catch (error) {
-    // A refused check says nothing about the session. Otherwise (signed out, unreachable) show the signed-out state.
-    if (error.message === 'rate_limited' && signedIn) return;
+    // A check refused or without an answer says nothing about the session. Otherwise show the signed-out state.
+    if (['rate_limited', 'unavailable'].includes(error.message) && signedIn) return;
   }
   adoptSession(token);
   void refreshSocialSummary();
@@ -370,6 +370,18 @@ export async function syncSession() {
   }
   void refreshSocialSummary();
 }
+
+// Reads again what goes into a form of this person. A GET is answered to whoever the cookie names now, and
+// another tab may have signed somebody else in, so the session is checked after the reading.
+export async function readOwn(read) {
+  const asked = csrf;
+  const value = await read();
+  if (asked === csrf && (await call('/api/auth/session')).csrf === asked) return value;
+  await syncSession();
+  throw new Error('forbidden');
+}
+export const UNCONFIRMED = 'Не вдалося підтвердити, чи збережено. Спробуйте ще раз.';
+export const UNSENT = 'Зміни, зроблені під час збереження, ще не збережено.';
 
 // Keep an active session alive; reading pages alone never extends it.
 let lastRefresh = Date.now();

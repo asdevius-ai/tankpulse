@@ -1,5 +1,5 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my1eglcj';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my1eglcj';
+import { INVITE_CODE, call, send } from './auth.js?v=my1fuz40';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my1fuz40';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -224,9 +224,9 @@ export function moveRows(panel, target, drawn, keys, draw) {
 }
 
 // The keys of a section. A held Enter goes on clicking whatever gets the focus: it must not answer the
-// question that it has just opened.
+// question that it has just opened, nor send a form again and again.
 export function sectionKeys(event) {
-  if (event.key === 'Enter' && event.repeat && event.target.closest('button, summary')) return event.preventDefault();
+  if (event.key === 'Enter' && event.repeat && event.target.closest('button, summary, input')) return event.preventDefault();
   const menu = event.key === 'Escape' && event.target.closest('.me-menu[open]');
   if (!menu) return;
   menu.open = false;
@@ -377,6 +377,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   let busy = false;
   let viewVersion = 0;
   let summaryVersion = 0;
+  let summaryOld = false;
 
   const live = () => !signal?.aborted && panel.isConnected;
   const api = apiFor(signal, live);
@@ -416,10 +417,13 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
 
   async function loadSummary(afterMutation = false) {
     const version = ++summaryVersion;
+    // Stays until an answer comes: a reading on focus may take the place of the one after the change.
+    summaryOld ||= afterMutation;
     try {
       const value = await onSocialChange?.({ afterMutation });
       // Without an answer after a change the numbers on screen are old: better none.
-      if (!live() || (!value && !afterMutation) || version !== summaryVersion) return;
+      if (!live() || (!value && !summaryOld) || version !== summaryVersion) return;
+      if (value) summaryOld = false;
       summary = value ?? null;
       updateTabs();
       panel.querySelectorAll('[data-friends-direction]').forEach((button) => {

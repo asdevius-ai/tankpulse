@@ -99,8 +99,8 @@ function inviteKeys(env) {
 }
 export const inviteReady = (env) => env.INVITE_MAIL === 'enabled' && Boolean(env.RESEND_API_KEY) && inviteKeys(env) !== null;
 
-// Quotes, comments and lists are further spellings of one mailbox, past its limit and its refusal.
-export const plainAddress = (email) => !/["(),:;<>[\]\\]/.test(email);
+// Quotes, comments, lists and old routes are further spellings of one mailbox, past its limit and its refusal.
+export const plainAddress = (email) => !/["(),:;<>[\]\\!%]/.test(email);
 
 // One person often has many spellings of a mailbox. Only the limits and refusals use this form; the
 // letter goes to the address as it was typed.

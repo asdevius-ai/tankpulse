@@ -1,18 +1,21 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, inviteWayBack, paintSocialIndicators, refreshSocialSummary, returnToInvite, send, viewAccount } from './auth.js?v=my1eglcj';
-import { viewRatings } from './boards.js?v=my1eglcj';
-import { readBattle } from './battledata.js?v=my1eglcj';
-import { CONFIG } from './config.js?v=my1eglcj';
-import { tooMany, viewFriends } from './friends.js?v=my1eglcj';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my1eglcj';
-import { viewFriend } from './friend.js?v=my1eglcj';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my1eglcj';
-import { rollingWn8, summarize } from './wn8.js?v=my1eglcj';
+import {
+  UNCONFIRMED, UNSENT, adoptSession, call, inviteWayBack, paintSocialIndicators, readOwn, refreshSocialSummary, returnToInvite, send,
+  viewAccount,
+} from './auth.js?v=my1fuz40';
+import { viewRatings } from './boards.js?v=my1fuz40';
+import { readBattle } from './battledata.js?v=my1fuz40';
+import { CONFIG } from './config.js?v=my1fuz40';
+import { tooMany, viewFriends } from './friends.js?v=my1fuz40';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my1fuz40';
+import { viewFriend } from './friend.js?v=my1fuz40';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my1fuz40';
+import { rollingWn8, summarize } from './wn8.js?v=my1fuz40';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my1eglcj';
+} from './ui.js?v=my1fuz40';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -521,10 +524,14 @@ async function settings(panel, root, signal) {
   }
   const news = () => `Рівні тим часом змінилися, показано нові.${touched.size ? ' Ваші незбережені зміни лишилися.' : ''}`;
 
+  const again = () => readOwn(() => api('privacy', null, signal));
+  // Touched rows that differ from what the server has.
+  const differs = () => [...touched].some((category) => chosen(category) !== levels[category]);
+
   async function readLevels() {
     if (saving || !live()) return;
     const asked = ++version;
-    const answer = await api('privacy', null, signal).catch(() => null);
+    const answer = await again().catch(() => null);
     if (answer && live() && asked === version && showLevels(answer.categories)) told.textContent = news();
   }
 
@@ -544,10 +551,11 @@ async function settings(panel, root, signal) {
     let answer;
     let failed = false;
     try {
-      answer = some ? await save('privacy', sent, 'приватності') : await api('privacy', null, signal);
+      answer = some ? await save('privacy', sent, 'приватності') : await again();
     } catch (error) {
       if (!some) throw error;
-      answer = await api('privacy', null, signal).catch(() => { throw error; });
+      answer = await again().catch(() => null);
+      if (!answer) return error.message === 'unavailable' ? UNCONFIRMED : 'Не вдалося зберегти. Спробуйте ще раз.';
       const now = Object.fromEntries(answer.categories.map(({ category, level }) => [category, level]));
       failed = Object.entries(sent).some(([category, level]) => now[category] !== level);
     } finally {
@@ -558,12 +566,14 @@ async function settings(panel, root, signal) {
     const moved = showLevels(answer.categories, failed ? {} : sent);
     if (failed) return `Не вдалося зберегти. Спробуйте ще раз.${moved ? ` ${news()}` : ''}`;
     if (!some) return moved ? news() : 'Змін немає.';
-    return `Зміни збережено.${member && levels.leaderboard !== 'public' ? ' Вас прибрано з рейтингу всіх гравців.' : ''}${moved ? ` ${news()}` : ''}`;
+    return `Зміни збережено.${member && levels.leaderboard !== 'public' ? ' Вас прибрано з рейтингу всіх гравців.' : ''}${differs() ? ` ${UNSENT}` : ''}${moved ? ` ${news()}` : ''}`;
   }
 
-  const unsaved = () => notices.unsaved() || [...touched].some((category) => chosen(category) !== levels[category]);
+  const unsaved = () => notices.unsaved() || differs();
 
   async function saveProfile(form) {
+    const typed = () => JSON.stringify([...new FormData(form)]);
+    const before = typed();
     const data = Object.fromEntries(new FormData(form));
     if (Array.from(data.display_name.trim()).length > 32 || Array.from(data.bio).length > 280) {
       return 'Ім’я має містити до 32 символів, опис — до 280.';
@@ -581,8 +591,8 @@ async function settings(panel, root, signal) {
     if (!live()) return '';
     root.ctx.profile = updated.profile;
     // The name was what an invitation waited for.
-    // Choices not saved yet in the cards beside would be lost: then the link «До запрошення» stays the way.
-    if (updated.profile.display_name) void returnToInvite('name', () => live() && !unsaved());
+    // Choices not saved yet, here or in the cards beside, would be lost: then the link «До запрошення» stays the way.
+    if (updated.profile.display_name) void returnToInvite('name', () => live() && !unsaved() && typed() === before);
     drawStrip(root);
     privacy.querySelector('[data-hint=games]').textContent = hintOf('games');
     // Without a name the server has ended it in the same step. Choices not saved yet stay.
@@ -591,7 +601,7 @@ async function settings(panel, root, signal) {
       version++;
       showLevels(Object.entries({ ...levels, leaderboard: 'private' }).map(([category, level]) => ({ category, level })));
     }
-    return left ? 'Зміни збережено. Вас прибрано з рейтингу всіх гравців.' : 'Зміни збережено.';
+    return `Зміни збережено.${left ? ' Вас прибрано з рейтингу всіх гравців.' : ''}${typed() === before ? '' : ` ${UNSENT}`}`;
   }
 
   privacy.addEventListener('change', ({ target }) => {
@@ -619,7 +629,8 @@ async function settings(panel, root, signal) {
         status.textContent = await (form === privacy ? savePrivacy() : saveProfile(form));
       } catch (error) {
         status.textContent = ['invalid_display_name', 'invalid_bio'].includes(error.message)
-          ? 'Перевірте довжину й символи в імені та описі.' : 'Не вдалося зберегти. Спробуйте ще раз.';
+          ? 'Перевірте довжину й символи в імені та описі.'
+          : error.message === 'unavailable' && form !== privacy ? UNCONFIRMED : 'Не вдалося зберегти. Спробуйте ще раз.';
       } finally {
         button.disabled = false;
       }

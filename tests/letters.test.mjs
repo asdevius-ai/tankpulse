@@ -201,11 +201,15 @@ test('a consent given again and again is one letter in 30 days, the alert stays 
     assert.equal((await w.json(a, 'GET', 'social/summary')).unread, 1);
     await w.call(b, 'DELETE', 'friends/' + a.publicId);
   };
+  const later = (days) => w.t.db.prepare('UPDATE notifications SET raised_at = raised_at - ?1, mailed_at = mailed_at - ?1').run(days * DAY);
   await round();
   await round();
-  await round();
-  assert.equal(w.t.mail.length, 1);
-  w.t.db.prepare('UPDATE notifications SET raised_at = raised_at - ?1, mailed_at = mailed_at - ?1').run(30 * DAY);
+  for (const days of [1, 28]) {
+    later(days);
+    await round();
+    assert.equal(w.t.mail.length, 1);
+  }
+  later(2);
   await round();
   assert.equal(w.t.mail.length, 2);
 });
@@ -237,7 +241,7 @@ test('other spellings of a mailbox are no address for an invitation', async () =
   const w = await world();
   const a = await w.add('Aster');
   await w.linkOf(a);
-  for (const local of ['"victim"', '"vic\\tim"', '(1)victim', 'victim(1)', 'x,victim', 'x<victim', 'x;victim', 'a:victim', '[victim]']) {
+  for (const local of ['"victim"', '"vic\\tim"', '(1)victim', 'victim(1)', 'x,victim', 'x<victim', 'x;victim', 'a:victim', '[victim]', 'victim%host', 'host!victim']) {
     const res = await w.invite(a, local + '@example.test');
     assert.deepEqual([res.status, res.text], [400, '{"error":"invalid_email"}'], local);
   }

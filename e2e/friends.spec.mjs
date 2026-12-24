@@ -1028,3 +1028,28 @@ test('the tabs show no old number when the counters cannot be read after an acti
   await expect(page.locator('.me-navigation .me-incoming-count')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Вхідні', exact: true })).toBeVisible();
 });
+
+test('a return to the window during the failing reading after an action leaves no old number either', async ({ app, seed, open }) => {
+  const { page, user } = await player(seed, open, 'Aster');
+  const { page: birch } = await player(seed, open, 'Birch');
+  expect((await apiSend(birch, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
+  await page.reload();
+  await expect(tab(page, 'Запити').locator('.count')).toHaveText('1');
+  await requests(page, 'Вхідні');
+  const held = [];
+  let open503 = false;
+  await page.route('**/api/me/social/summary', (route) => {
+    const fail = () => route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    if (open503) return fail();
+    held.push(fail);
+  });
+  await action(page, 'Прийняти', 'Birch').click();
+  await expect(page.locator('.friends-feedback')).toHaveText('Додано в друзі');
+  await expect.poll(() => held.length).toBe(1);
+  await setHidden(page, true);
+  await setHidden(page, false);
+  await expect(page.locator('.me-view')).not.toHaveAttribute('inert');
+  open503 = true;
+  await held[0]();
+  await expect(tab(page, 'Запити').locator('.count')).toBeHidden();
+});
