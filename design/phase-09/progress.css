@@ -1,0 +1,12 @@
+/* Phase 09 prototype. Everything else comes from docs/css. */
+
+/* A badge step: name, bar and the numbers in one column of a row. The bar needs air around it. */
+.me-view .pg-badges .me-who { gap: 6px; }
+
+/* The link of «Прогрес» is 44px high without making the heading higher, like .rt-fresh .link-b. */
+.me-view .pg-all { min-height: 44px; margin-block: -12px; }
+
+/* Only the prototype: the state switcher. */
+.rt-demo { max-width: 1240px; margin: 22px auto 0; color: var(--muted); font-size: 13px; }
+.rt-demo > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rt-demo [aria-pressed="true"] { border-color: var(--gold); }
