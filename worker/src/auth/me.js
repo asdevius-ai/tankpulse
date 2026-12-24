@@ -13,10 +13,12 @@ import { reserve, softLimit, withinBurst } from './quota.js';
 import { body, session } from './request.js';
 import { gameRows, shapeGames } from './games.js';
 import { VISIBLE_PENDING } from '../mod.js';
+import { progress } from '../../../docs/js/progress.js';
+import { PROGRESS, PROGRESS_STATE, WEEK_BEST, WEEK_SUMS, records, refreshProgress } from '../progress.js';
 import { SUM_COLS, lastNSql, periodSql, totals, visibleBattles, visibleRecords } from '../stats.js';
 import { initialsOf, profileName, searchKey } from '../social-policy.js';
 import { FRIEND_CATEGORIES, hasName, statsOpen } from '../access.js';
-import { friendPage, friendsRating, globalRating } from './compare.js';
+import { friendAchievements, friendPage, friendsRating, globalRating } from './compare.js';
 import { BATTLE_ORDER, BATTLE_RESULTS, battleFilters, friendBattleTanks, friendBattles, intParam, seal, unseal } from './history.js';
 import { invitesHandler } from './invites.js';
 import { notificationsHandler } from './notifications.js';
@@ -246,6 +248,35 @@ async function getLifetime(req, env, s, url) {
   });
 }
 
+// --- progress -------------------------------------------------------------------------------------
+// XP, level, badges and best battles of one own game (Phase 09). They follow the confirmed battles and
+// are worked out anew on every reading; only the sums per week are kept (worker/src/progress.js).
+async function getAchievements(req, env, s, url) {
+  const accountId = gameParam(url);
+  const time = now();
+  const read = async () => {
+    const own = `FROM game_accounts g ${PROGRESS} WHERE g.user_id = ?1 AND g.region = 'eu' AND g.account_id = ?2`;
+    const [{ results: [game] }, { results: weeks }] = await env.DB.batch([
+      env.DB.prepare(`SELECT ${PROGRESS_STATE(3)} ${own}`).bind(s.userId, accountId, time),
+      env.DB.prepare(`SELECT ${WEEK_SUMS}, ${WEEK_BEST} FROM game_accounts g JOIN progress_weeks w ON w.game_id = g.id
+        WHERE g.user_id = ?1 AND g.region = 'eu' AND g.account_id = ?2 ORDER BY w.week`).bind(s.userId, accountId),
+    ]);
+    if (!game) throw new AuthError('not_found', 404);
+    return { game, weeks };
+  };
+  let found = await read();
+  if (!found.game.fresh) {
+    try {
+      await refreshProgress(env, req, found.game, { time });
+    } catch (e) {
+      // The numbers of before are better than none.
+      if (!(e instanceof AuthError && e.reason === 'rate_limited' && found.game.known)) throw e;
+    }
+    found = await read();
+  }
+  return reply(200, { game: accountId, stale: !found.game.fresh, ...progress(found.weeks), records: records(found.weeks) });
+}
+
 // --- battle history -----------------------------------------------------------------------------------
 const OWN_CURSOR = 'me-cursor';
 const BATTLE_SCOPE = `FROM records r LEFT JOIN players pl ON pl.account_id = r.account_id
@@ -385,6 +416,7 @@ const GET = {
   '/api/me/collection': getCollection,
   '/api/me/stats': getStats,
   '/api/me/lifetime': getLifetime,
+  '/api/me/achievements': getAchievements,
   '/api/me/battles': getBattles,
   '/api/me/battles/tanks': getBattleTanks,
   '/api/me/privacy': getPrivacy,
@@ -392,7 +424,7 @@ const GET = {
   '/api/me/ratings/global': globalRating,
 };
 // /api/me/social/friends/:public_id and what follows it.
-const FRIEND = { '': friendPage, '/battles': friendBattles, '/battles/tanks': friendBattleTanks };
+const FRIEND = { '': friendPage, '/battles': friendBattles, '/battles/tanks': friendBattleTanks, '/achievements': friendAchievements };
 const PATCH = {
   '/api/me/profile': patchProfile,
   '/api/me/privacy': patchPrivacy,
@@ -415,7 +447,7 @@ export async function meRoute(req, env, url, ctx) {
   try {
     const detail = /^\/api\/me\/battles\/(\d{1,20})$/.exec(path);
     const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
-    const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)(\/battles(?:\/tanks)?)?$/.exec(path);
+    const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)(\/battles(?:\/tanks)?|\/achievements)?$/.exec(path);
     const social = friend ? { handler: FRIEND[friend[2] ?? ''], id: friend[1] }
       : notificationsHandler(req.method, path) || invitesHandler(req.method, path) || socialHandler(req.method, path);
     const handler = social?.handler || (routes && routes[path]);

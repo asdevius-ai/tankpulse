@@ -27,6 +27,7 @@
 | GET | `/api/me/collection[?counts=1]` | Стан збору по іграх, з лічильниками за запитом |
 | GET | `/api/me/stats?game=&n=` або `&from=&to=` | Агрегати та опційний денний ряд власної історії |
 | GET | `/api/me/lifetime?game=` | Останній доступний знімок статистики WG за весь час |
+| GET | `/api/me/achievements?game=` | Рівень, нагороди, найкращі бої й тижні власної гри (Phase 09) |
 | GET | `/api/me/battles?game=` | Сторінка історії боїв із серверними фільтрами |
 | GET | `/api/me/battles/tanks?game=` | Ідентифікатори техніки з видимих записів історії |
 | GET | `/api/me/battles/{arena}?game=` | Деталі бою (двійкові) |
@@ -74,6 +75,24 @@
 
 `scope: wg_lifetime_snapshot`, `tanks[]` — останні доступні кумулятивні випадкові бої з `tank_snapshots`. Порожній масив означає відсутність знімка. Маршрут використовує наявний знімок без додаткового виклику WG. Оновлення залежить від стану збору.
 
+### GET /api/me/achievements
+
+Прогрес власної гри ([ADR-028](../DECISIONS.md#adr-028)). Приймає лише `game`.
+
+```json
+{"game":123,"stale":false,"xp":4210,"level":3,
+ "badges":[{"code":"battles","value":38,"tier":1,"reached":[1797811200]}],
+ "weeks":[{"week":1797811200,"battles":38,"xp":4210}],
+ "records":{"damage":{"value":4120,"tank_id":1,"week":1797811200},"frags":null,"spotted":null,"xp":null}}
+```
+
+- Рахуються лише підтверджені бої з того самого набору, що в `/api/me/stats`. Бої в очікуванні та непідтверджені не дають нічого. Правила — один файл [progress.js](../docs/js/progress.js) для сервера й сторінки.
+- `badges` — завжди сім: `battles`, `wins`, `damage`, `frags`, `spotted`, `survived`, `def`. `tier` 0…6, `reached` — тижні, у які пройдено кожен ступінь.
+- `week` — понеділок 00:00 UTC у секундах. Тижнів без боїв у списку немає.
+- `records` — найкращі окремі бої, записані після прив'язки. Без такого бою — `null`.
+- `stale: true` — на перерахунок не вистачило місця в бюджеті читань, числа попередні. Якщо попередніх немає — `429 rate_limited`. Вичерпаний денний бюджет закриває цей маршрут так само, як інші читання.
+- Читання може оновити готові тижневі суми `game_progress` і `progress_weeks`. Вони лише повторюють бої, їх можна видалити й порахувати знову.
+
 ### GET /api/me/battles
 
 `limit` 1…100 (за замовчуванням 50), `tank` — id танка, `from` включно, `to` виключно, Unix-секунди. `result` — `all|win|loss|draw`, окремий результат застосовано лише до одиночних записів. `source` — `all|api|mod`. `sort` — `recent|oldest|damage` (сума шкоди в записі). `cursor` — значення `next` попередньої відповіді.
@@ -93,7 +112,7 @@
 
 ### GET /api/me/privacy · PATCH /api/me/privacy
 
-`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, крім `leaderboard`, і `friends` для `battle_details`, `achievements` і `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Рівень `friends` приймають лише `profile`, `games`, `stats`, `battles` (з 07.5) і `friends`: саме їх друг уже може прочитати, і діє рівень з наступного запиту ([RATINGS_API](RATINGS_API.md)). Перелік — `FRIEND_CATEGORIES` в `worker/src/access.js`. Міграція 0008 один раз скидає всі рівні на `private`, новий профіль теж починає з `private` в усіх категоріях.
+`{"categories":[{"category":"stats","level":"private","allowed":["private","friends"]}, …]}` у фіксованому порядку восьми категорій. PATCH — плоский об’єкт `{"stats":"friends","friends":"private"}`. Невідома категорія чи рівень — `400 bad_request`. Рівень, якого зараз немає (`public` усюди, крім `leaderboard`, і `friends` для `battle_details` і `leaderboard`) — `409 level_unavailable`, і жодна зміна пакета не застосовується. Рівень `friends` приймають лише `profile`, `games`, `stats`, `battles` (з 07.5), `friends` і `achievements` (з 09.1): саме їх друг уже може прочитати, і діє рівень з наступного запиту ([RATINGS_API](RATINGS_API.md)). Перелік — `FRIEND_CATEGORIES` в `worker/src/access.js`. Міграція 0008 один раз скидає всі рівні на `private`, 0010 — рівень `achievements`, новий профіль теж починає з `private` в усіх категоріях.
 
 **Участь у загальному рейтингу** — `leaderboard`: `public` або `private`. Стан після запиту перевіряє та сама команда SQL, що його записує:
 

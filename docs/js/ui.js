@@ -195,20 +195,24 @@ export function bandBar(v) {
     <div class="bar-note"><span>${esc(bi.label)}</span><span>${bi.next ? `до «${esc(bi.next.label)}» ще ${fmt0(bi.toNext)}` : 'найвищий рівень'}</span></div>`;
 }
 
-/** Big circular WN8 gauge. Full circle = 3500. */
-export function wn8Ring(v, caption = 'WN8') {
-  const bi = bandInfo(v);
+/** Circular gauge in one colour. `frac` of the circle is filled, null leaves the track alone; `center` is HTML. */
+export function ring(c, frac, center) {
   const R = 62;
   const len = 2 * Math.PI * R;
-  const frac = bi ? Math.min(1, Math.max(0.02, v / 3500)) : 0;
-  const c = accentFor(v);
   return `<div class="ring" style="--c:${c}">
     <svg viewBox="0 0 150 150" aria-hidden="true">
       <circle class="track" cx="75" cy="75" r="${R}"/>
-      ${bi ? `<circle class="val" cx="75" cy="75" r="${R}" style="--len:${len.toFixed(1)};stroke-dasharray:${len.toFixed(1)};stroke-dashoffset:${(len * (1 - frac)).toFixed(1)}"/>` : ''}
+      ${frac != null ? `<circle class="val" cx="75" cy="75" r="${R}" style="--len:${len.toFixed(1)};stroke-dasharray:${len.toFixed(1)};stroke-dashoffset:${(len * (1 - frac)).toFixed(1)}"/>` : ''}
     </svg>
-    <div class="center"><b>${bi ? num(v) : '—'}</b><span>${esc(caption)}</span>${bi ? `<i>${esc(bi.label)}</i>` : ''}</div>
+    <div class="center">${center}</div>
   </div>`;
+}
+
+/** Big circular WN8 gauge. Full circle = 3500. */
+export function wn8Ring(v, caption = 'WN8') {
+  const bi = bandInfo(v);
+  const frac = bi ? Math.min(1, Math.max(0.02, v / 3500)) : null;
+  return ring(accentFor(v), frac, `<b>${bi ? num(v) : '—'}</b><span>${esc(caption)}</span>${bi ? `<i>${esc(bi.label)}</i>` : ''}`);
 }
 
 // ----------------------------------------------------------- avatars -------

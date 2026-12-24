@@ -3,6 +3,8 @@
 // Rights come from access.js as part of every statement. An answer is built from one transaction
 // that ran after any refresh, never from what was read before it.
 import { EVERY_FRIEND, LISTED, MAIN_GAME, MEMBERS, ONE_FRIEND, READY_SUMS, friendShows, hasName, isMember, opened, statsOpen } from '../access.js';
+import { progress } from '../../../docs/js/progress.js';
+import { PROGRESS, PROGRESS_STATE, WEEK_SUMS, refreshProgress } from '../progress.js';
 import { EDITION, MAX_GAMES, dayOf, isCurrent, refreshRatings } from '../ratings.js';
 import { AuthError, now, reply } from './common.js';
 import { dayOfReader, pastHalf } from './quota.js';
@@ -229,4 +231,44 @@ export async function friendPage(req, env, s, _url, publicId) {
     friends: friends.length ? friends.sort(byId).map(card) : null,
     me: windows(mine, true),
   });
+}
+
+// --- the badges of a friend -------------------------------------------------------------------
+
+// The level and the steps of the badges, never the numbers behind them: XP, sums, weeks and best
+// battles would tell what closed statistics or a closed history hide (ADR-029).
+const IS_FRIEND = `SELECT 1 FROM ${ONE_FRIEND} WHERE ${friendShows()}`;
+const OPEN_PROGRESS = `FROM ${ONE_FRIEND} JOIN ${MAIN_GAME} ${PROGRESS} WHERE ${friendShows('achievements')}`;
+const FRIEND_WEEKS = `SELECT ${WEEK_SUMS} FROM ${ONE_FRIEND} JOIN ${MAIN_GAME} JOIN progress_weeks w ON w.game_id = g.id
+  WHERE ${friendShows('achievements')} ORDER BY w.week`;
+
+export async function friendAchievements(req, env, s, _url, publicId) {
+  const missing = () => new AuthError('not_found', 404);
+  if (!PUBLIC_ID.test(publicId)) throw missing();
+  const time = now();
+  const pair = [s.userId, publicId];
+  const read = async () => {
+    const [[friend], [game], weeks] = await rows(env, [
+      env.DB.prepare(IS_FRIEND).bind(...pair),
+      env.DB.prepare(`SELECT ${PROGRESS_STATE(3)}, pl.rec_battles AS played ${OPEN_PROGRESS}`).bind(...pair, time),
+      env.DB.prepare(FRIEND_WEEKS).bind(...pair),
+    ]);
+    if (!friend) throw missing();
+    return { game, weeks };
+  };
+  let found = await read();
+  // A closed category and an open one without battles end here alike: nothing is computed, written or
+  // taken from the budget of the viewer.
+  if (found.game?.played && !found.game.fresh) {
+    try {
+      await refreshProgress(env, req, found.game, { own: false, time });
+    } catch (e) {
+      if (!(e instanceof AuthError && e.reason === 'rate_limited')) throw e;
+    }
+    // Also without a refresh: waiting for a place takes time, and the right may have ended meanwhile.
+    found = await read();
+  }
+  const { level, badges, weeks } = progress(found.weeks);
+  return reply(200, { achievements: weeks.length
+    ? { level, badges: badges.filter((b) => b.tier).map(({ code, tier }) => ({ code, tier })) } : null });
 }

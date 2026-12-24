@@ -62,6 +62,15 @@ game_ratings | account_id PK, game_id T FK game_accounts CASCADE, rev=1, stale=1
 
 CONFIRMED на staging 2026-12-24 — [0009](../worker/migrations/0009_notifications.sql) (ADR-025, ADR-027). Таблиці notifications і notification_settings описано в [API сповіщень](NOTIFICATIONS_API.md). Запрошення: invite_links (user_id PK, code UNIQUE з 22 символів; рядок означає ввімкнене посилання), invite_joins (joined_id PK, inviter_id, індекс за inviter_id; людина приходить за запрошенням один раз), invite_addresses (address_hash PK — HMAC адреси, sent_at, blocked_at — відмова без строку; пише [letters.js](../worker/src/auth/letters.js), 08.6). `notifications.mailed_at` і `notification_settings.unsubscribe_token` — для листів 08.5; міграцію 0009 не змінено. Посилання на users каскадні, проте користувач із прив'язкою чи історією гри не видаляється, тож число приєднаних не спадає ([API запрошень](INVITES_API.md#видалення)).
 
+CONFIRMED локально — [0010](../worker/migrations/0010_progress.sql) (ADR-028, ADR-029). Відкат — [0010_down](../worker/rollback/0010_down.sql), спершу Worker.
+
+Таблиця | Поля | Обмеження та індекси
+---|---|---
+game_progress | account_id PK, game_id T FK game_accounts CASCADE, rules=0, settled=0, full_at=0, battles=0, seen_battles=0, seen_records=0, seen_single=0, seen_mod? | UNIQUE(game_id), STRICT. З яких лічильників players пораховано тижні
+progress_weeks | game_id T FK game_progress CASCADE, week, battles, wins, damage, spotted, frags, def, survived, xp, best_damage?, best_frags?, best_spotted?, best_xp? | PK(game_id,week), WITHOUT ROWID, STRICT. best_* = значення × 2²⁴ + tank_id
+
+Обидві лише повторюють records, їх можна видалити й порахувати знову. Тригерів і нових полів у records та players немає. Міграція повертає рівень категорії achievements до private.
+
 Очищення auth_attempts з Phase 04 прибирає також використані email-спроби, а не лише прострочені, тож пошта в subject живе не довше строку дії посилання або до першого використання плюс наступного початку входу. PROPOSED — шифрувати subject ключем, виведеним із секрету в листі, щоб відкрита пошта взагалі не лежала в D1. Не реалізовано, бо пов’язано з ADR-009.
 
 Перші три таблиці — межа 02. Сесії та спроби потрібні у 03, журнал вводити до перших привілейованих дій. Не зберігати непідтверджені ідентичності в auth_identities. Для email namespace фіксований local, subject — адреса за єдиним правилом нормалізації без провайдерних скорочень. Google — канонічний перевірений issuer і sub, WG — регіон і канонічний десятковий account_id. Не використовувати нік або Google email як ключ. Унікальність охоплює й вимкнені записи до явного звільнення.

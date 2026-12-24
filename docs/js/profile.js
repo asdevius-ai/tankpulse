@@ -4,6 +4,7 @@ import {
   UNCONFIRMED, UNSENT, adoptSession, call, inviteWayBack, paintSocialIndicators, readOwn, refreshSocialSummary, returnToInvite, send,
   viewAccount,
 } from './auth.js?v=my1gsuyz';
+import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my1gsuyz';
 import { viewRatings } from './boards.js?v=my1gsuyz';
 import { readBattle } from './battledata.js?v=my1gsuyz';
 import { CONFIG } from './config.js?v=my1gsuyz';
@@ -22,14 +23,14 @@ const SECTIONS = [
   ['friends', 'Друзі', 'users'], ['ratings', 'Рейтинги', 'trophy'], ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'],
   ['security', 'Безпека', 'shield'],
 ];
-// The bell of the header leads to the notifications: a section without a tab.
-const SECTION_IDS = [...SECTIONS.map(([key]) => key), 'notifications'];
+// The bell of the header leads to the notifications, the card of «Огляд» to the rewards: sections without a tab.
+const SECTION_IDS = [...SECTIONS.map(([key]) => key), 'notifications', 'achievements'];
 // Sections about other people: no account in the address, and app.js refreshes them when the person returns.
 const SOCIAL = ['friends', 'ratings'];
 const PRIVACY = {
   profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],
   battles: ['Історія боїв', 'Кожен бій: точний час, танк, результат і всі показники, також до прив’язки акаунта. З боїв видно й статистику'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів і ваше місце в списках ваших друзів'],
-  achievements: ['Досягнення', 'Нагороди й рекорди'], leaderboard: ['Рейтинги', ''],
+  achievements: ['Нагороди', 'Рівень і ступені нагород. З них приблизно видно, скільки ви граєте'], leaderboard: ['Рейтинги', ''],
 };
 const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Усі' };
 const TRACKING = {
@@ -208,7 +209,7 @@ async function statistics(panel, game, state, section, signal) {
         <p class="muted small">Recent WN8 і показники поруч — з історії, яку записав TankPulse. «Весь час» — публічні дані Wargaming${CONFIG.WG_APP_ID ? `, як на сторінці <a href="#/overall/${id}">«Загальна статистика»</a>` : ''}.</p></div></section>`;
   }
   panel.innerHTML = `${overview ? `<div class="me-grid">${hero}<section class="me-panel"><div class="me-sec"><h2>Динаміка показників</h2><span data-range-box></span></div>
-      <div data-kpis aria-live="polite"></div></section></div>` : `<section class="me-panel"><div class="me-sec"><h2>Показники</h2><div class="me-filters"><span data-range-box></span>
+      <div data-kpis aria-live="polite"></div></section></div>${progressSlot(id)}` : `<section class="me-panel"><div class="me-sec"><h2>Показники</h2><div class="me-filters"><span data-range-box></span>
       <label class="me-field">Танк <select name="tank">${option('', 'Усі танки')}${base.tanks.map((t) => option(t.tank_id, state.veh[t.tank_id]?.n || `Танк #${t.tank_id}`)).join('')}</select></label></div></div>
       <div data-kpis aria-live="polite"></div></section>`}
     <section class="me-panel"><div class="me-sec"><h2>WN8 у часі</h2><span class="muted small" data-period-label></span></div>
@@ -287,6 +288,9 @@ async function statistics(panel, game, state, section, signal) {
   await Promise.all([load(), latest && api('battles', { game: id, limit: 8 }, signal).then(({ items }) => {
     latest.innerHTML = recentRows(items, state, id) || empty('list', 'Боїв немає', 'Записаних боїв ще немає.');
   }).catch(() => { latest.textContent = 'Не вдалося завантажити останні бої.'; })]);
+  // Read last and not awaited: it spends the same budget of reads, and nothing here may wait for it.
+  const slot = panel.querySelector('[data-progress]');
+  if (slot && !signal.aborted) void loadProgress(slot, id, signal);
 }
 
 // ---------------------------------------------------------------------- history
@@ -451,7 +455,7 @@ async function settings(panel, root, signal) {
       <div class="me-priv">${categories.map(({ category, allowed, level }) => `<div class="me-priv-row"><div><b>${esc((PRIVACY[category] || [category])[0])}</b>
         <small data-hint="${esc(category)}">${esc(hintOf(category))}</small></div>
         <div class="me-seg" role="radiogroup" data-of="${esc(category)}" aria-label="${esc((PRIVACY[category] || [category])[0])}">${levelsHtml(category, allowed, level)}</div></div>`).join('')}</div>
-      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: друзі бачать ці розділи на вашій сторінці. Статистика — це кількість боїв, WN8, вінрейт і середні показники основного акаунта за 7 днів, 30 днів та останні 100 боїв, бої до прив’язки теж враховано. З нею ви потрапляєте в рейтинг ваших друзів. В історії боїв друзі бачать підтверджені бої основного акаунта. Деталі боїв лишаються закритими. Зі списком друзів вас видно й у списках ваших друзів, які відкрили свої. У рейтингу всіх гравців вас видно лише після згоди в самому рейтингу. Якщо закрити статистику або прибрати ім’я, ви вийдете з нього, а повернутися можна лише з новою згодою. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний, а в рейтингу всіх гравців — усі, хто увійшов. <a href="#/me/friends">Хто може вас знайти</a></span></p>
+      <p class="me-note">${icon('lock')}<span>Рівень «Друзі» діє одразу: друзі бачать ці розділи на вашій сторінці. Статистика — це кількість боїв, WN8, вінрейт і середні показники основного акаунта за 7 днів, 30 днів та останні 100 боїв, бої до прив’язки теж враховано. З нею ви потрапляєте в рейтинг ваших друзів. В історії боїв друзі бачать підтверджені бої основного акаунта. Деталі боїв лишаються закритими. ${categories.find((c) => c.category === 'achievements')?.allowed.includes('friends') ? 'У нагородах друзі бачать лише рівень і ступені нагород основного акаунта, без XP, чисел, дат і найкращих боїв. ' : ''}Зі списком друзів вас видно й у списках ваших друзів, які відкрили свої. У рейтингу всіх гравців вас видно лише після згоди в самому рейтингу. Якщо закрити статистику або прибрати ім’я, ви вийдете з нього, а повернутися можна лише з новою згодою. Ім’я й аватар бачать ваші друзі, отримувачі ваших запитів і ті, хто може вас знайти, навіть якщо профіль приватний, а в рейтингу всіх гравців — усі, хто увійшов. <a href="#/me/friends">Хто може вас знайти</a></span></p>
       <div class="me-form-foot"><button class="btn gold" type="submit">Зберегти приватність</button><span class="me-status-line" role="status"></span></div></form></div>`;
   reveal(panel);
   panel.querySelectorAll('[data-count]').forEach((counter) => {
@@ -669,7 +673,7 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     root.ctx = { profile, games, game, section, switchable: !publicId && !['ratings', 'notifications'].includes(section) };
     root.innerHTML = `<header class="me-strip me-identity rise"></header>
       <div class="me-navigation rise" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
-    `<a href="${route(key, SOCIAL.includes(key) ? null : game?.account_id)}" ${key === section ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
+    `<a href="${route(key, SOCIAL.includes(key) ? null : game?.account_id)}" ${key === (section === 'achievements' ? 'overview' : section) ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
       <div class="me-content"></div>`;
     drawStrip(root);
     paintSocialIndicators(root);
@@ -693,7 +697,8 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
       panel.innerHTML = `<section class="me-panel">${empty('tank', 'Прив’яжіть WG-акаунт',
         'Профіль поки без гри: статистики й історії боїв немає. Прив’язка підтверджується входом через Wargaming (EU), після неї TankPulse починає збирати бої цього акаунта.',
         `<a class="btn gold" href="#/me/games">${icon('link')}Перейти до WG-акаунтів</a>`)}</section>`;
-    } else if (section === 'battles') await history(panel, game.account_id, state, signal);
+    } else if (section === 'achievements') await viewAchievements(panel, { game: game.account_id, veh: state.veh, signal, reveal });
+    else if (section === 'battles') await history(panel, game.account_id, state, signal);
     else await statistics(panel, game, state, section, signal);
     const invite = !signal.aborted && await inviteWayBack(section);
     if (invite && !signal.aborted) panel.insertAdjacentHTML('afterbegin', `<a class="link-b rt-back" href="#/invite/${invite}">${icon('back')}До запрошення</a>`);

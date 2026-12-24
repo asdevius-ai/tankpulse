@@ -3,9 +3,9 @@
 import { test, expect } from './fixtures.mjs';
 import { addRecord, apiGet, apiSend } from './support/helpers.mjs';
 
-const ROWS = { Профіль: true, 'Ігрові акаунти': true, Статистика: true, 'Історія боїв': true, 'Деталі боїв': false, Друзі: true, Досягнення: false, Рейтинги: false };
+const ROWS = { Профіль: true, 'Ігрові акаунти': true, Статистика: true, 'Історія боїв': true, 'Деталі боїв': false, Друзі: true, Нагороди: true, Рейтинги: false };
 
-test('the settings form opens five categories to a friend and closes them again', async ({ app, seed, open }) => {
+test('the settings form opens six categories to a friend and closes them again', async ({ app, seed, open }) => {
   const bob = await seed({ google: 'g-access-bob', games: [985] });
   const alice = await open(await seed({ google: 'g-access-alice' }));
   const stranger = await open(await seed({ google: 'g-access-stranger' }));
@@ -103,7 +103,7 @@ test('the settings form cannot join the rating of all players, only leave it', a
   // Everything the form can open is opened: the rating of all players is not among it.
   for (const group of await form.getByRole('radiogroup').all()) await group.getByRole('radio').last().check();
   await save('Зміни збережено.');
-  expect(sent.pop()).toEqual({ profile: 'friends', games: 'friends', stats: 'friends', battles: 'friends', friends: 'friends' });
+  expect(sent.pop()).toEqual({ profile: 'friends', games: 'friends', stats: 'friends', battles: 'friends', friends: 'friends', achievements: 'friends' });
   expect(await joined()).toBe(false);
 
   // Joined through the API: the form leaves it alone when another row is saved, and can end it.

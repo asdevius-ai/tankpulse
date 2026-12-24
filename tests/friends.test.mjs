@@ -155,11 +155,12 @@ test('the shape of both answers, and no account number, second name or inner id 
 });
 
 // The battles have routes of their own: tests/friend-history.test.mjs.
-test('each category opens its own field and nothing else, and the battles none', async () => {
+test('each category opens its own field and nothing else, the battles and badges none', async () => {
   const { t, alice, bob } = await world();
   const field = { stats: 'stats', friends: 'friends', profile: 'bio', games: 'games' };
-  assert.deepEqual(FRIEND_CATEGORIES.filter((c) => !field[c]), ['battles']);
-  for (let mask = 0; mask < 32; mask++) {
+  assert.deepEqual(FRIEND_CATEGORIES.filter((c) => !field[c]), ['battles', 'achievements']);
+  for (let mask = 0; mask < 64; mask++) {
+    if (mask === 32) t.env.DB = { ...t.env.DB }; // an isolate that starts anew: one person may read 120 times a minute
     const levels = Object.fromEntries(FRIEND_CATEGORIES.map((c, i) => [c, mask & (1 << i) ? 'friends' : 'private']));
     // Direct, because one person may change the levels 30 times in a quarter of an hour.
     for (const [c, level] of Object.entries(levels)) t.db.prepare('UPDATE user_privacy SET level = ? WHERE user_id = ? AND category = ?').run(level, bob.userId, c);
