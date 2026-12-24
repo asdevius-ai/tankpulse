@@ -165,6 +165,7 @@ test('each social route requires a session and writes authenticate before valida
     ['DELETE', 'friend-requests/' + unknown], ['GET', 'friends'], ['DELETE', 'friends/' + unknown],
     ['GET', 'blocks'], ['PUT', 'blocks/' + unknown], ['DELETE', 'blocks/' + unknown],
     ['GET', 'notifications'], ['POST', 'notifications/read'], ['GET', 'notifications/settings'], ['PATCH', 'notifications/settings'],
+    ['GET', 'invites'], ['POST', 'invites/link'], ['DELETE', 'invites/link'], ['POST', 'invites/open'],
   ];
   const hitsBefore = t.db.prepare('SELECT sum(hits) AS n FROM auth_limits').get().n;
   for (const [method, path] of routes) {

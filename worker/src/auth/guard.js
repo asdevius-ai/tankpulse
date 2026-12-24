@@ -26,6 +26,7 @@ export const LIMITS = {
   'social_lookup:ip': [100, 900],
   'social:user': [60, 900],
   'friend_code_rotate:user': [5, 3600],
+  'invite_link:user': [5, 3600],
   'block:user': [100, DAY], // stays open when the budget of rows is used up, and reads a thousand
   // Caps on everything that writes: the short windows above add up to a whole day of the D1 Free
   // quota for one account. What a person needs to take an account back does not count in

@@ -18,6 +18,7 @@ import { initialsOf, profileName, searchKey } from '../social-policy.js';
 import { FRIEND_CATEGORIES, hasName, statsOpen } from '../access.js';
 import { friendPage, friendsRating, globalRating } from './compare.js';
 import { BATTLE_ORDER, BATTLE_RESULTS, battleFilters, friendBattleTanks, friendBattles, intParam, seal, unseal } from './history.js';
+import { invitesHandler } from './invites.js';
 import { notificationsHandler } from './notifications.js';
 import { socialHandler } from './social.js';
 
@@ -416,7 +417,7 @@ export async function meRoute(req, env, url) {
     const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
     const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)(\/battles(?:\/tanks)?)?$/.exec(path);
     const social = friend ? { handler: FRIEND[friend[2] ?? ''], id: friend[1] }
-      : notificationsHandler(req.method, path) || socialHandler(req.method, path);
+      : notificationsHandler(req.method, path) || invitesHandler(req.method, path) || socialHandler(req.method, path);
     const handler = social?.handler || (routes && routes[path]);
     if (!handler && !detail) {
       const status = social?.status ?? (routes ? 404 : 405);

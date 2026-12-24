@@ -166,7 +166,7 @@ test('after a removal the next request follows the 30 days', async () => {
   assert.equal(await w.see(Ann), '');
 });
 
-// The invitation routes come in 08.3: here the join is recorded as they will record it.
+// Only the triggers are tested here: the join is inserted as the press by invitation records it.
 const joined = (w, who, inviter) => w.t.db.prepare('INSERT INTO invite_joins VALUES (?,?,?)').run(who.userId, inviter.userId, now());
 
 test('a request by invitation gives one notification instead of two', async () => {

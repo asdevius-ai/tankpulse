@@ -48,6 +48,26 @@ export const RELATION = `CASE WHEN u.id = ?1 THEN 'self'
 export const RELATION_JOINS = `LEFT JOIN user_blocks b ON b.blocker_id = ?1 AND b.blocked_id = u.id
   LEFT JOIN friendships f ON f.user_lo = min(?1, u.id) AND f.user_hi = max(?1, u.id)`;
 
+// Who can be found by a friend code or by an invitation link: one rule, so that both answer alike.
+// The query joins user_social_settings as settings and users as u.
+export const REACHABLE = `settings.discoverability <> 'hidden' AND u.status = 'active'`;
+
+export const NEW_PROFILE_DAYS = 14;
+const NEW_PROFILE = NEW_PROFILE_DAYS * 86400;
+
+// Whether ?1 counts as new to the inviter `host`: 'yes', 'game' (only a linked game is missing) or
+// 'no'. The game must never have belonged to another profile. Epochs name the owners since 0005;
+// player_state also covers a link removed before them, as it is older than this profile then.
+export const joinState = (host, at) => `(SELECT CASE
+    WHEN x.created_at <= ${at} - ${NEW_PROFILE} OR h.created_at >= x.created_at
+      OR EXISTS (SELECT 1 FROM invite_joins j WHERE j.joined_id = x.id) THEN 'no'
+    WHEN NOT EXISTS (SELECT 1 FROM game_accounts g WHERE g.user_id = x.id) THEN 'game'
+    WHEN EXISTS (SELECT 1 FROM game_accounts g JOIN player_state ps ON ps.account_id = g.tracked_account_id
+      WHERE g.user_id = x.id AND ps.protected_at >= x.created_at AND NOT EXISTS (SELECT 1 FROM game_ownership_epochs e
+        WHERE e.region = g.region AND e.account_id = g.account_id AND e.user_id <> x.id)) THEN 'yes'
+    ELSE 'no' END
+  FROM users x, users h WHERE x.id = ?1 AND h.id = ${host})`;
+
 async function lookup(req, env, s) {
   const { code } = await json(req, ['code']);
   const key = typeof code === 'string' ? code.replace(/[\s-]/gu, '') : '';
@@ -56,7 +76,7 @@ async function lookup(req, env, s) {
   const person = await env.DB.prepare(`SELECT ${CARD_FIELDS}, ${RELATION} AS relation
     FROM user_social_settings settings JOIN users u ON u.id = settings.user_id
     ${PROFILE_JOIN} ${RELATION_JOINS}
-    WHERE settings.friend_code = ?2 AND settings.discoverability <> 'hidden' AND u.status = 'active'`)
+    WHERE settings.friend_code = ?2 AND ${REACHABLE}`)
     .bind(s.userId, key.toUpperCase()).first();
   return person ? reply(200, { person: card(person) }) : reply(404, { error: 'not_found' });
 }
@@ -174,12 +194,34 @@ const ACCEPT = `UPDATE friendships SET status = 'accepted', accepted_at = ?3, up
   WHERE ${PAIR_KEY} AND status = 'pending' AND requested_by <> ?1
     AND (SELECT result FROM decision) = 'accept'`;
 
-async function sendRequest(req, env, s) {
-  const { to } = await json(req, ['to']);
-  const id = await otherId(env, s, to);
-  await limit(env, req, [['friend_request:user', s.userId], ['friend_request:ip'], ['daily:user', s.userId]]);
-  const context = `${PAIR_CONTEXT}, decision AS (
+// ?10 is the code of an invitation link, NULL for an ordinary request. What the ordinary decision says
+// of the person's own side stands. Then the link: whether it works does not depend on who asks, so a
+// wrong code answers the same for everybody and does not tell whether a request would go through.
+// A refusal of the other side stands before anything about newness, so that this shows nothing of it.
+// Only a request that would be made, or a consent given now, is checked and recorded as a join.
+// Both steps are MATERIALIZED: SQLite would otherwise count the friends again at every reference.
+const BY_INVITE = `decision AS MATERIALIZED (
     SELECT CASE
+      WHEN ?10 IS NULL OR ordinary.result NOT IN ('send', 'accept', 'request_unavailable') THEN ordinary.result
+      WHEN ordinary.discoverability = 'hidden' OR NOT EXISTS (SELECT 1 FROM invite_links l
+        WHERE l.code = ?10 AND l.user_id = ordinary.host) THEN 'invite_unavailable'
+      WHEN ordinary.result = 'request_unavailable' THEN ordinary.result
+      -- Also true for the statements after the insert of the join, which decide again.
+      WHEN EXISTS (SELECT 1 FROM invite_joins j WHERE j.joined_id = ?1 AND j.inviter_id = ordinary.host) THEN ordinary.result
+      ELSE CASE ${joinState('ordinary.host', '?3')} WHEN 'yes' THEN ordinary.result WHEN 'game' THEN 'game_required'
+        ELSE 'not_new' END
+      END AS result
+    FROM ordinary
+  )`;
+
+async function sendRequest(req, env, s) {
+  const input = await json(req, ['to', 'invite']);
+  const invite = input.invite === undefined ? null : input.invite;
+  if ('invite' in input && typeof invite !== 'string') fail('bad_request');
+  const id = await otherId(env, s, input.to);
+  await limit(env, req, [['friend_request:user', s.userId], ['friend_request:ip'], ['daily:user', s.userId]]);
+  const context = `${PAIR_CONTEXT}, ordinary AS MATERIALIZED (
+    SELECT target.id AS host, target.discoverability, CASE
       WHEN actor.display_name IS NULL THEN 'profile_name_required'
       WHEN pair.status = 'accepted' THEN 'friend'
       WHEN pair.status = 'pending' AND pair.requested_by = ?1 THEN 'outgoing'
@@ -193,12 +235,16 @@ async function sendRequest(req, env, s) {
         AND ${edgeCount('target.id', 'pending', 'incoming')} < input.incoming_max THEN 'send'
       ELSE 'request_unavailable' END AS result
     FROM input JOIN actor LEFT JOIN target LEFT JOIN pair
-  )`;
+  ), ${BY_INVITE}`;
   const result = await decisionBatch(env, req, s, {
-    context, args: pairArgs(s, id),
+    context, args: [...pairArgs(s, id), invite],
     action: `CASE WHEN result = 'accept' THEN 'friend_accept' ELSE 'friend_request' END`,
     auditWhen: `result IN ('send', 'accept', 'request_unavailable')`,
-    writes: [`INSERT INTO friendships(user_lo,user_hi,status,requested_by,created_at,updated_at,accepted_at)
+    // The join goes first: the trigger of the request looks for it to choose the kind of notification.
+    writes: [`INSERT INTO invite_joins(joined_id, inviter_id, created_at)
+      SELECT ?1, target.id, ?3 FROM target JOIN decision WHERE ?10 IS NOT NULL AND result IN ('send', 'accept')
+      ON CONFLICT(joined_id) DO NOTHING`,
+    `INSERT INTO friendships(user_lo,user_hi,status,requested_by,created_at,updated_at,accepted_at)
       SELECT lo, hi, CASE WHEN result = 'accept' THEN 'accepted' ELSE 'pending' END,
         CASE WHEN result = 'accept' THEN target.id ELSE ?1 END, ?3, ?3,
         CASE WHEN result = 'accept' THEN ?3 END
@@ -212,7 +258,7 @@ async function sendRequest(req, env, s) {
   if (result === 'accept' || result === 'friend') return reply(200, { relation: 'friend' });
   if (result === 'outgoing') return reply(200, { relation: result });
   if (!result) fail('login_required', 401);
-  fail(result, 409);
+  fail(result, result === 'invite_unavailable' ? 404 : 409);
 }
 
 const PENDING_ACTIONS = {

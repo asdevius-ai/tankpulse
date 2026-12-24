@@ -96,7 +96,7 @@ PATCH: `{"discoverability"?: "hidden"|"code"|"search", "request_policy"?: "every
 
 ### 7. POST /friend-requests
 
-Тіло `{"to":"<public_id>"}`, інші ключі — `400`. `to` = власний `public_id` — `400 bad_request`.
+Тіло `{"to":"<public_id>"}` і, з 08.3, необов'язковий `invite` (код посилання-запрошення, рядок), інші ключі — `400`. `to` = власний `public_id` — `400 bad_request`. З `invite` додаються `404 invite_unavailable`, а коли звичайний запит пройшов би — `409 not_new` і `409 game_required`; порядок — в [API запрошень](INVITES_API.md#запит-за-запрошенням).
 
 Порядок перевірок (N7, N8; кожен наступний крок виконується, лише якщо попередні пройдені):
 
@@ -109,7 +109,7 @@ PATCH: `{"discoverability"?: "hidden"|"code"|"search", "request_policy"?: "every
 3. Стан цілі — одна умова придатності. Якщо не виконується що завгодно з наведеного — `409 request_unavailable`, без жодної деталізації: ціль не існує, неактивна, `hidden`, `request_policy = nobody`, заблокувала відправника чи заблокована ним, у відправника діє охолодження після відхилення (`declined`, `retry_after` не минув), у цілі 100 вхідних. Ліміт друзів цілі перевірки не викликає.
 4. Успіх: `201 {"relation":"outgoing"}`. Якщо є рядок `declined` із закінченим охолодженням або рядок `declined`, де ініціатором був одержувач, рядок стає `pending` від відправника, також `201`.
 
-Помилки: 400, 401, 403, 409 (`profile_name_required`, `friend_limit`, `outgoing_limit`, `request_unavailable`), 429, 503.
+Помилки: 400, 401, 403, 404 (`invite_unavailable`), 409 (`profile_name_required`, `friend_limit`, `outgoing_limit`, `request_unavailable`, `not_new`, `game_required`), 429, 503.
 
 ### 8. GET /friend-requests?direction=incoming|outgoing
 
@@ -172,6 +172,8 @@ PATCH: `{"discoverability"?: "hidden"|"code"|"search", "request_policy"?: "every
 | `friend_limit` | 409 | 7, 9 — користувач, який сам має 200 друзів | власний стан; ліміт контрагента ніколи не дає цього коду |
 | `block_limit` | 409 | 15 — користувач із 200 блокувань | власний стан |
 | `request_unavailable` | 409 | 7 (будь-яка причина стану цілі), 9 (автоприйняття чи accept, коли в ініціатора 200 друзів) | один код на 10 причин (див. N1–N5), одна умова придатності |
+| `invite_unavailable` | 404 | 7 з `invite`, [відкриття запрошення](INVITES_API.md#відкриття) | одне тіло для всіх причин, умова та сама, що в 5 |
+| `not_new`, `game_required` | 409 | 7 з `invite` | лише коли звичайний запит пройшов би; говорять про власний профіль і його вік проти профілю запрошувача |
 | `not_pending` | 409 | 9, 10, 11 | поточне `relation` лише значення, яке користувач бачить у власних списках; відхилення, блок, деактивація, відсутність дають `none` |
 | `rate_limited` | 429 | усі, що мають лічильник | залежить лише від кількості викликів самого відправника й IP |
 | `unavailable` | 503 | внутрішня помилка, `AUTH_SECRET` | без подробиць |
