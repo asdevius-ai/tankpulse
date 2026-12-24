@@ -175,3 +175,61 @@ export async function viewAchievements(panel, { game, veh, signal, reveal }) {
   });
   await load(false);
 }
+
+// ------------------------------------------------------------------ the tab of a friend
+
+const friendHtml = ({ level, badges }) => {
+  const tiers = new Map(badges.map(({ code, tier }) => [code, tier]));
+  return `<section class="me-panel me-hero">${levelRing(level, null)}<div class="me-hero-txt"><h2>Рівень друга</h2>
+      <p class="muted small">Друзі бачать лише рівень і ступені нагород основного акаунта</p></div></section>
+    <section class="me-panel"><div class="me-sec"><h2>Нагороди</h2></div>${badges.length ? `<ul class="rows">${BADGES.filter(([code]) => tiers.has(code)).map(([code, steps]) => {
+    const [name, , glyph] = BADGE_LOOK[code];
+    const tier = tiers.get(code);
+    return `<li data-badge="${code}"><span class="r-ico wg">${icon(glyph)}</span><div class="me-who"><b>${esc(name)} ${tierRoman(tier)}</b>
+      <p class="muted small">Ступінь ${tier} із ${steps.length}</p></div><span class="moe" aria-hidden="true">${steps.map((_, i) => `<i class="${i < tier ? 'on' : ''}"></i>`).join('')}</span></li>`;
+  }).join('')}</ul>` : emptyHtml('medal', 'Ступенів ще немає', 'Вони з’являться, коли друг їх отримає')}</section>`;
+};
+// Closed or empty: the server does not say which, and neither does the page.
+const FRIEND_NOTHING = only(emptyHtml('medal', 'Нагород для показу немає', 'Друг ще не відкрив їх або поки не має записаних боїв'));
+
+// Reads when the tab is opened and when the person returns to the page, like friendHistory().
+export function friendRewards(panel, { path, api, live, gone }) {
+  let shown = null;
+  let request = 0;
+  let ended = false;
+  // `quiet` stops all motion of the box; the skeleton keeps its fade, it only does not enter.
+  function draw(html, quiet, enter = !quiet) {
+    if (shown === html) return;
+    const held = panel.contains(document.activeElement);
+    shown = html;
+    panel.classList.toggle('rt-still', quiet);
+    panel.innerHTML = html;
+    if (enter) panel.querySelectorAll('.me-panel').forEach((box, i) => play(box, appear, 280, i * 55));
+    if (held) document.querySelector('#friend-heading')?.focus({ preventScroll: true });
+  }
+  async function load(quiet) {
+    const id = ++request;
+    const current = () => id === request && !ended && live();
+    if (!quiet) draw(only(loading('Завантажуємо нагороди…')), false, false);
+    try {
+      const { achievements } = await api(path);
+      if (current()) draw(achievements ? friendHtml(achievements) : FRIEND_NOTHING, quiet);
+    } catch (error) {
+      if (!current() || error.message === 'login_required') return;
+      if (error.message === 'not_found') return gone();
+      // What the friend may have closed meanwhile does not stay on the page.
+      draw(only(failure(error.message === 'rate_limited' ? tooMany.join(' ') : 'Не вдалося завантажити нагороди. Спробуйте ще раз.', 'rewards')), quiet);
+    }
+  }
+  const onClick = (event) => { if (event.target.closest('[data-friends-retry="rewards"]')) void load(false); };
+  panel.addEventListener('click', onClick);
+  void load(false);
+  return {
+    refresh: () => load(true),
+    end() {
+      ended = true;
+      panel.removeEventListener('click', onClick);
+      panel.replaceChildren();
+    },
+  };
+}

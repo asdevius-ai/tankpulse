@@ -25,7 +25,7 @@ async function person(app, seed, name, { battles = [], open: categories = [], ga
   setLevels(app, user, 'friends', ...categories);
   return { ...user, games: ids };
 }
-const ALL = ['profile', 'games', 'stats', 'battles', 'friends'];
+const ALL = ['profile', 'games', 'stats', 'battles', 'friends', 'achievements'];
 
 async function pair(app, seed, { mine = {}, theirs = {} } = {}) {
   const aster = await person(app, seed, 'Aster', { battles: [{ battles: 60, damage: 1500, wins: 33 }], ...mine });
@@ -122,7 +122,7 @@ test('closed and empty look the same and the page says neither', async ({ app, s
     const texts = [];
     await page.goto(url(user));
     await expect(heading(page)).toHaveText('Birch');
-    for (const name of ['Статистика', 'Порівняння', 'Історія боїв', 'Друзі']) {
+    for (const name of ['Статистика', 'Порівняння', 'Історія боїв', 'Друзі', 'Нагороди']) {
       await tab(page, name).click();
       await expect(view(page).locator('.me-empty')).toHaveCount(1);
       texts.push(await view(page).innerText());
@@ -134,6 +134,7 @@ test('closed and empty look the same and the page says neither', async ({ app, s
   expect(seen[0][1]).toContain(NOTHING);
   expect(seen[0][2]).toContain('Боїв для показу немає');
   expect(seen[0][3]).toContain('Поки нікого показати');
+  expect(seen[0][4]).toContain('Нагород для показу немає');
   expect(seen[0].join()).not.toMatch(/hidden bio|закри/);
 });
 
@@ -442,7 +443,7 @@ test('the tabs work from the keyboard and tell what is open', async ({ app, seed
   const { page } = await open(aster);
   await page.goto(url(birch));
   await tab(page, 'Статистика').focus();
-  for (const [key, name] of [['ArrowRight', 'Порівняння'], ['ArrowRight', 'Історія боїв'], ['End', 'Друзі'], ['ArrowRight', 'Статистика'], ['ArrowLeft', 'Друзі'], ['Home', 'Статистика']]) {
+  for (const [key, name] of [['ArrowRight', 'Порівняння'], ['ArrowRight', 'Історія боїв'], ['ArrowRight', 'Друзі'], ['End', 'Нагороди'], ['ArrowRight', 'Статистика'], ['ArrowLeft', 'Нагороди'], ['Home', 'Статистика']]) {
     await page.keyboard.press(key);
     await expect(tab(page, name)).toBeFocused();
     await expect(tab(page, name)).toHaveAttribute('aria-selected', 'true');
@@ -466,9 +467,10 @@ for (const width of [1440, 390, 320]) {
     const { page } = await open(aster);
     await page.setViewportSize({ width, height: 800 });
     await page.goto(url(birch));
-    for (const name of ['Статистика', 'Порівняння', 'Історія боїв', 'Друзі']) {
+    for (const name of ['Статистика', 'Порівняння', 'Історія боїв', 'Друзі', 'Нагороди']) {
       await tab(page, name).click();
       if (name === 'Історія боїв') await expect(view(page).locator('.me-battle')).toHaveCount(1);
+      if (name === 'Нагороди') await expect(view(page).locator('[data-badge]')).not.toHaveCount(0);
       await still(page);
       expect(await fits(page), name).toBe(true);
       for (const target of await view(page).locator('a:not(.me-note a), button:visible, summary').all()) {
@@ -492,6 +494,8 @@ test('reduced motion: nothing moves', async ({ app, seed, open }) => {
   await page.goto(url(birch));
   for (const name of ['Порівняння', 'Історія боїв']) await tab(page, name).click();
   await expect(view(page).locator('.me-battle')).toHaveCount(1);
+  await tab(page, 'Нагороди').click();
+  await expect(view(page).locator('[data-badge]')).not.toHaveCount(0);
   for (const name of ['Друзі', 'Статистика']) await tab(page, name).click();
   await expect(view(page).locator('.me-kpi').first()).toContainText('80');
   expect((await page.evaluate(() => window.takeMotion())).filter(({ frames }) => typeof frames !== 'string')).toEqual([]);
