@@ -32,6 +32,17 @@ test('signing out ends only the current session', async ({ app, seed, open }) =>
   expect((await me(b.page)).status).toBe(200);
 });
 
+test('after a sign-out nobody looks signed in, even when the session cannot be checked', async ({ app, seed, open }) => {
+  const { page } = await open(await seed({ google: 'g-owner' }));
+  await page.goto('/#/account');
+  await expect(page.locator('#auth-link')).toContainText('Акаунт');
+  await page.getByRole('button', { name: 'Вийти', exact: true }).waitFor();
+  await page.route('**/api/auth/session', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+  await page.getByRole('button', { name: 'Вийти', exact: true }).click();
+  await expect(page.locator('#auth-link')).toHaveText('Увійти');
+  await expect(page.locator('#bell')).toHaveCount(0);
+});
+
 test('signing out everywhere ends every session', async ({ app, seed, open }) => {
   const user = await seed({ google: 'g-owner' });
   const a = await open(user);

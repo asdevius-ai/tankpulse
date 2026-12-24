@@ -1,15 +1,15 @@
-import { CONFIG } from './config.js?v=my1fuz40';
-import { rollingWn8, summarize } from './wn8.js?v=my1fuz40';
+import { CONFIG } from './config.js?v=my1gsuyz';
+import { rollingWn8, summarize } from './wn8.js?v=my1gsuyz';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my1fuz40';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my1fuz40';
-import { viewBattle } from './battle.js?v=my1fuz40';
-import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my1fuz40';
-import { viewProfile } from './profile.js?v=my1fuz40';
-import { viewInvite } from './invite.js?v=my1fuz40';
-import { viewUnsubscribe } from './unsubscribe.js?v=my1fuz40';
+} from './ui.js?v=my1gsuyz';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my1gsuyz';
+import { viewBattle } from './battle.js?v=my1gsuyz';
+import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my1gsuyz';
+import { viewProfile } from './profile.js?v=my1gsuyz';
+import { viewInvite } from './invite.js?v=my1gsuyz';
+import { viewUnsubscribe } from './unsubscribe.js?v=my1gsuyz';
 
 const app = document.getElementById('app');
 const state = {

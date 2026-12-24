@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my1fuz40';
-import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my1fuz40';
+import { CONFIG } from './config.js?v=my1gsuyz';
+import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my1gsuyz';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -308,13 +308,14 @@ export async function returnToInvite(back, live = () => true) {
   return true;
 }
 
-async function refreshState() {
+// `keep`: also a check without an answer leaves the state as it is. Never after a sign-out.
+async function refreshState({ keep = false } = {}) {
   let token = null;
   try {
     token = (await call('/api/auth/session')).csrf;
   } catch (error) {
-    // A check refused or without an answer says nothing about the session. Otherwise show the signed-out state.
-    if (['rate_limited', 'unavailable'].includes(error.message) && signedIn) return;
+    // A refused check says nothing about the session. Otherwise (signed out, unreachable) show the signed-out state.
+    if (signedIn && (error.message === 'rate_limited' || (keep && error.message === 'unavailable'))) return;
   }
   adoptSession(token);
   void refreshSocialSummary();
@@ -849,7 +850,7 @@ export async function viewAuthRoute(app, section, arg) {
   if (arg && (section === 'verify' || section === 'reset')) return viewToken(app, arg, section === 'reset');
   if (section === 'register' || section === 'forgot') return viewEmailStart(app, section);
   if (section === 'result') {
-    await refreshState();
+    await refreshState({ keep: true });
     if (['registered', 'signed_in', 'linked', 'password_reset'].includes(arg)) accountChanges.postMessage(null);
     let pending = null;
     try {

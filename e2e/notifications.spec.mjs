@@ -684,6 +684,29 @@ test('the card alone fails when its settings cannot be read', async ({ app, seed
   await expect(choice(a.page, 'Запити в друзі').getByLabel('На сайті')).toBeFocused();
 });
 
+test('a second try to read the card does not show the choices of somebody else', async ({ app, seed, open }) => {
+  const a = await person(app, seed, open, 'Aster', '/#/me/overview');
+  await a.page.route('**/api/me/notifications/settings', refuse);
+  await a.page.goto('/#/me/settings');
+  await expect(card(a.page).getByRole('alert')).toBeVisible();
+  await a.page.unroute('**/api/me/notifications/settings');
+  const other = await seed({ google: 'g-notices-other', games: [879] });
+  setProfile(app, other, { name: 'Birch' });
+  await a.page.context().addCookies([cookieFor(app, other)]);
+  // Drawn anew for the new person, never the card alone under the old name.
+  await a.page.evaluate(() => {
+    window.mixed = false;
+    new MutationObserver(() => {
+      const view = document.querySelector('.me-view');
+      if (view?.textContent.includes('Aster') && view.querySelector('[data-notices] input')) window.mixed = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await card(a.page).getByRole('button', { name: 'Спробувати ще раз' }).click();
+  await expect(a.page.locator('.me-view')).toContainText('Birch');
+  await expect(choice(a.page, 'Запити в друзі').getByLabel('На сайті')).toBeChecked();
+  expect(await a.page.evaluate(() => window.mixed)).toBe(false);
+});
+
 // --------------------------------------------------- answers that never came
 
 test('a lost block whose row has gone for another reason keeps the problem, a done one is said', async ({ app, seed, open }) => {

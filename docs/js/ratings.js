@@ -2,9 +2,9 @@
 // all players (players.js) and the page of a friend. The API gives the numbers of everybody the viewer
 // may see now, places and order are made here (ranking.js). Nothing of others is stored: the answer
 // lives in this closure and goes with the board.
-import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my1fuz40';
-import { MINIMUM, SORTS, WINDOWS, ranked, reader } from './ranking.js?v=my1fuz40';
-import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my1fuz40';
+import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my1gsuyz';
+import { MINIMUM, SORTS, WINDOWS, ranked, reader } from './ranking.js?v=my1gsuyz';
+import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my1gsuyz';
 
 const COLUMNS = [['wn8', 'WN8'], ['winrate', 'Вінрейт'], ['damage', 'Шкода'], ['battles', 'Бої']];
 const toFriends = '<a class="btn" href="#/me/friends">Перейти до друзів</a>';
