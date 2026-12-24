@@ -51,7 +51,7 @@ Phase 06 відкриває лише граф друзів (запити, дру
 
 | № | Метод і шлях | Призначення | Лічильник D1 |
 |---|---|---|---|
-| 1 | GET `/social/summary` | Лічильники індикатора | — |
+| 1 | GET `/social/summary` | Лічильники індикатора (з 08.1 — в [notifications.js](../worker/src/auth/notifications.js)) | — |
 | 2 | GET `/social/settings` | Налаштування й власний код | — |
 | 3 | PATCH `/social/settings` | Доступність і політика запитів | `social:user` |
 | 4 | POST `/social/friend-code/rotate` | Новий код | `friend_code_rotate:user` |
@@ -72,7 +72,7 @@ Phase 06 відкриває лише граф друзів (запити, дру
 
 ### 1. GET /social/summary
 
-`200 {"incoming":N,"outgoing":N,"friends":N}`. `incoming` — `pending`, де сеансовий користувач одержувач; `outgoing` — `pending`, де він відправник; `friends` — `accepted`; усі лише з активним контрагентом. Рядки `declined` не рахуються ніколи. Помилки: 401, 429, 503.
+`200 {"incoming":N,"outgoing":N,"friends":N,"unread":N,"waiting":N}`; `unread` і `waiting` додано в Phase 08.1, їх зміст — [API сповіщень](NOTIFICATIONS_API.md#лічильники). `incoming` — `pending`, де сеансовий користувач одержувач; `outgoing` — `pending`, де він відправник; `friends` — `accepted`; усі лише з активним контрагентом. Рядки `declined` не рахуються ніколи. Помилки: 401, 429, 503.
 
 ### 2. GET /social/settings · 3. PATCH /social/settings
 

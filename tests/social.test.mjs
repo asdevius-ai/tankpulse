@@ -164,6 +164,7 @@ test('each social route requires a session and writes authenticate before valida
     ['POST', 'friend-requests/' + unknown + '/accept'], ['POST', 'friend-requests/' + unknown + '/decline'],
     ['DELETE', 'friend-requests/' + unknown], ['GET', 'friends'], ['DELETE', 'friends/' + unknown],
     ['GET', 'blocks'], ['PUT', 'blocks/' + unknown], ['DELETE', 'blocks/' + unknown],
+    ['GET', 'notifications'], ['POST', 'notifications/read'], ['GET', 'notifications/settings'], ['PATCH', 'notifications/settings'],
   ];
   const hitsBefore = t.db.prepare('SELECT sum(hits) AS n FROM auth_limits').get().n;
   for (const [method, path] of routes) {
@@ -202,11 +203,11 @@ test('directed requests, timestamps, accept, cancel, removal and mutual requests
   const a = await seed(t, 'Alice');
   const b = await seed(t, 'Bob');
   const c = await seed(t, 'Carol');
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 0, friends: 0 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 0, friends: 0, unread: 0, waiting: 0 });
   expect(await send(t, a, b), 201, { relation: 'outgoing' });
   expect(await send(t, a, b), 200, { relation: 'outgoing' });
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 1, friends: 0 });
-  expect(await read(t, b, 'social/summary'), 200, { incoming: 1, outgoing: 0, friends: 0 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 1, friends: 0, unread: 0, waiting: 0 });
+  expect(await read(t, b, 'social/summary'), 200, { incoming: 1, outgoing: 0, friends: 0, unread: 1, waiting: 0 });
   expect(await read(t, c, 'friend-requests?direction=incoming'), 200, { requests: [] });
   const incoming = await read(t, b, 'friend-requests?direction=incoming');
   const requestedAt = incoming.json.requests[0].requested_at;
@@ -226,7 +227,7 @@ test('directed requests, timestamps, accept, cancel, removal and mutual requests
   assert.ok(since >= requestedAt);
   expect(friends, 200, { friends: [{ person: card(b, 'Bob', 'BO', 'friend'), since }] });
   expect(await read(t, b, 'friends'), 200, { friends: [{ person: card(a, 'Alice', 'AL', 'friend'), since }] });
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 0, friends: 1 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 0, friends: 1, unread: 1, waiting: 0 });
   expect(await remove(t, b, 'friends/' + a.publicId), 204, null);
   expect(await remove(t, b, 'friends/' + a.publicId), 204, null);
   expect(await remove(t, b, 'friends/' + unknown), 204, null);
@@ -264,7 +265,7 @@ test('decline, block, deactivation and other refusal causes have the same sender
   ];
   const declined = await senderView();
   expect(declined[0], 200, { requests: [] });
-  expect(declined[1], 200, { incoming: 0, outgoing: 0, friends: 0 });
+  expect(declined[1], 200, { incoming: 0, outgoing: 0, friends: 0, unread: 0, waiting: 0 });
   expect(declined[2], 409, unavailable);
   for (const response of declined.slice(3)) expect(response, 409, notPending);
   const cardBeforeBlock = await lookup(t, a, code);
@@ -336,23 +337,23 @@ test('outgoing, incoming and block caps only count active counterparts', async (
   const b = await seed(t, 'Bob');
   const outgoing = Array.from({ length: 30 }, () => fixtureUser(t));
   for (const target of outgoing) insertFriendship(t, a, target);
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 30, friends: 0 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 30, friends: 0, unread: 0, waiting: 0 });
   assert.equal((await read(t, a, 'friend-requests?direction=outgoing')).json.requests.length, 30);
   expect(await send(t, a, b), 409, { error: 'outgoing_limit' });
   expect(await send(t, a, { publicId: unknown }), 409, { error: 'outgoing_limit' });
   expect(await send(t, a, outgoing[0]), 200, { relation: 'outgoing' });
   suspend(t, outgoing[0]);
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 29, friends: 0 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 29, friends: 0, unread: 0, waiting: 0 });
   assert.equal((await read(t, a, 'friend-requests?direction=outgoing')).json.requests.length, 29);
 
   const incoming = Array.from({ length: 100 }, () => fixtureUser(t));
   for (const source of incoming) insertFriendship(t, source, b);
-  expect(await read(t, b, 'social/summary'), 200, { incoming: 100, outgoing: 0, friends: 0 });
+  expect(await read(t, b, 'social/summary'), 200, { incoming: 100, outgoing: 0, friends: 0, unread: 0, waiting: 100 });
   assert.equal((await read(t, b, 'friend-requests?direction=incoming')).json.requests.length, 100);
   assert.deepEqual(await send(t, a, b), await send(t, a, { publicId: unknown }));
   suspend(t, incoming[0]);
   expect(await send(t, a, b), 201, { relation: 'outgoing' });
-  expect(await read(t, b, 'social/summary'), 200, { incoming: 100, outgoing: 0, friends: 0 });
+  expect(await read(t, b, 'social/summary'), 200, { incoming: 100, outgoing: 0, friends: 0, unread: 1, waiting: 99 });
   const blockTargets = Array.from({ length: 200 }, () => fixtureUser(t));
   const insertBlock = t.db.prepare('INSERT INTO user_blocks (blocker_id,blocked_id,created_at) VALUES (?, ?, 1)');
   for (const target of blockTargets) insertBlock.run(b.userId, target.userId);
@@ -361,7 +362,7 @@ test('outgoing, incoming and block caps only count active counterparts', async (
   expect(await put(t, b, 'blocks/' + a.publicId), 409, { error: 'block_limit' });
   suspend(t, blockTargets[0]);
   expect(await put(t, b, 'blocks/' + a.publicId), 200, { relation: 'blocked' });
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 29, friends: 0 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 29, friends: 0, unread: 0, waiting: 0 });
 });
 
 test('own friend cap is explicit, initiator friend cap shares the general refusal', async () => {
@@ -373,7 +374,7 @@ test('own friend cap is explicit, initiator friend cap shares the general refusa
   expect(await send(t, c, a), 201, { relation: 'outgoing' });
   const friends = Array.from({ length: 200 }, () => fixtureUser(t));
   for (const friend of friends) insertFriendship(t, a, friend, 'accepted');
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 1, outgoing: 1, friends: 200 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 1, outgoing: 1, friends: 200, unread: 1, waiting: 0 });
   assert.equal((await read(t, a, 'friends')).json.friends.length, 200);
   expect(await action(t, a, c, 'accept'), 409, { error: 'friend_limit' });
   expect(await send(t, a, c), 409, { error: 'friend_limit' });
@@ -433,7 +434,7 @@ test('if the success audit fails the friend request is rolled back with it', asy
   t.db.exec("CREATE TRIGGER test_audit_failure BEFORE INSERT ON audit_logs WHEN NEW.action = 'friend_request' AND NEW.outcome = 'ok' BEGIN SELECT RAISE(ABORT, 'test audit failure'); END");
   expect(await send(t, a, b), 503, { error: 'unavailable' });
   assert.equal(t.db.prepare('SELECT count(*) AS n FROM friendships').get().n, 0);
-  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 0, friends: 0 });
+  expect(await read(t, a, 'social/summary'), 200, { incoming: 0, outgoing: 0, friends: 0, unread: 0, waiting: 0 });
   t.db.exec('DROP TRIGGER test_audit_failure');
   expect(await send(t, a, b), 201, { relation: 'outgoing' });
 });

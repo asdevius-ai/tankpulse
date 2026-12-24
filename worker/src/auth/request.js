@@ -17,8 +17,8 @@ export async function session(req, env, { csrf = true, recent = false, capped = 
   return s;
 }
 
-export async function body(req) {
-  const value = await readJson(req);
+export async function body(req, max) {
+  const value = await readJson(req, max);
   if (!value) throw new AuthError('bad_request');
   return value;
 }

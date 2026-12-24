@@ -175,7 +175,8 @@ try {
   await measure('GET me/battles, first page', null, () => send(main, 'GET', `${me}battles?game=${GAME}`));
   await measure('GET me/battles, by damage', null, () => send(main, 'GET', `${me}battles?game=${GAME}&sort=damage`));
   await measure('GET me/battles/tanks', null, () => send(main, 'GET', `${me}battles/tanks?game=${GAME}`));
-  for (const p of ['social/summary', 'social/settings', 'friends', 'blocks', 'friend-requests?direction=incoming']) await measure('GET me/' + p, null, () => send(main, 'GET', me + p));
+  for (const p of ['social/summary', 'social/settings', 'friends', 'blocks', 'friend-requests?direction=incoming',
+    'notifications', 'notifications/settings']) await measure('GET me/' + p, null, () => send(main, 'GET', me + p));
   await measure('GET api/players (public)', null, () => send(null, 'GET', '/api/players'));
   await measure('GET api/aggregate, last 100 (public)', null, () => send(null, 'GET', '/api/aggregate?n=100'));
   await measure('GET api/aggregate, whole history (public)', null, () => send(null, 'GET', '/api/aggregate?from=0'));
@@ -199,6 +200,10 @@ try {
 
   await measure('POST sessions/revoke, unknown id', null, () => send(main, 'POST', '/api/auth/sessions/revoke', { id: 'none' }), { ok: [404] });
   await measure('PATCH me/privacy', quarter(30), () => send(other, 'PATCH', me + 'privacy', { stats: 'friends' }), { tries: 40 });
+  // A person of its own: this route shares the counter of the social settings below.
+  const reader = await signedIn();
+  await measure('POST notifications/read, nothing to mark', null, () => send(reader, 'POST', me + 'notifications/read', { items: [] }));
+  await measure('PATCH notifications/settings', quarter(60), (i) => send(reader, 'PATCH', me + 'notifications/settings', { joined: i % 2 ? 'site' : 'off' }), { tries: 70 });
   await measure('PATCH social/settings', quarter(60), () => send(other, 'PATCH', me + 'social/settings', { request_policy: 'everyone' }), { tries: 70 });
   const code = (await raw.prepare('SELECT friend_code FROM user_social_settings WHERE user_id=?').bind(main.userId).first('friend_code'));
   await measure('POST people/lookup', quarter(30), () => send(other, 'POST', me + 'people/lookup', { code }, '198.51.100.11'), { tries: 40 });

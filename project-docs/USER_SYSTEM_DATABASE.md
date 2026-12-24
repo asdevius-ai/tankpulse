@@ -90,7 +90,19 @@ erDiagram
 
 ### Майбутні модулі та відкриті питання
 
-Профіль 1:1 за user_id. За [ADR-018](../DECISIONS.md#adr-018) одна таблиця `friendships` зберігає пару і стан `pending`, `accepted` або `declined`. `user_blocks` зберігає напрямлений блок, `user_social_settings` — налаштування пошуку, політику запитів та код. Схему [0007](../worker/migrations/0007_social.sql) перевірено локально. Для сповіщень заплановано індекс `(recipient_id, read_at, created_at, id)`, для нагород і платежів — унікальний ключ джерела події. Деталі у [специфікації](USER_SYSTEM_ARCHITECTURE.md).
+Профіль 1:1 за user_id. За [ADR-018](../DECISIONS.md#adr-018) одна таблиця `friendships` зберігає пару і стан `pending`, `accepted` або `declined`. `user_blocks` зберігає напрямлений блок, `user_social_settings` — налаштування пошуку, політику запитів та код. Схему [0007](../worker/migrations/0007_social.sql) перевірено локально. Сповіщення — таблиці [0009](../worker/migrations/0009_notifications.sql) нижче, для нагород і платежів — унікальний ключ джерела події. Деталі у [специфікації](USER_SYSTEM_ARCHITECTURE.md).
+
+CONFIRMED локально — [0009](../worker/migrations/0009_notifications.sql) (ADR-025, Phase 08.1). Відкат — [0009_down](../worker/rollback/0009_down.sql), спершу Worker. Таблиці `invite_*` поки не читає й не пише жоден код.
+
+Таблиця | Поля | Обмеження та індекси
+---|---|---
+notifications | user_id FK, kind T, actor_id FK, raised_at, read_at?, mailed_at? | PK (user_id,kind,actor_id), WITHOUT ROWID, user_id ≠ actor_id. Лише id та час
+notification_settings | user_id PK FK, requests, accepted, joined (off, site, mail), unsubscribe_token UNIQUE, updated_at | Без рядка — усе site
+invite_links | user_id PK FK, code UNIQUE (22 символи), created_at | Рядок означає, що посилання ввімкнене
+invite_joins | joined_id PK FK, inviter_id FK, created_at | Індекс за inviter_id
+invite_addresses | address_hash PK (64), sent_at?, blocked_at? | Хоча б один із часів, частковий індекс за sent_at
+
+Тригери `notify_request_insert`, `notify_request_update`, `notify_answer` на `friendships` пишуть сповіщення в транзакції події, `notification_bounds` тримає 100 рядків за 90 днів, `notification_mail_off` прибирає згоду на листи разом з останньою поштою.
 
 ## EU та сумісність із players
 

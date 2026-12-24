@@ -18,6 +18,7 @@ import { initialsOf, profileName, searchKey } from '../social-policy.js';
 import { FRIEND_CATEGORIES, hasName, statsOpen } from '../access.js';
 import { friendPage, friendsRating, globalRating } from './compare.js';
 import { BATTLE_ORDER, BATTLE_RESULTS, battleFilters, friendBattleTanks, friendBattles, intParam, seal, unseal } from './history.js';
+import { notificationsHandler } from './notifications.js';
 import { socialHandler } from './social.js';
 
 export const isMePath = (path) => path === '/api/me' || path.startsWith('/api/me/');
@@ -400,8 +401,10 @@ const PATCH = {
 // and changes stay open when the budget of rows is used up. Friendships do not: one change reads
 // all relations of both people. Blocking somebody stays possible, with its own daily limit.
 const LIGHT = ['/api/me/profile', '/api/me/games', '/api/me/privacy'];
+// Marking notifications as seen is a POST, yet it reads like their list and has no counter of its own.
+const MARK = '/api/me/notifications/read';
 const isCapped = (method, path) => (method === 'GET' ? !LIGHT.includes(path)
-  : method !== 'PUT' && /^\/api\/me\/(friend-requests|friends|blocks)(\/|$)/.test(path));
+  : path === MARK || (method !== 'PUT' && /^\/api\/me\/(friend-requests|friends|blocks)(\/|$)/.test(path)));
 
 export async function meRoute(req, env, url) {
   const path = url.pathname.replace(/\/+$/, '');
@@ -412,7 +415,8 @@ export async function meRoute(req, env, url) {
     const detail = /^\/api\/me\/battles\/(\d{1,20})$/.exec(path);
     const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
     const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)(\/battles(?:\/tanks)?)?$/.exec(path);
-    const social = friend ? { handler: FRIEND[friend[2] ?? ''], id: friend[1] } : socialHandler(req.method, path);
+    const social = friend ? { handler: FRIEND[friend[2] ?? ''], id: friend[1] }
+      : notificationsHandler(req.method, path) || socialHandler(req.method, path);
     const handler = social?.handler || (routes && routes[path]);
     if (!handler && !detail) {
       const status = social?.status ?? (routes ? 404 : 405);
@@ -425,7 +429,7 @@ export async function meRoute(req, env, url) {
     if (!write && ['cross-site', 'same-site'].includes(req.headers.get('Sec-Fetch-Site'))) return reply(403, { error: 'forbidden' });
     if (!(await withinBurst(env, req))) return reply(429, { error: 'rate_limited' });
     const s = await session(req, env, { csrf: write, capped: isCapped(req.method, path) });
-    if (!write) softLimit(env, s.userId);
+    if (!write || path === MARK) softLimit(env, s.userId);
     if (social) return await handler(req, env, s, url, social.id);
     return detail ? await getBattle(req, env, s, url, detail[1]) : await handler(req, env, s, url);
   } catch (e) {

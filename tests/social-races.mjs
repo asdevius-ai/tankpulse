@@ -219,7 +219,7 @@ try {
     assert.equal((await send(a, c)).status, 201);
     assert.equal((await send(b, c)).status, 201);
     capResult(await Promise.all([accept(c, a), accept(c, b)]), { status: 200, json: { relation: 'friend' } }, 'friend_limit');
-    assert.deepEqual((await call(c, 'GET', 'social/summary')).json, { incoming: 1, outgoing: 0, friends: 200 });
+    assert.deepEqual((await call(c, 'GET', 'social/summary')).json, { incoming: 1, outgoing: 0, friends: 200, unread: 1, waiting: 0 });
   }
   {
     const [a, b, c] = await Promise.all(['Cap A', 'Cap B', 'Cap C'].map((name) => seed(name)));

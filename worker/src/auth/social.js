@@ -75,20 +75,11 @@ async function search(req, env, s, url) {
   return reply(200, { people: results.map(card) });
 }
 
-const VIEWER_EDGES = `SELECT user_hi AS other_id, status, requested_by, updated_at, accepted_at
+export const VIEWER_EDGES = `SELECT user_hi AS other_id, status, requested_by, updated_at, accepted_at
     FROM friendships WHERE user_lo = ?1 AND status <> 'declined'
   UNION ALL
   SELECT user_lo, status, requested_by, updated_at, accepted_at
     FROM friendships WHERE user_hi = ?1 AND status <> 'declined'`;
-
-async function summary(req, env, s) {
-  const totals = await env.DB.prepare(`WITH edges AS (${VIEWER_EDGES})
-    SELECT count(*) FILTER (WHERE edges.status = 'pending' AND requested_by <> ?1) AS incoming,
-           count(*) FILTER (WHERE edges.status = 'pending' AND requested_by = ?1) AS outgoing,
-           count(*) FILTER (WHERE edges.status = 'accepted') AS friends
-    FROM edges JOIN users u ON u.id = edges.other_id AND u.status = 'active'`).bind(s.userId).first();
-  return reply(200, totals);
-}
 
 async function requests(req, env, s, url) {
   const direction = url.searchParams.get('direction');
@@ -122,7 +113,7 @@ async function blocks(req, env, s) {
 // Read the decision, write the audit and make guarded changes in one ordered D1 transaction.
 // All statements evaluate the same pre-write state. No decision depends on a separate read
 // of the target or on a constraint error, including denials that must persist in the audit.
-async function decisionBatch(env, req, s, { context, args, action, auditWhen, writes }) {
+export async function decisionBatch(env, req, s, { context, args, action, auditWhen, writes }) {
   const { DB } = env;
   const argsAt = args.length;
   const decision = (sql, extra = []) => DB.prepare(`${context}\n${sql}`).bind(...args, ...extra);
@@ -378,7 +369,6 @@ async function rotate(req, env, s) {
 }
 
 const ROUTES = new Map([
-  ['/social/summary', { GET: summary }],
   ['/social/settings', { GET: settings, PATCH: patchSettings }],
   ['/social/friend-code/rotate', { POST: rotate }],
   ['/people/lookup', { POST: lookup }],
