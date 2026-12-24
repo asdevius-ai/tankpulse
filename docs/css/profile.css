@@ -181,9 +181,9 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-avatar-option:has(input:focus-visible) { outline: 2px solid var(--gold); }
 .me-form-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .me-priv { display: grid; gap: 0; }
-.me-priv-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
-.me-priv-row > div:first-child { display: grid; }
-.me-priv-row .me-seg { flex: none; }
+.me-priv-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.me-priv-row > div:first-child { display: grid; flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; }
+.me-priv-row .me-seg { flex: 0 1 auto; max-width: 100%; }
 .me-priv-row small { color: var(--muted); font-size: 12.5px; }
 .me-note { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .me-note .ico { color: var(--gold); margin-top: 2px; flex: none; }

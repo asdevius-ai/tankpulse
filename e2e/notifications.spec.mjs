@@ -473,6 +473,9 @@ for (const width of [1440, 1080, 870, 800, 761, 390, 320]) {
     await widerText(a.page);
     expect(await fits(a.page)).toBe(true);
     await inReach(a.page, card(a.page).locator('label, button'));
+    // Fonts of other systems are wide by themselves: letters wider still move the switch under its text.
+    await a.page.addStyleTag({ content: '.me-view .me-panel, .me-view .me-panel * { letter-spacing: .36em !important; }' });
+    await inReach(a.page, a.page.locator('.me-panel').locator('label, button'));
   });
 }
 
