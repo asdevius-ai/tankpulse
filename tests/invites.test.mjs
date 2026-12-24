@@ -339,8 +339,8 @@ test('who counts as new: a WG account that never belonged to another profile', a
   assert.deepEqual(await judged(w, await w.add('After', { game: 7400 }), code), ['409 not_new', 'no']);
 });
 
-// Ordinary refusals of a request. With an invitation the answer is byte for byte the same and
-// nothing is recorded, for a new profile and for one that would get not_new or game_required.
+// Ordinary refusals of a request. With an invitation a new profile gets the same answer byte for byte.
+// One that is not new or has no game hears only that, as it does when nothing stands in the way.
 const REFUSALS = {
   'no name': (w, a) => w.t.db.prepare('UPDATE user_profiles SET display_name = NULL WHERE user_id = ?').run(a.userId),
   friend_limit: (w, a) => w.bulk(a, 200, 'out', 'accepted'),
@@ -357,7 +357,10 @@ const REFUSALS = {
 // In these states the link itself does not work, as opening it says too.
 const DEAD_LINK = ['hidden', 'inactive inviter'];
 
-test('an ordinary refusal stays the answer, and nothing about newness shows through it', async () => {
+// These say something of the person alone and come first for everybody.
+const OWN_SIDE = ['no name', 'friend_limit', 'outgoing_limit'];
+
+test('a refusal of the other side is told to a new profile only, and nothing is recorded', async () => {
   for (const [name, arrange] of Object.entries(REFUSALS)) {
     for (const options of [{}, { game: false }, { age: 30 }]) {
       const w = await world();
@@ -370,10 +373,31 @@ test('an ordinary refusal stays the answer, and nothing about newness shows thro
       const invited = await w.press(who, w.inv, code);
       assert.equal(plain.status, 409, where);
       assert.deepEqual([invited.status, invited.text], DEAD_LINK.includes(name)
-        ? [404, '{"error":"invite_unavailable"}'] : [plain.status, plain.text], where);
+        ? [404, '{"error":"invite_unavailable"}']
+        : options.age && !OWN_SIDE.includes(name) ? [409, '{"error":"not_new"}']
+          : options.game === false && !OWN_SIDE.includes(name) ? [409, '{"error":"game_required"}']
+            : [plain.status, plain.text], where);
       assert.deepEqual([w.joins(), w.edges(), w.alerts(w.inv)], before, where);
     }
   }
+});
+
+test('a press of a profile that is not new does not watch for a block, a decline or a closed door', async () => {
+  const w = await world();
+  const old = await w.add('Old', { age: 30 });
+  const code = await w.create(w.inv);
+  const probe = async () => w.answer(await w.press(old, w.inv, code));
+  const free = await probe();
+  assert.equal(free, '409 not_new');
+  w.block(w.inv, old);
+  assert.equal(await probe(), free);
+  w.t.db.prepare('DELETE FROM user_blocks').run();
+  w.set(w.inv, 'request_policy', 'nobody');
+  assert.equal(await probe(), free);
+  w.set(w.inv, 'request_policy', 'everyone');
+  await w.send(old, w.inv);
+  await w.call(w.inv, 'POST', `friend-requests/${old.publicId}/decline`, {});
+  assert.equal(await probe(), free);
 });
 
 test('a press with a code that does not work makes no request; the plain button still does', async () => {

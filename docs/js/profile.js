@@ -1,18 +1,18 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, inviteWayBack, paintSocialIndicators, refreshSocialSummary, returnToInvite, send, viewAccount } from './auth.js?v=my1buxhh';
-import { viewRatings } from './boards.js?v=my1buxhh';
-import { readBattle } from './battledata.js?v=my1buxhh';
-import { CONFIG } from './config.js?v=my1buxhh';
-import { tooMany, viewFriends } from './friends.js?v=my1buxhh';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my1buxhh';
-import { viewFriend } from './friend.js?v=my1buxhh';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my1buxhh';
-import { rollingWn8, summarize } from './wn8.js?v=my1buxhh';
+import { adoptSession, call, inviteWayBack, paintSocialIndicators, refreshSocialSummary, returnToInvite, send, viewAccount } from './auth.js?v=my1cbte4';
+import { viewRatings } from './boards.js?v=my1cbte4';
+import { readBattle } from './battledata.js?v=my1cbte4';
+import { CONFIG } from './config.js?v=my1cbte4';
+import { tooMany, viewFriends } from './friends.js?v=my1cbte4';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my1cbte4';
+import { viewFriend } from './friend.js?v=my1cbte4';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my1cbte4';
+import { rollingWn8, summarize } from './wn8.js?v=my1cbte4';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my1buxhh';
+} from './ui.js?v=my1cbte4';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],

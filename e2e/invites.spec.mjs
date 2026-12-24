@@ -551,7 +551,7 @@ test('not new and no game after the page was opened are said with what can be do
   await button(guest.page, JOIN).click();
   await expect(said(guest.page)).toContainText('лише нові гравці');
   await expect(acts(guest.page).getByRole('button')).toHaveText([SEND]);
-  await expect(view(guest.page).locator('.me-note').first()).toContainText('Звичайний запит у друзі надіслати можна');
+  await expect(view(guest.page).locator('.me-note').first()).toContainText('Спробуйте звичайний запит у друзі');
   expect(pairs(app)).toBe(0);
 
   const bare = await person(app, seed, open, 'Holyi');

@@ -1,10 +1,10 @@
 // The section #/me/ratings: one card with a switch between friends (ratings.js, Phase 07.4) and all
 // players (players.js, Phase 07.6). #/me/ratings/all opens all players at once.
-import { loading, nextTab } from './friends.js?v=my1buxhh';
-import { playersRating } from './players.js?v=my1buxhh';
-import { REPEATS, REPEATS_ALL } from './ranking.js?v=my1buxhh';
-import { friendsRating, periods, put } from './ratings.js?v=my1buxhh';
-import { appear, play } from './ui.js?v=my1buxhh';
+import { loading, nextTab } from './friends.js?v=my1cbte4';
+import { playersRating } from './players.js?v=my1cbte4';
+import { REPEATS, REPEATS_ALL } from './ranking.js?v=my1cbte4';
+import { friendsRating, periods, put } from './ratings.js?v=my1cbte4';
+import { appear, play } from './ui.js?v=my1cbte4';
 
 const BOARDS = {
   friends: { tab: 'Друзі', title: 'Рейтинг друзів', path: '#/me/ratings', make: friendsRating },

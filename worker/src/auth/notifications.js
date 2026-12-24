@@ -3,7 +3,7 @@
 // is shown. me.js checks the session, Origin and CSRF before any handler here runs.
 import { AuthError, now, reply } from './common.js';
 import { limit } from './guard.js';
-import { NOTIFY_CAP, NOTIFY_KEEP, NOTIFY_QUIET, SETTINGS, VISIBLE } from './letters.js';
+import { NOTIFY_CAP, NOTIFY_KEEP, NOTIFY_QUIET, SETTINGS, VISIBLE, noticeReady } from './letters.js';
 import { body } from './request.js';
 import { CARD_FIELDS, PROFILE_JOIN, PUBLIC_ID, VIEWER_EDGES, card, decisionBatch } from './social.js';
 
@@ -19,7 +19,8 @@ const fail = (code, status = 400) => { throw new AuthError(code, status); };
 
 const EDGE = 'friendships e ON e.user_lo = min(n.user_id, n.actor_id) AND e.user_hi = max(n.user_id, n.actor_id)';
 // The time of the current request or consent, never of the first alert: an old date or an old place
-// in the list would show that the request had been taken back before.
+// in the list would show that the request had been taken back before. One hint remains: a request sent
+// again within the quiet window after it was seen is not new again.
 const AT = `CASE n.kind WHEN 'friend_accepted' THEN e.accepted_at ELSE e.updated_at END`;
 
 const LIST = `SELECT ${CARD_FIELDS}, n.kind, n.read_at, ${AT} AS at,
@@ -100,7 +101,7 @@ async function readSettings(env, userId) {
     requests: row.requests,
     accepted: row.accepted,
     joined: row.joined,
-    mail: env.NOTIFY_MAIL !== 'enabled' ? 'off' : row.address ? 'ready' : 'no_address',
+    mail: !noticeReady(env) ? 'off' : row.address ? 'ready' : 'no_address',
   };
 }
 
@@ -114,7 +115,7 @@ async function patchSettings(req, env, s) {
   if (!keys.length || keys.some((key) => !SETTING_KEYS.includes(key) || !LEVELS.includes(input[key]))) fail('bad_request');
   // Turning letters off stays possible, whatever the switch says.
   const mail = keys.some((key) => input[key] === 'mail');
-  if (mail && env.NOTIFY_MAIL !== 'enabled') fail('email_unavailable', 403);
+  if (mail && !noticeReady(env)) fail('email_unavailable', 403);
   await limit(env, req, [['social:user', s.userId], ['daily:user', s.userId]]);
 
   // The address is checked in the statement that writes, so removing it cannot slip in between.

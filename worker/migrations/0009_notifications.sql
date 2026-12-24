@@ -109,10 +109,12 @@ BEGIN
       ORDER BY raised_at DESC, kind, actor_id LIMIT -1 OFFSET 100));
 END;
 
--- Consent to letters belongs to the address: without one it ends and does not return with the next.
+-- Consent to letters belongs to the address they go to, the oldest one: when it goes, consent ends and
+-- does not pass to another address.
 CREATE TRIGGER notification_mail_off AFTER DELETE ON auth_identities
 WHEN OLD.provider = 'email' AND NOT EXISTS (SELECT 1 FROM auth_identities
-  WHERE user_id = OLD.user_id AND provider = 'email' AND disabled_at IS NULL)
+  WHERE user_id = OLD.user_id AND provider = 'email' AND verified_at IS NOT NULL AND disabled_at IS NULL
+    AND (created_at, id) < (OLD.created_at, OLD.id))
 BEGIN
   UPDATE notification_settings SET requests = replace(requests, 'mail', 'site'),
     accepted = replace(accepted, 'mail', 'site'), joined = replace(joined, 'mail', 'site')

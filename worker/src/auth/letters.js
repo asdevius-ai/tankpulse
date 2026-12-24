@@ -51,7 +51,7 @@ const spent = (n) => `NOT EXISTS (SELECT 1 FROM auth_limits WHERE bucket = ?${n}
 const CLAIM = `UPDATE notifications SET mailed_at = ?2 WHERE user_id = ?1 AND (kind, actor_id) IN (
     SELECT n.kind, n.actor_id FROM notifications n ${SETTINGS}
     WHERE ${VISIBLE} AND n.actor_id = ?3 AND n.raised_at = ?4 AND n.kind IN (SELECT value FROM json_each(?5))
-      AND n.read_at IS NULL AND (n.mailed_at IS NULL OR n.mailed_at < n.raised_at)
+      AND n.read_at IS NULL AND (n.mailed_at IS NULL OR n.mailed_at <= n.raised_at - ${NOTIFY_QUIET})
       AND CASE n.kind WHEN 'friend_request' THEN s.requests WHEN 'invite_joined' THEN s.joined
         WHEN 'friend_accepted' THEN s.accepted END = 'mail')
   AND EXISTS (SELECT 1 FROM auth_identities WHERE user_id = ?1 AND provider = 'email' AND subject = ?6
@@ -63,9 +63,12 @@ const COUNT = `INSERT INTO auth_limits(bucket, window_start, hits)
   ON CONFLICT(bucket) DO UPDATE SET hits = CASE WHEN window_start >= excluded.window_start THEN hits + 1 ELSE 1 END,
     window_start = max(window_start, excluded.window_start)`;
 
+// Without the key of the mail provider nothing could be sent, so letters are not offered either.
+export const noticeReady = (env) => env.NOTIFY_MAIL === 'enabled' && Boolean(env.RESEND_API_KEY);
+
 // `to` is the public id of who is told, `kinds` what the event may have raised at the time `at`.
 export function noticeLetter(env, ctx, { actorId, to, kinds, at }) {
-  if (env.NOTIFY_MAIL !== 'enabled' || !env.RESEND_API_KEY) return;
+  if (!noticeReady(env)) return;
   const own = unmetered(env);
   return later(ctx, 'notification letter', async () => {
     const person = await own.DB.prepare(RECIPIENT).bind(to).first();
@@ -95,6 +98,9 @@ function inviteKeys(env) {
   return keys.length && keys.every((k) => k.length >= 32) ? keys : null;
 }
 export const inviteReady = (env) => env.INVITE_MAIL === 'enabled' && Boolean(env.RESEND_API_KEY) && inviteKeys(env) !== null;
+
+// Quotes, comments and lists are further spellings of one mailbox, past its limit and its refusal.
+export const plainAddress = (email) => !/["(),:;<>[\]\\]/.test(email);
 
 // One person often has many spellings of a mailbox. Only the limits and refusals use this form; the
 // letter goes to the address as it was typed.

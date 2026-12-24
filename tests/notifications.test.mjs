@@ -105,6 +105,17 @@ test('a request, its repeat and its answers; an old consent does not revive', as
   assert.equal(await w.see(Bob), 'friend_accepted:Ann*');
 });
 
+test('the hidden row of a cancelled request does not come back with the opposite request', async () => {
+  const w = await world(['Ann', 'Bob']);
+  const { Ann, Bob } = w;
+  await w.send(Ann, Bob);
+  await w.act(Ann, 'cancel', Bob);
+  await w.send(Bob, Ann);
+  assert.equal(await w.see(Bob), '');
+  assert.equal((await w.ok(Bob, 'GET', 'social/summary')).waiting, 0);
+  assert.equal(await w.see(Ann), 'friend_request:Bob*');
+});
+
 test('a counter request accepts at once and tells the first sender', async () => {
   const w = await world(['Ann', 'Bob']);
   await w.send(w.Ann, w.Bob);

@@ -198,15 +198,15 @@ const ACCEPT = `UPDATE friendships SET status = 'accepted', accepted_at = ?3, up
 // ?10 is the code of an invitation link, NULL for an ordinary request. What the ordinary decision says
 // of the person's own side stands. Then the link: whether it works does not depend on who asks, so a
 // wrong code answers the same for everybody and does not tell whether a request would go through.
-// A refusal of the other side stands before anything about newness, so that this shows nothing of it.
-// Only a request that would be made, or a consent given now, is checked and recorded as a join.
+// Newness goes before a refusal of the other side: else somebody who is not new could watch for a block
+// or a decline without ever sending a request. `join` of invites/open says as much about newness.
+// Only a request that is made, or a consent given now, is recorded as a join.
 // Both steps are MATERIALIZED: SQLite would otherwise count the friends again at every reference.
 const BY_INVITE = `decision AS MATERIALIZED (
     SELECT CASE
       WHEN ?10 IS NULL OR ordinary.result NOT IN ('send', 'accept', 'request_unavailable') THEN ordinary.result
       WHEN ordinary.discoverability = 'hidden' OR NOT EXISTS (SELECT 1 FROM invite_links l
         WHERE l.code = ?10 AND l.user_id = ordinary.host) THEN 'invite_unavailable'
-      WHEN ordinary.result = 'request_unavailable' THEN ordinary.result
       -- Also true for the statements after the insert of the join, which decide again.
       WHEN EXISTS (SELECT 1 FROM invite_joins j WHERE j.joined_id = ?1 AND j.inviter_id = ordinary.host) THEN ordinary.result
       ELSE CASE ${joinState('ordinary.host', '?3')} WHEN 'yes' THEN ordinary.result WHEN 'game' THEN 'game_required'

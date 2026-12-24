@@ -191,6 +191,60 @@ test('a silent repeat of a request sends nothing, a repeat after 30 days does', 
   assert.equal(w.t.mail.length, 1);
 });
 
+test('a consent given again and again is one letter in 30 days, the alert stays on the site', async () => {
+  const w = await world();
+  const a = await w.add('Aster', { mail: true, level: { accepted: 'mail' } });
+  const b = await w.add('Birch');
+  const round = async () => {
+    await w.send(a, b);
+    await w.accept(b, a);
+    assert.equal((await w.json(a, 'GET', 'social/summary')).unread, 1);
+    await w.call(b, 'DELETE', 'friends/' + a.publicId);
+  };
+  await round();
+  await round();
+  await round();
+  assert.equal(w.t.mail.length, 1);
+  w.t.db.prepare('UPDATE notifications SET raised_at = raised_at - ?1, mailed_at = mailed_at - ?1').run(30 * DAY);
+  await round();
+  assert.equal(w.t.mail.length, 2);
+});
+
+test('letters are not offered without the key of the provider', async () => {
+  const w = await world();
+  const a = await w.add('Aster', { mail: true });
+  assert.equal((await w.json(a, 'GET', 'notifications/settings')).mail, 'ready');
+  delete w.t.env.RESEND_API_KEY;
+  assert.equal((await w.json(a, 'GET', 'notifications/settings')).mail, 'off');
+  assert.equal((await w.patch(a, { requests: 'mail' })).status, 403);
+});
+
+test('consent to letters does not pass to the second address', async () => {
+  const w = await world();
+  const a = await w.add('Aster', { mail: true, level: { requests: 'mail' } });
+  const second = (at) => w.t.db.prepare(`INSERT INTO auth_identities(id,user_id,provider,namespace,subject,verified_at,created_at,password_hash)
+    VALUES ('second',?,'email','local','second@example.test',1,?,'x')`).run(a.userId, at);
+  // The younger one gets no letters: without it nothing changes.
+  second(5);
+  w.t.db.prepare("DELETE FROM auth_identities WHERE id = 'second'").run();
+  assert.equal(w.levels(a).requests, 'mail');
+  second(5);
+  w.t.db.prepare("DELETE FROM auth_identities WHERE id = 'mail-Aster'").run();
+  assert.equal(w.levels(a).requests, 'site');
+});
+
+test('other spellings of a mailbox are no address for an invitation', async () => {
+  const w = await world();
+  const a = await w.add('Aster');
+  await w.linkOf(a);
+  for (const local of ['"victim"', '"vic\\tim"', '(1)victim', 'victim(1)', 'x,victim', 'x<victim', 'x;victim', 'a:victim', '[victim]']) {
+    const res = await w.invite(a, local + '@example.test');
+    assert.deepEqual([res.status, res.text], [400, '{"error":"invalid_email"}'], local);
+  }
+  assert.deepEqual([w.t.mail.length, w.addresses().length], [0, 0]);
+  assert.equal((await w.invite(a, "o'neil+x@example.test")).status, 202);
+});
+
 test('five letters a day to a person and twenty to everybody; a failed letter is not repeated', async (context) => {
   const said = listen(context);
   const w = await world();

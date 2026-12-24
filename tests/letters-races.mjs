@@ -154,7 +154,8 @@ try {
     await nextDay();
     const own = await Promise.all(Array.from({ length: 12 }, (_, i) => invite(hosts[0], `own-${i}@example.test`)));
     assert.deepEqual(own.map((r) => r.status).sort(), [...Array(5).fill(202), ...Array(7).fill(429)]);
-    console.log('Passed: 12 invitations of one sender at once, 5 accepted');
+    assert.equal(mail.filter((m) => m.to[0].startsWith('own-')).length, 5);
+    console.log('Passed: 12 invitations of one sender at once, 5 accepted and 5 letters');
 
     for (let round = 0; round < 8; round++) {
       await nextDay();

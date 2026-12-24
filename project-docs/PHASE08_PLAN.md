@@ -88,9 +88,9 @@ CONFIRMED: усі рядки таблиці перевірено локальн�
 - Лише на підтверджену пошту входу, найстаршу з кількох. Рівні кожного виду: «Ні», «На сайті» (типово), «І листом».
 - Один текст: «У вас нове сповіщення» та посилання. Без імен і виду події.
 - До 5 на добу людині, 20 загалом. З 60 листами входу й 15 запрошеннями це 95 зі 100 на добу в Resend Free.
-- **Не більше одного разу.** БД атомарно позначає `mailed_at` (лише коли `mailed_at IS NULL OR mailed_at < raised_at`) і рахує межі, потім Worker надсилає. Збій між ними губить лист, сповіщення на сайті лишається.
+- **Не більше одного разу.** БД атомарно позначає `mailed_at` (лише коли `mailed_at IS NULL` або минуло 30 днів) і рахує межі, потім Worker надсилає. Збій між ними губить лист, сповіщення на сайті лишається.
 - Тихий повтор запиту листа не дає.
-- Видалення останньої пошти переводить «І листом» у «На сайті». CONFIRMED: Worker видаляє спосіб входу лише через `DELETE`, на нього й стоїть тригер.
+- Видалення пошти, на яку йшли листи (найстаршої), переводить «І листом» у «На сайті». CONFIRMED: Worker видаляє спосіб входу лише через `DELETE`, на нього й стоїть тригер.
 
 **Без пошти** (лише Google чи WG) видно два рівні й підказку про «Безпеку», а поки `EMAIL_SIGNUP` вимкнено — чинний текст «Додати пошту поки не можна». **Вимикач вимкнено** — «Листів поки не надсилаємо».
 
@@ -212,10 +212,12 @@ BEGIN
       ORDER BY raised_at DESC, kind, actor_id LIMIT -1 OFFSET 100));
 END;
 
--- Consent to letters belongs to the address: without one it ends and does not return with the next.
+-- Consent to letters belongs to the address they go to, the oldest one: when it goes, consent ends and
+-- does not pass to another address.
 CREATE TRIGGER notification_mail_off AFTER DELETE ON auth_identities
 WHEN OLD.provider = 'email' AND NOT EXISTS (SELECT 1 FROM auth_identities
-  WHERE user_id = OLD.user_id AND provider = 'email' AND disabled_at IS NULL)
+  WHERE user_id = OLD.user_id AND provider = 'email' AND verified_at IS NOT NULL AND disabled_at IS NULL
+    AND (created_at, id) < (OLD.created_at, OLD.id))
 BEGIN
   UPDATE notification_settings SET requests = replace(requests, 'mail', 'site'),
     accepted = replace(accepted, 'mail', 'site'), joined = replace(joined, 'mail', 'site')
@@ -230,7 +232,7 @@ END;
 | Поєднання | Що буде |
 |---|---|
 | Старий Worker, нова схема | CONFIRMED: до змін Worker усі 312 тодішніх тестів, `social-races` і `friends-races` пройшли на схемі з 0009. Сповіщення накопичуються, їх ніхто не показує |
-| Новий Worker, стара схема | За кодом: маршрути Phase 08 і `/social/summary` дають 503, решта сайту працює. Тому порядок: міграція, потім Worker. `cleanup()` нових таблиць не чіпає, щоб вхід не залежав від них |
+| Новий Worker, стара схема | CONFIRMED: маршрути Phase 08, `/social/summary` і `POST /friend-requests` дають 503, решта сайту працює. Тому порядок: міграція, потім Worker. `cleanup()` нових таблиць не чіпає, щоб вхід не залежав від них |
 
 ### Умова видимості
 
@@ -258,7 +260,7 @@ WHERE NOT EXISTS (SELECT 1 FROM invite_addresses WHERE address_hash IN (SELECT v
 ON CONFLICT(address_hash) DO UPDATE SET sent_at = excluded.sent_at
 ```
 
-Третя команда прибирає до 20 адрес, старших за 90 днів і без відмови. Лист зі сповіщенням влаштовано так само: `UPDATE notifications SET mailed_at` з умовою `mailed_at IS NULL OR mailed_at < raised_at` і тими самими перевірками лімітів, лічильники за `changes() > 0`, потім адреса.
+Третя команда прибирає до 20 адрес, старших за 90 днів і без відмови. Лист зі сповіщенням влаштовано так само: `UPDATE notifications SET mailed_at` з умовою `mailed_at IS NULL OR mailed_at <= raised_at - 30 днів` і тими самими перевірками лімітів, лічильники за `changes() > 0`, потім адреса.
 
 ### «Прийшов за запрошенням»
 
@@ -300,7 +302,7 @@ ON CONFLICT(address_hash) DO UPDATE SET sent_at = excluded.sent_at
 | Обійти межу паралельно | Перевірка й запис в одній транзакції |
 | Сканер пошти або чужий токен | `GET` нічого не змінює, `POST` лише вимикає листи |
 
-Залишкове. Три профілі можуть вичерпати загальну межу запрошень, листи входу це не зачіпає. `not_new` каже новій людині, що її профіль старший за профіль запрошувача або що її WG-акаунт уже був в іншому профілі. Адреса запрошеного проходить через Resend.
+Залишкове. Сто профілів, які надішлють і скасують запит одній людині, витіснять її старші сповіщення; самі запити лишаються в «Друзі». Запит, надісланий ще раз протягом 30 днів після перегляду, стоїть із новою датою, але не як новий. Три профілі можуть вичерпати загальну межу запрошень, листи входу це не зачіпає. `not_new` каже новій людині, що її профіль старший за профіль запрошувача або що її WG-акаунт уже був в іншому профілі. Адреса запрошеного проходить через Resend.
 
 ## 9. Вартість
 

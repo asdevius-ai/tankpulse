@@ -3,7 +3,7 @@
 // me.js checks the session, Origin and CSRF before any handler here runs.
 import { AuthError, normalizeEmail, now, randomToken, reply } from './common.js';
 import { limit } from './guard.js';
-import { invitationLetter, inviteReady, later, unmetered } from './letters.js';
+import { invitationLetter, inviteReady, later, plainAddress, unmetered } from './letters.js';
 import { body } from './request.js';
 import { CARD_FIELDS, PROFILE_JOIN, REACHABLE, RELATION, RELATION_JOINS, card, decisionBatch, joinState } from './social.js';
 
@@ -69,7 +69,7 @@ async function removeLink(req, env, s) {
 async function mailLink(req, env, s, _url, _id, ctx) {
   if (!inviteReady(env)) throw new AuthError('email_unavailable', 403);
   const email = normalizeEmail((await json(req, ['email'])).email);
-  if (!email) throw new AuthError('invalid_email');
+  if (!email || !plainAddress(email)) throw new AuthError('invalid_email');
   // A link that does not work, or by which no request can be sent, is not worth a letter.
   const code = await env.DB.prepare(`SELECT l.code FROM invite_links l
     JOIN user_social_settings settings ON settings.user_id = l.user_id
