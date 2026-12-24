@@ -34,6 +34,8 @@
 /* The battle history of a friend is the own one without the source and the details of a battle. */
 .me-view .rt-history .me-bhead { padding-block: 0; }
 .me-view .rt-history .me-bhead button { display: inline-flex; align-items: center; min-height: 44px; }
+/* Its options come and go; the filters beside it stay where they are. */
+.me-view .rt-history select { width: 170px; text-overflow: ellipsis; }
 /* .btn sets a display of its own, which wins over the attribute. */
 .me-view .rt-history .btn[hidden] { display: none; }
 @media (min-width: 761px) {

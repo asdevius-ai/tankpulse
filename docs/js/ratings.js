@@ -1,9 +1,9 @@
 // The rating among friends at #/me/ratings (Phase 07.4). The API gives the numbers of everybody the
 // viewer may see now, places and order are made here (ranking.js). Nothing of others is stored: the
 // answer lives in this closure and goes with the section.
-import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my0tuuo6';
-import { MINIMUM, WINDOWS, ranked, reader } from './ranking.js?v=my0tuuo6';
-import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my0tuuo6';
+import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my0yj2hq';
+import { MINIMUM, WINDOWS, ranked, reader } from './ranking.js?v=my0yj2hq';
+import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my0yj2hq';
 
 const COLUMNS = [['wn8', 'WN8'], ['winrate', 'Вінрейт'], ['damage', 'Шкода'], ['battles', 'Бої']];
 const toFriends = '<a class="btn" href="#/me/friends">Перейти до друзів</a>';

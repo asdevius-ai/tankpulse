@@ -91,7 +91,11 @@ test('the history has the rows, filters, order and pages of the own one', async 
   // Neither the columns of the owner, nor the number of the account, nor the second account.
   await expect(view(page)).not.toContainText(/Джерело|WG API|BattleSync|P50/);
   await expect(view(page).locator('[data-arena], .c-src, .c-det')).toHaveCount(0);
-  for (const u of asked) expect(u.href).not.toMatch(/50[123]|source|game=/);
+  // By name and value: the cursor and the ids are random and may hold any digits.
+  for (const { searchParams } of asked) {
+    for (const key of searchParams.keys()) expect(['limit', 'tank', 'from', 'result', 'sort', 'cursor']).toContain(key);
+    for (const account of ['501', '502', '503']) expect([...searchParams.values()]).not.toContain(account);
+  }
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain(birch.publicId);
 });
 
@@ -186,6 +190,34 @@ test('another main account in the middle of the list: it begins anew and keeps n
   await focusWindow(page);
   await expect(rows(page)).toHaveCount(25);
   expect(await damage(page)).toEqual(first(25));
+
+  // The list of tanks goes with the account, also when its answer is on the way.
+  await button(page, 'Усі').focus();
+  await select(page).focus();
+  await expect(select(page).getByRole('option')).toHaveCount(3);
+  await button(page, 'Усі').focus();
+  await swap(503);
+  await focusWindow(page);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(select(page).getByRole('option')).toHaveCount(1);
+  let release;
+  const held = new Promise((done) => { release = done; });
+  const early = new Promise((reached) => {
+    void page.route(TANKS, async (route) => {
+      const response = await route.fetch();
+      reached();
+      await held;
+      await route.fulfill({ response });
+    }, { times: 1 });
+  });
+  await select(page).focus();
+  await early;
+  await swap(502);
+  await focusWindow(page);
+  await expect(rows(page)).toHaveCount(25);
+  release();
+  await expect(select(page).getByRole('option')).toHaveCount(3);
+  expect(await select(page).getByRole('option').evaluateAll((list) => list.map((o) => o.value))).toEqual(['', String(ONE), String(TWO)]);
 });
 
 test('coming back brings new battles on top, keeps the rest and moves nothing', async ({ app, seed, open }) => {
@@ -211,6 +243,85 @@ test('coming back brings new battles on top, keeps the rest and moves nothing', 
   await button(page, 'Показати ще').click();
   await expect(rows(page)).toHaveCount(61);
   expect(await damage(page)).toEqual([4321, ...first(60)]);
+});
+
+test('a new battle inside the list, at its end or on a page that was the last one is not lost', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed);
+  const { page } = await open(aster);
+  await visit(page, birch);
+  const again = async () => { const read = page.waitForResponse((r) => ROUTE.test(r.url())); await focusWindow(page); await read; };
+  const byDamage = Array.from({ length: 60 }, (_, i) => 1059 - i);
+  await sort(page, 'Шкода').click();
+  await expect(sort(page, 'Шкода')).toHaveAttribute('aria-pressed', 'true');
+  await expect(rows(page)).toHaveCount(25);
+  await button(page, 'Показати ще').click();
+  await expect(rows(page)).toHaveCount(50);
+  expect(await damage(page)).toEqual(byDamage.slice(0, 50));
+  // The first row stays, one after it is new: the list begins anew, and nothing comes twice.
+  battle(app, 502, { ts: now() - 5, damage: 1055, wins: 0, losses: 0, xp: 1 });
+  const wanted = [...byDamage.slice(0, 5), 1055, ...byDamage.slice(5)].sort((x, y) => y - x);
+  await again();
+  await expect.poll(() => damage(page)).toEqual(wanted.slice(0, 25));
+  await expect(view(page).locator('[data-total]')).toHaveText('показано 25');
+  await button(page, 'Показати ще').click();
+  await expect.poll(() => damage(page)).toEqual(wanted.slice(0, 50));
+
+  // Oldest first, less than a page: new battles come at the end, and the 26th brings the button.
+  app.db.prepare('DELETE FROM records WHERE account_id = 502 AND damage NOT BETWEEN 1000 AND 1023').run();
+  await sort(page, 'Час').click();
+  await sort(page, 'Час').click();
+  await expect(sort(page, 'Час')).toHaveText('Час ▲');
+  await expect(rows(page)).toHaveCount(24);
+  const oldest = first(24).reverse();
+  battle(app, 502, { ts: now() - 4, damage: 2001 });
+  await again();
+  await expect.poll(() => damage(page)).toEqual([...oldest, 2001]);
+  await expect(button(page, 'Показати ще')).toBeHidden();
+  battle(app, 502, { ts: now() - 3, damage: 2002 });
+  await again();
+  await expect(button(page, 'Показати ще')).toBeVisible();
+  await button(page, 'Показати ще').click();
+  await expect.poll(() => damage(page)).toEqual([...oldest, 2001, 2002]);
+});
+
+test('the tanks of the earlier main account go with every reading of the list', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed);
+  const { page: friend } = await open(birch);
+  const { page } = await open(aster);
+  const swap = async (id) => expect((await apiSend(friend, 'POST', '/api/auth/games/primary', { region: 'eu', account_id: id })).status).toBe(200);
+  const options = () => select(page).getByRole('option').evaluateAll((list) => list.map((o) => o.value));
+  const touch = async (wanted) => { await select(page).focus(); await expect.poll(options).toEqual(wanted); };
+  const both = ['', String(ONE), String(TWO)];
+  await visit(page, birch);
+  // A click on a filter.
+  await touch(both);
+  await button(page, 'Перемоги').focus();
+  await swap(503);
+  await button(page, 'Перемоги').click();
+  await expect(rows(page)).toHaveCount(3);
+  expect(await options()).toEqual(['']);
+  await touch(['', String(THREE)]);
+  // Nothing for the filter, before and after the change.
+  await button(page, 'Нічиї').click();
+  await expect(view(page)).toContainText('Боїв за цими умовами немає.');
+  await touch(['', String(THREE)]);
+  await button(page, 'Нічиї').focus();
+  await swap(502);
+  await focusWindow(page);
+  await expect.poll(options).toEqual(['']);
+  // Who stays in the filter gets the new list there.
+  await touch(both);
+  await swap(503);
+  await focusWindow(page);
+  await expect.poll(options).toEqual(['', String(THREE)]);
+  await swap(502);
+  await button(page, 'Скинути фільтри').click();
+  await expect(rows(page)).toHaveCount(25);
+  await touch(both);
+  await select(page).selectOption(String(TWO));
+  await expect(view(page).locator('[data-total]')).toHaveText('показано 25');
+  await expect.poll(options).toEqual(both);
+  await expect(select(page)).toHaveValue(String(TWO));
 });
 
 // --- answers made by the test ------------------------------------------------------------------
@@ -393,6 +504,14 @@ for (const width of [1440, 390, 320]) test(`the history fits ${width} px in ever
   const check = async (name) => {
     await still(page);
     expect(await fits(page), name).toBe(true);
+    // The card cuts off what is too wide, so the page alone does not tell.
+    expect(await view(page).locator('.rt-history').evaluate((panel) => {
+      const box = panel.getBoundingClientRect();
+      return [...panel.querySelectorAll('.me-battle > div, .me-bhead > div, .me-filters *')].filter((cell) => {
+        const { left, right, width: wide } = cell.getBoundingClientRect();
+        return wide && (left < box.left || right > box.right);
+      }).length;
+    }), name).toBe(0);
     for (const target of await view(page).locator('.rt-history :is(button, select):visible').all()) {
       const lower = width > 760 && await target.evaluate((element) => element.matches('[data-days], [data-result], [data-sort], select'));
       expect((await target.boundingBox()).height, name).toBeGreaterThan(lower ? 29.9 : 43.9);
@@ -422,6 +541,8 @@ test('the own dialog takes only checked values of the stored detail, whatever is
     ['a good one', deflateSync(JSON.stringify({ normalized: good })), ['Синтетична карта', 'Тестовий танк', '20', '1 234', '987']],
     ['markup', deflateSync(JSON.stringify({ normalized: { battle: { map: { display: evil } }, tank: { short_name: evil }, me: { assist_radio: evil, assist_track: { toString: evil } }, economy: { xp_subtotal: [evil] } } })), [evil, evil, '—', '—', '—']],
     ['other types', deflateSync(JSON.stringify({ normalized: { battle: { map: ['x'] }, tank: 5, me: { assist_radio: '20', assist_track: null }, economy: 'x' } })), ['—', '—', '—', '—', '—']],
+    ['lists, objects and huge numbers', deflateSync(JSON.stringify({ normalized: { battle: { map: { display: ['a', 'list'] } }, tank: { short_name: { an: 'object' } }, me: { assist_radio: 1e300, assist_track: 5 }, economy: { xp_subtotal: -1e12 } } })), ['—', '—', '—', '5', '—']],
+    ['long text', deflateSync(JSON.stringify({ normalized: { ...good, battle: { map: { display: 'М'.repeat(5000) } } } })), ['М'.repeat(80), 'Тестовий танк', '20', '1 234', '987']],
     ['no battle', deflateSync(JSON.stringify({ normalized: { tank: { short_name: 'Foreign' } } })), null],
     ['no detail', deflateSync('null'), null],
     ['not deflated', Buffer.from('{"normalized":{"foreign":1}}'), null],

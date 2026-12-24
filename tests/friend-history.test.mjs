@@ -185,7 +185,10 @@ test('nothing in an answer names the account, the battle, its source or that det
   assert.deepEqual({ ...mod, ts: 0 }, { ...api, ts: 0 });
   for (const { bytes, json } of [plain, await read(t, alice, bob, '?limit=100'), await read(t, alice, bob, '/tanks')]) {
     const text = json.next ? bytes.replace(json.next, '') : bytes;
-    for (const secret of [...bob.games, 'Nick', arena, bob.userId, alice.userId, bob.publicId, 'mod', 'api', 'arena', 'detail', 'epoch']) assert.ok(!text.includes(secret), String(secret));
+    // Whole values: a time may have the digits of an account in it.
+    const values = text.match(/\d+/g).map(Number);
+    for (const account of bob.games) assert.ok(!values.includes(account), String(account));
+    for (const secret of ['Nick', arena, bob.userId, alice.userId, bob.publicId, 'mod', 'api', 'arena', 'detail', 'epoch']) assert.ok(!text.includes(secret), String(secret));
   }
   // The details stay the owner's.
   assert.equal((await raw(t, bob, `/api/me/battles/${arena}?game=${main}`)).status, 200);
@@ -209,7 +212,7 @@ test('the cursor is opaque, has one length, and works for this viewer, friend, a
   assert.equal((await read(t, alice, bob, `${longest}&cursor=${await next(alice, bob, longest)}`)).status, 200);
   assert.notEqual(await next(alice, bob, '?limit=2'), cursor, 'two of the same place cannot be compared');
   const text = Buffer.from(cursor, 'base64url').toString('latin1');
-  for (const secret of [bob.publicId, bob.userId, alice.userId, '"v"', String(bob.games[0])]) assert.ok(!text.includes(secret));
+  for (const secret of [bob.publicId, bob.userId, alice.userId, '"u":"', String(bob.games[0])]) assert.ok(!text.includes(secret));
 
   // The size of a page may change, nothing else.
   assert.equal((await read(t, alice, bob, `?limit=3&cursor=${cursor}`)).json.items.length, 3);
