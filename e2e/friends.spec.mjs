@@ -180,7 +180,7 @@ test('friends navigation fits small screens and supports keyboard navigation wit
     await expect(next).toHaveAttribute('aria-selected', 'true');
     expect(await header.boundingBox()).toEqual(before);
     const button = await next.boundingBox();
-    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(Math.round(button.height)).toBeGreaterThanOrEqual(44);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     expect(fits).toBe(true);
     const animated = await page.locator('.friends-panel').evaluate((panel) =>

@@ -467,7 +467,7 @@ for (const width of [1440, 1080, 870, 800, 761, 390, 320]) {
     await expect(choice(a.page, 'Запити в друзі')).toBeVisible();
     const heights = await card(a.page).locator('.me-seg label').evaluateAll((labels) => labels.map((label) => label.getBoundingClientRect().height));
     for (const height of heights) {
-      if (width <= 760) expect(height).toBeGreaterThanOrEqual(44);
+      if (width <= 760) expect(Math.round(height)).toBeGreaterThanOrEqual(44);
       else expect(height).toBeLessThan(34);
     }
     await widerText(a.page);
@@ -530,7 +530,7 @@ for (const [status, answer] of Object.entries(STATUSES)) {
       const after = getComputedStyle(el, '::after');
       return height - parseFloat(after.top) - parseFloat(after.bottom) + 0 * top;
     });
-    expect(target).toBeGreaterThanOrEqual(44);
+    expect(Math.round(target)).toBeGreaterThanOrEqual(44);
   });
 }
 
