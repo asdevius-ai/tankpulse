@@ -352,12 +352,179 @@ test('statistics closed meanwhile: the text is told anew and nothing is sent wit
   await expect(join(page)).not.toBeFocused();
   await expect(top(page).getByRole('heading')).toBeFocused();
   await settled(page);
-  expect(sent).toEqual([{ leaderboard: 'public' }]);
+  expect(sent).toEqual([]);
   expect(await joined(page)).toBe(false);
   await join(page).click();
   await expect(leave(page)).toBeVisible();
   expect(sent.at(-1)).toEqual({ leaderboard: 'public', stats: 'friends' });
   await expect(panel(page).getByRole('alert')).toHaveCount(0);
+});
+
+test('another name or statistics opened since the consent was shown: it is told anew before anything is sent', async ({ app, seed, open }) => {
+  const aster = await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }] });
+  const { page } = await open(aster);
+  const sent = sentBy(page);
+  await page.goto(URL_ALL);
+  await expect(top(page)).toContainText('Вас побачать як Aster');
+  setProfile(app, aster, { name: 'Juniper' });
+  await join(page).click();
+  await expect(panel(page).getByRole('alert').or(leave(page))).toBeVisible();
+  expect(sent).toEqual([]);
+  expect(await joined(page)).toBe(false);
+  await expect(panel(page).getByRole('alert')).toContainText('Участь не ввімкнено');
+  await expect(top(page)).toContainText('Вас побачать як Juniper');
+  await expect(top(page).getByRole('heading')).toBeFocused();
+  await settled(page);
+  setLevels(app, aster, 'friends', 'stats');
+  await join(page).click();
+  await expect(top(page)).not.toContainText('Статистика також відкриється друзям');
+  await settled(page);
+  expect(sent).toEqual([]);
+  // Without the terms nothing is sent either.
+  await page.route('**/api/me/profile', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }), { times: 1 });
+  await join(page).click();
+  await expect(panel(page).getByRole('alert')).toHaveText('Не вдалося виконати запит');
+  expect(sent).toEqual([]);
+  await expect(join(page)).toBeEnabled();
+  await join(page).click();
+  await expect(leave(page)).toBeVisible();
+  expect(sent).toEqual([{ leaderboard: 'public' }]);
+});
+
+test('closed between the check of the terms and the click: the server refuses and the text is told anew', async ({ app, seed, open }) => {
+  const aster = await person(app, seed, 'Aster', { open: ['stats'], battles: [{ battles: 120, damage: 1000 }] });
+  const { page } = await open(aster);
+  await page.goto(URL_ALL);
+  await expect(join(page)).toBeVisible();
+  await settled(page);
+  await page.route('**/api/me/privacy', (route) => {
+    if (route.request().method() === 'PATCH') setLevels(app, aster, 'private', 'stats');
+    return route.fallback();
+  });
+  await join(page).click();
+  await expect(panel(page).getByRole('alert')).toContainText('вашу статистику тим часом закрито');
+  await expect(top(page)).toContainText('Статистика також відкриється друзям');
+  expect(await joined(page)).toBe(false);
+});
+
+// --- leaving the page while a change is on its way -----------------------------------------------
+
+const toasts = (page) => page.locator('#toasts');
+// Holds the changes of the privacy settings; `answer` is given when the test lets them go.
+async function holdChange(page, answer = (route) => route.continue()) {
+  const slow = gate();
+  await page.route('**/api/me/privacy', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    await slow.held;
+    return Promise.resolve(answer(route)).catch(() => {});
+  });
+  return { release: slow.release, asked: page.waitForRequest((request) => request.method() === 'PATCH') };
+}
+const refuse = (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } });
+const go = (page, name) => page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name }).click();
+
+test('leaving goes on when the section is left at once, and the settings show it', async ({ app, seed, open }) => {
+  const aster = await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }], member: true });
+  const { page } = await open(aster);
+  await page.goto(URL_ALL);
+  const slow = await holdChange(page);
+  await leave(page).click();
+  await slow.asked;
+  await go(page, 'Налаштування');
+  await expect(choice(page, 'Рейтинги').getByLabel('Усі')).toBeChecked();
+  slow.release();
+  await expect.poll(() => joined(page)).toBe(false);
+  // The form had read the levels before the change was done.
+  await expect(choice(page, 'Рейтинги').getByRole('radio')).toHaveCount(1);
+  await expect(toasts(page)).toHaveText('');
+});
+
+test('a change that fails after its section is left is told, and only to the same person', async ({ app, seed, open }) => {
+  const aster = await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }], member: true });
+  const { page, context } = await open(aster);
+  await page.goto(URL_ALL);
+  let slow = await holdChange(page, refuse);
+  await leave(page).click();
+  await slow.asked;
+  await go(page, 'Огляд');
+  await expect(page.locator('.me-view[data-section=overview]')).toBeVisible();
+  await expect(toasts(page)).toHaveText('');
+  slow.release();
+  await expect(toasts(page)).toContainText('Не вдалося підтвердити вихід з рейтингу');
+  expect(await joined(page)).toBe(true);
+  await page.unroute('**/api/me/privacy');
+
+  // The notice does not outlive the session, and a later one does not come to the next person.
+  await go(page, 'Рейтинги');
+  await page.goto(URL_ALL);
+  slow = await holdChange(page, refuse);
+  await leave(page).click();
+  await slow.asked;
+  await go(page, 'Безпека');
+  await page.getByRole('button', { name: 'Вийти', exact: true }).click();
+  await expect(page.locator('#auth-link')).toHaveText('Увійти');
+  await expect(toasts(page)).toHaveText('');
+  const birch = await open(await person(app, seed, 'Birch'));
+  await context.addCookies(await birch.context.cookies());
+  slow.release();
+  await page.waitForTimeout(300);
+  await expect(toasts(page)).toHaveText('');
+});
+
+test('another account in the browser is not told about a change of the previous one', async ({ app, seed, open }) => {
+  const aster = await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }], member: true });
+  const { page, context } = await open(aster);
+  await page.goto(URL_ALL);
+  const slow = await holdChange(page, refuse);
+  await leave(page).click();
+  await slow.asked;
+  await go(page, 'Огляд');
+  await expect(page.locator('.me-view[data-section=overview] .me-identity')).toContainText('Aster');
+  const birch = await open(await person(app, seed, 'Birch'));
+  await context.addCookies(await birch.context.cookies());
+  slow.release();
+  await expect(page.locator('.me-identity')).toContainText('Birch');
+  await page.waitForTimeout(200);
+  await expect(toasts(page)).toHaveText('');
+});
+
+test('who goes away while the terms are read again has not joined, and is told', async ({ app, seed, open }) => {
+  const { page } = await open(await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }], open: ['stats'] }));
+  const sent = sentBy(page);
+  await page.goto(URL_ALL);
+  await expect(join(page)).toBeVisible();
+  await settled(page);
+  const slow = gate();
+  await page.route('**/api/me/profile', async (route) => { await slow.held; await route.continue().catch(() => {}); }, { times: 1 });
+  const asked = page.waitForRequest('**/api/me/profile');
+  await join(page).click();
+  await asked;
+  await go(page, 'Огляд');
+  await expect(toasts(page)).toContainText('Участь у рейтингу всіх гравців не ввімкнено');
+  slow.release();
+  expect(sent).toEqual([]);
+  expect(await joined(page)).toBe(false);
+});
+
+test('the consent outlives the account, and both the consent and the unlinking say so', async ({ app, seed, open }) => {
+  const { page, context } = await open(await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }], open: ['stats'] }));
+  // Every question is accepted, so the unlinking itself is refused.
+  await page.route('**/api/auth/games/unlink', refuse);
+  const unlink = async () => {
+    const before = context.dialogs.length;
+    await page.goto('/#/me/games');
+    await page.getByRole('button', { name: 'Від’єднати' }).click();
+    await expect.poll(() => context.dialogs.length).toBe(before + 1);
+    return context.dialogs.at(-1);
+  };
+  expect(await unlink()).not.toContain('рейтинг');
+  await page.goto(URL_ALL);
+  await expect(top(page)).toContainText('після від’єднання акаунта вона лишається й діє для наступного основного');
+  await join(page).click();
+  await expect(leave(page)).toBeVisible();
+  expect(await unlink()).toContain('Ваша згода на рейтинг усіх гравців лишиться й діятиме для наступного основного акаунта');
+  await page.route('**/api/me/privacy', refuse);
+  expect(await unlink()).toContain('Якщо ви берете участь у рейтингу всіх гравців, згода');
 });
 
 test('a name taken away meanwhile: the page says it and leads to the settings', async ({ app, seed, open }) => {
@@ -642,7 +809,7 @@ test('a late answer about the friends does not come among all players', async ({
   await expect(join(page)).toBeVisible();
 });
 
-test('an action of the friends rating that ends after the switch says nothing among all players', async ({ app, seed, open }) => {
+test('an action of the friends rating that fails after the switch is told apart from the rating of all players', async ({ app, seed, open }) => {
   const { page } = await open(await person(app, seed, 'Aster'));
   await page.goto('/#/me/ratings');
   const slow = gate();
@@ -657,7 +824,7 @@ test('an action of the friends rating that ends after the switch says nothing am
   await board(page, 'Усі гравці').click();
   await expect(join(page)).toBeVisible();
   slow.release();
-  await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
+  await expect(toasts(page)).toContainText('Не вдалося підтвердити, що статистику відкрито друзям');
   await expect(panel(page).getByRole('alert')).toHaveCount(0);
   await expect(message(page)).toHaveText('');
   await expect(join(page)).toBeVisible();

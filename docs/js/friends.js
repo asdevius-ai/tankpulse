@@ -1,5 +1,5 @@
-import { call } from './auth.js?v=my10dr8i';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my10dr8i';
+import { call, send } from './auth.js?v=my12xs2r';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my12xs2r';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -13,6 +13,7 @@ const emptyLists = {
   incoming: ['Немає вхідних запитів'], outgoing: ['Немає вихідних запитів'], blocks: ['Немає заблокованих профілів'],
 };
 const unavailable = 'Не вдалося виконати запит';
+const lostSettings = 'Не вдалося підтвердити зміну налаштувань пошуку. Відкрийте «Друзі» і перевірте.';
 const emptySearch = 'Нікого не знайдено або профіль не приймає запити';
 export const tooMany = ['Забагато запитів.', 'Спробуйте за хвилину. Якщо не допоможе, денний обсяг перегляду вичерпано, він оновиться опівночі за UTC.'];
 const errors = {
@@ -25,9 +26,13 @@ export const statuses = {
   block: 'Профіль заблоковано', unblock: 'Профіль розблоковано',
 };
 
-// Requests of a section about other people. An ended session leads to the sign-in page.
-export const apiFor = (signal, live) => async (path, method = 'GET', body) => {
+export const lostRelation = 'Не вдалося підтвердити зміну в друзях. Відкрийте «Друзі» і перевірте.';
+
+// Requests of a section about other people. An ended session leads to the sign-in page. Those with
+// `lost` are changes that go on when the section is left, see send(); the others end with it.
+export const apiFor = (signal, live) => async (path, method = 'GET', body, lost) => {
   try {
+    if (lost) return await send('/api/me/' + path, { method, body, live, lost });
     return await call('/api/me/' + path, { method, body, signal, withCsrf: method !== 'GET' });
   } catch (error) {
     if (error.message === 'login_required' && live()) location.hash = '#/auth/login';
@@ -89,7 +94,8 @@ export function outcomeOf(action, result, error) {
     // One neutral phrase: the reason (cancelled, declined, blocked, inactive) is never told apart.
     return { relation: error.relation || 'none', notice: action === 'accept' && error.relation === 'friend' ? statuses.accept : 'Запит уже неактуальний' };
   }
-  return { problem: action === 'accept' && error.message === 'request_unavailable' ? 'Зараз не вдалося прийняти' : errorMessage(error) };
+  // `unsure`: only the answer may be lost.
+  return { unsure: error.message === 'unavailable', problem: action === 'accept' && error.message === 'request_unavailable' ? 'Зараз не вдалося прийняти' : errorMessage(error) };
 }
 
 export const actionButton = (action, name) => `<button class="btn sm${buttonTone[action] || ''}" type="button" data-friends-action="${action}" aria-label="${labels[action]} — ${esc(name)}">${labels[action]}</button>`;
@@ -480,13 +486,19 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     status();
     ++viewVersion;
     setBusy(true);
-    const outcome = await api(path, method, body).then((result) => outcomeOf(action, result), (error) => outcomeOf(action, null, error));
+    const outcome = await api(path, method, body, lostRelation).then((result) => outcomeOf(action, result), (error) => outcomeOf(action, null, error));
     if (!live()) return;
     if (outcome.problem) {
       alert.innerHTML = failure(outcome.problem);
       setBusy(false);
       if (destructive[action]) restoreRow(index);
       else focus(`${actionFocus} [data-friends-action="${action}"]`) || focus(actionFocus);
+      if (outcome.unsure && !fromFind) {
+        void loadSummary(true);
+        await loadList({ quiet: true });
+        // The list no longer has the person: it was done, only the answer got lost.
+        if (live() && !busy && drawn && !rows.some(({ person }) => person.public_id === card.public_id)) problem();
+      }
       return;
     }
     if (fromFind) paintSearch(index, outcome.relation);
@@ -517,7 +529,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const body = Object.fromEntries(new FormData(form));
     setBusy(true);
     try {
-      const result = await api('social/settings', 'PATCH', body);
+      const result = await api('social/settings', 'PATCH', body, lostSettings).catch(async (error) => {
+        // The answer may have been lost: what the server has now decides.
+        const now = live() && error.message === 'unavailable' && await api('social/settings').catch(() => null);
+        if (now && Object.entries(body).every(([key, value]) => now[key] === value)) return now;
+        throw error;
+      });
       if (!live()) return;
       settings = result;
       status('Налаштування збережено');
@@ -543,7 +560,11 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     setBusy(true);
     let renewed = false;
     try {
-      const result = await api('social/friend-code/rotate', 'POST', {});
+      const result = await api('social/friend-code/rotate', 'POST', {}, 'Не вдалося підтвердити новий код друга. Відкрийте «Друзі» і перевірте.').catch(async (error) => {
+        const now = live() && error.message === 'unavailable' && await api('social/settings').catch(() => null);
+        if (now && now.friend_code !== settings.friend_code) return now;
+        throw error;
+      });
       if (!live()) return;
       settings.friend_code = result.friend_code;
       renewed = true;

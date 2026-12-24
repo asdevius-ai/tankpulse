@@ -1,17 +1,17 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, viewAccount } from './auth.js?v=my10dr8i';
-import { viewRatings } from './boards.js?v=my10dr8i';
-import { readBattle } from './battledata.js?v=my10dr8i';
-import { CONFIG } from './config.js?v=my10dr8i';
-import { tooMany, viewFriends } from './friends.js?v=my10dr8i';
-import { viewFriend } from './friend.js?v=my10dr8i';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my10dr8i';
-import { rollingWn8, summarize } from './wn8.js?v=my10dr8i';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, send, viewAccount } from './auth.js?v=my12xs2r';
+import { viewRatings } from './boards.js?v=my12xs2r';
+import { readBattle } from './battledata.js?v=my12xs2r';
+import { CONFIG } from './config.js?v=my12xs2r';
+import { tooMany, viewFriends } from './friends.js?v=my12xs2r';
+import { viewFriend } from './friend.js?v=my12xs2r';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my12xs2r';
+import { rollingWn8, summarize } from './wn8.js?v=my12xs2r';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my10dr8i';
+} from './ui.js?v=my12xs2r';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -54,7 +54,6 @@ function reveal(container) {
 const idx = (i) => `style="--i:${Math.min(i, 12)}"`;
 const route = (section, game) => `#/me/${section}${game ? '/' + game : ''}`;
 const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + new URLSearchParams(params) : ''), { signal });
-const save = (path, body) => call('/api/me/' + path, { method: 'PATCH', body, withCsrf: true });
 
 // ----------------------------------------------------------------- shared blocks
 
@@ -420,11 +419,16 @@ const levelsHtml = (category, list, chosen) => list.map((value) =>
 
 async function settings(panel, root, signal) {
   const { profile } = root.ctx;
+  // A change made in another section may settle while the levels are being read.
+  let stale = false;
+  root.refreshFriends = () => { stale = true; };
   const { categories } = await api('privacy', null, signal);
   // A name taken from the game tells the nick also when the accounts are closed.
-  const called = profile.display_name?.toLowerCase();
-  const sameNick = called && root.ctx.games.some((game) => game.nickname?.toLowerCase() === called);
-  const hintOf = (category) => (PRIVACY[category]?.[1] ?? '') + (category === 'games' && sameNick ? '. Ім’я вашого профілю збігається з ніком, тому нік видно й так' : '');
+  const sameNick = () => {
+    const called = root.ctx.profile.display_name?.toLowerCase();
+    return called && root.ctx.games.some((game) => game.nickname?.toLowerCase() === called);
+  };
+  const hintOf = (category) => (PRIVACY[category]?.[1] ?? '') + (category === 'games' && sameNick() ? '. Ім’я вашого профілю збігається з ніком, тому нік видно й так' : '');
   panel.innerHTML = `<div class="me-two">
     <form class="me-panel" data-profile><div class="me-sec"><h2>Профіль</h2></div><div class="me-form">
       <label class="me-lab">Ім’я в профілі<span class="small">до 32 символів, без &lt; &gt;. Нік першого WG-акаунта стає початковим іменем під час прив’язки, його можна змінити. Ім’я бачать друзі й ті, хто може вас знайти, навіть якщо профіль приватний, а в рейтингу всіх гравців — усі, хто увійшов. Порожнє: інші бачать «Профіль без імені»<span data-name-rating></span></span>
@@ -451,81 +455,158 @@ async function settings(panel, root, signal) {
     update();
   });
   const privacy = panel.querySelector('[data-privacy]');
-  // What the server said last. Only rows that differ from it are sent: a tab left open must not open
-  // again what another one has closed meanwhile.
-  let levels;
-  const showLevels = (list) => {
-    levels = Object.fromEntries(list.map(({ category, level }) => [category, level]));
-    showRating();
-    for (const input of privacy.querySelectorAll('input')) input.checked = levels[input.name] === input.value;
+  const live = () => !signal.aborted && panel.isConnected;
+  const save = (path, body, what) => send('/api/me/' + path, { method: 'PATCH', body, live, lost: `Не вдалося підтвердити зміну ${what}. Відкрийте «Налаштування» і перевірте.` });
+  const told = privacy.querySelector('[role=status]');
+  // What the server said last, and the rows the person has touched since. Only those are sent: a tab left
+  // open must not open again what another one has closed. And all of them, also when they equal `levels`,
+  // which may be old: a closing must never be taken for nothing to do.
+  let levels = {};
+  const touched = new Set();
+  let version = 0; // a reading that began before a newer one or before a save is too old
+  let saving = false;
+  let ended = false; // the form itself has moved the rating to «Лише я»
+  const chosen = (category) => privacy.querySelector(`input[name="${category}"]:checked`)?.value;
+  const choose = (category, level) => {
+    for (const input of privacy.querySelectorAll(`input[name="${category}"]`)) input.checked = input.value === level;
   };
+
   // Taking part in the rating of all players: here it can only end, joining needs the text of the rating.
   function showRating() {
     const joined = levels.leaderboard === 'public';
     const row = privacy.querySelector('[data-hint=leaderboard]');
     row.innerHTML = joined ? 'Рейтинг усіх гравців: ваше місце, ім’я, аватар, бої, WN8, вінрейт і середню шкоду бачать усі, хто увійшов'
       : 'Вас немає в рейтингу всіх гравців. <a href="#/me/ratings/all">Перейти до рейтингу</a>';
-    privacy.querySelector('[role=radiogroup][data-of=leaderboard]').innerHTML = levelsHtml('leaderboard', joined ? ['private', 'public'] : ['private'], levels.leaderboard);
+    const group = privacy.querySelector('[role=radiogroup][data-of=leaderboard]');
+    const list = joined ? ['private', 'public'] : ['private'];
+    if (group.querySelectorAll('input').length !== list.length) {
+      const held = group.contains(document.activeElement);
+      group.innerHTML = levelsHtml('leaderboard', list, chosen('leaderboard'));
+      if (held) group.querySelector('input').focus({ preventScroll: true });
+    }
     privacy.querySelector('[data-hint=stats]').textContent = hintOf('stats') + (joined ? '. «Лише я» прибере вас і з рейтингу всіх гравців' : '');
     panel.querySelector('[data-name-rating]').textContent = joined ? ', а ви вийдете з рейтингу всіх гравців' : '';
   }
-  // Closed statistics end it as well, and the form shows that before saving.
-  let ended = false;
-  privacy.addEventListener('change', ({ target }) => {
-    const rating = privacy.elements.leaderboard;
-    if (target.name === 'leaderboard') ended = false;
-    if (target.name !== 'stats' || levels.leaderboard !== 'public') return;
-    if (target.value === 'private' && rating.value === 'public') {
-      rating.value = 'private';
+
+  // Closed statistics end it as well, and the form shows that before saving, unless the person has chosen
+  // the rating by hand.
+  function follow() {
+    const closed = chosen('stats') === 'private';
+    if (levels.leaderboard !== 'public') ended = false;
+    else if (closed && !touched.has('leaderboard')) {
+      choose('leaderboard', 'private');
       ended = true;
-    } else if (target.value !== 'private' && ended) {
-      rating.value = 'public';
+    } else if (!closed && ended) {
+      choose('leaderboard', 'public');
       ended = false;
     }
+  }
+
+  // Takes over what the server says, except in rows touched and not saved. Tells whether a level is other
+  // than the form knew it; those of `sent` were changed by the person just now.
+  function showLevels(list, sent = {}) {
+    const latest = Object.fromEntries(list.map(({ category, level }) => [category, level]));
+    const moved = Object.keys(latest).some((category) => levels[category] !== latest[category]
+      && !(category in sent) && !(category === 'leaderboard' && sent.stats === 'private'));
+    levels = latest;
+    if (levels.leaderboard !== 'public') touched.delete('leaderboard');
+    showRating();
+    for (const category of Object.keys(levels)) if (!touched.has(category)) choose(category, levels[category]);
+    ended = false;
+    follow();
+    return moved;
+  }
+  const news = () => `Рівні тим часом змінилися, показано нові.${touched.size ? ' Ваші незбережені зміни лишилися.' : ''}`;
+
+  async function readLevels() {
+    if (saving || !live()) return;
+    const asked = ++version;
+    const answer = await api('privacy', null, signal).catch(() => null);
+    if (answer && live() && asked === version && showLevels(answer.categories)) told.textContent = news();
+  }
+
+  // Sends the rows touched and tells what came of it. Without an answer the levels are read again: they
+  // may have been saved.
+  async function savePrivacy() {
+    if (chosen('leaderboard') === 'public' && chosen('stats') === 'private') {
+      return 'Нічого не збережено. Для рейтингу всіх гравців потрібна відкрита статистика: виберіть у рядку «Статистика» рівень «Друзі» або в рядку «Рейтинги» — «Лише я».';
+    }
+    // Moved there and back in a tab left open, the rating must not begin again.
+    if (chosen('leaderboard') === 'public') touched.delete('leaderboard');
+    const sent = Object.fromEntries([...touched].map((category) => [category, chosen(category)]));
+    const some = touched.size > 0;
+    const member = levels.leaderboard === 'public';
+    version++;
+    saving = true;
+    let answer;
+    let failed = false;
+    try {
+      answer = some ? await save('privacy', sent, 'приватності') : await api('privacy', null, signal);
+    } catch (error) {
+      if (!some) throw error;
+      answer = await api('privacy', null, signal).catch(() => { throw error; });
+      const now = Object.fromEntries(answer.categories.map(({ category, level }) => [category, level]));
+      failed = Object.entries(sent).some(([category, level]) => now[category] !== level);
+    } finally {
+      saving = false;
+    }
+    // The person may have gone on choosing meanwhile.
+    if (!failed) for (const category in sent) if (chosen(category) === sent[category]) touched.delete(category);
+    const moved = showLevels(answer.categories, failed ? {} : sent);
+    if (failed) return `Не вдалося зберегти. Спробуйте ще раз.${moved ? ` ${news()}` : ''}`;
+    if (!some) return moved ? news() : 'Змін немає.';
+    return `Зміни збережено.${member && levels.leaderboard !== 'public' ? ' Вас прибрано з рейтингу всіх гравців.' : ''}${moved ? ` ${news()}` : ''}`;
+  }
+
+  async function saveProfile(form) {
+    const data = Object.fromEntries(new FormData(form));
+    if (Array.from(data.display_name.trim()).length > 32 || Array.from(data.bio).length > 280) {
+      return 'Ім’я має містити до 32 символів, опис — до 280.';
+    }
+    const id = Number(data.avatar);
+    data.avatar = id ? { kind: 'builtin', id } : { kind: 'initials' };
+    let updated;
+    try {
+      updated = await save('profile', data, 'профілю');
+    } catch (error) {
+      // Without a name the rating ends in the same step, and only the answer may be lost.
+      void readLevels();
+      throw error;
+    }
+    if (!live()) return '';
+    root.ctx.profile = updated.profile;
+    drawStrip(root);
+    privacy.querySelector('[data-hint=games]').textContent = hintOf('games');
+    // Without a name the server has ended it in the same step. Choices not saved yet stay.
+    const left = !updated.profile.display_name && levels.leaderboard === 'public';
+    if (left) {
+      version++;
+      showLevels(Object.entries({ ...levels, leaderboard: 'private' }).map(([category, level]) => ({ category, level })));
+    }
+    return left ? 'Зміни збережено. Вас прибрано з рейтингу всіх гравців.' : 'Зміни збережено.';
+  }
+
+  privacy.addEventListener('change', ({ target }) => {
+    touched.add(target.name);
+    if (target.name === 'leaderboard') ended = false;
+    if (target.name === 'stats' && chosen('leaderboard') === 'public') touched.delete('leaderboard');
+    follow();
   });
   showLevels(categories);
+  root.refreshFriends = () => {
+    void refreshSocialSummary();
+    return readLevels();
+  };
+  signal.addEventListener('abort', () => { delete root.refreshFriends; }, { once: true });
+  if (stale) void readLevels();
   for (const form of panel.querySelectorAll('form')) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = form.querySelector('button[type=submit]'), status = form.querySelector('[role=status]');
       button.disabled = true;
       status.textContent = '';
-      const data = Object.fromEntries(new FormData(form));
-      const editing = form.hasAttribute('data-profile');
       try {
-        if (editing) {
-          if (Array.from(data.display_name.trim()).length > 32 || Array.from(data.bio).length > 280) {
-            status.textContent = 'Ім’я має містити до 32 символів, опис — до 280.';
-            return;
-          }
-          const id = Number(data.avatar);
-          data.avatar = id ? { kind: 'builtin', id } : { kind: 'initials' };
-        }
-        if (!editing) {
-          if (data.leaderboard === 'public' && data.stats === 'private') {
-            status.textContent = 'Нічого не збережено. Для рейтингу всіх гравців потрібна відкрита статистика: виберіть у рядку «Статистика» рівень «Друзі» або в рядку «Рейтинги» — «Лише я».';
-            return;
-          }
-          const changed = Object.entries(data).filter(([category, level]) => levels[category] !== level);
-          const answer = changed.length ? await save('privacy', Object.fromEntries(changed)) : await api('privacy', null, signal);
-          const left = levels.leaderboard === 'public';
-          ended = false;
-          showLevels(answer.categories);
-          status.textContent = !changed.length ? 'Змін немає.' : left && levels.leaderboard !== 'public' ? 'Зміни збережено. Вас прибрано з рейтингу всіх гравців.' : 'Зміни збережено.';
-          return;
-        }
-        const updated = await save('profile', data);
-        if (panel.isConnected) {
-          root.ctx.profile = updated.profile;
-          drawStrip(root);
-        }
-        // Without a name the server has ended it in the same step. Choices not saved yet stay.
-        const left = !updated.profile.display_name && levels.leaderboard === 'public';
-        if (left) {
-          levels.leaderboard = 'private';
-          showRating();
-        }
-        status.textContent = left ? 'Зміни збережено. Вас прибрано з рейтингу всіх гравців.' : 'Зміни збережено.';
+        status.textContent = await (form === privacy ? savePrivacy() : saveProfile(form));
       } catch (error) {
         status.textContent = ['invalid_display_name', 'invalid_bio'].includes(error.message)
           ? 'Перевірте довжину й символи в імені та описі.' : 'Не вдалося зберегти. Спробуйте ще раз.';

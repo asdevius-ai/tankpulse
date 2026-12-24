@@ -234,6 +234,25 @@ for (const [verb, sql, notice] of [
   });
 }
 
+test('an action whose answer is lost is settled by the next reading', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed);
+  befriend(app, birch, await person(app, seed, 'Cedar', { games: 0, open: ['friends'] }));
+  const { page } = await open(aster);
+  await page.goto(url(birch));
+  await tab(page, 'Друзі').click();
+  const lose = async (route) => { await route.fetch(); await route.abort('connectionreset'); };
+  await page.route('**/api/me/friend-requests', lose, { times: 1 });
+  await action(page, 'Надіслати запит', 'Cedar').click();
+  await expect(action(page, 'Скасувати', 'Cedar')).toBeVisible();
+  await expect(view(page).getByRole('alert')).toHaveCount(0);
+  await page.route('**/api/me/friends/*', lose, { times: 1 });
+  await more(page, 'Birch').click();
+  await action(page, 'Видалити', 'Birch').click();
+  await view(page).getByRole('button', { name: 'Підтвердити' }).click();
+  await expect(view(page)).toContainText(GONE);
+  await expect(view(page).getByRole('alert')).toHaveCount(0);
+});
+
 test('after an unfriend the page is empty at once, also when the next reading fails', async ({ app, seed, open }) => {
   const { aster, birch } = await pair(app, seed);
   const { page } = await open(aster);

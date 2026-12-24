@@ -146,6 +146,22 @@ test('closed statistics: the own row says so, one button opens only them and nam
   expect(levels).toEqual(['stats']);
 });
 
+test('opening the statistics whose answer is lost is settled by the next reading', async ({ app, seed, open }) => {
+  const { page } = await open(await seed({ google: 'g-ratings-lost', games: [790] }));
+  await page.goto('/#/me/ratings');
+  const share = page.locator('.ratings-panel').getByRole('button', { name: 'Відкрити друзям' });
+  const alert = page.locator('.ratings-panel').getByRole('alert');
+  const patches = (answer) => page.route('**/api/me/privacy', (route) => (route.request().method() === 'PATCH' ? answer(route) : route.fallback()), { times: 1 });
+  await patches((route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+  await share.click();
+  await expect(alert).toHaveText('Не вдалося виконати запит');
+  await expect(share).toBeEnabled();
+  await patches(async (route) => { await route.fetch(); await route.abort('connectionreset'); });
+  await share.click();
+  await expect(share).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
+});
+
 test('no friends, friends who show nothing and no main account', async ({ app, seed, open }) => {
   const aster = await person(app, seed, 'Aster', { battles: [{ battles: 60, damage: 1500 }], open: ['stats'] });
   const elm = await person(app, seed, 'Elm', { battles: [{ battles: 90, damage: 900 }] });

@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my10dr8i';
-import { avatar, esc, icon, toast } from './ui.js?v=my10dr8i';
+import { CONFIG } from './config.js?v=my12xs2r';
+import { avatar, esc, icon, toast } from './ui.js?v=my12xs2r';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -59,14 +59,14 @@ const MESSAGES = {
 };
 const message = (code) => MESSAGES[code] || 'Не вдалося виконати дію.';
 
-export async function call(path, { method = 'GET', body, withCsrf = false, signal } = {}) {
+export async function call(path, { method = 'GET', body, withCsrf = false, signal, keepalive } = {}) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (withCsrf) headers['X-CSRF-Token'] = csrf || '';
   let res;
   try {
     res = await fetch(base() + path, {
-      method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store', signal,
+      method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', cache: 'no-store', signal, keepalive,
     });
   } catch {
     throw new Error('unavailable');
@@ -78,6 +78,31 @@ export async function call(path, { method = 'GET', body, withCsrf = false, signa
     throw error;
   }
   return data;
+}
+
+// For the outcome of something asked for in a section that the person has left meanwhile: a toast, but
+// only while the same session is still here. Another tab may have changed it, so that is asked first.
+export function laterNotice() {
+  const asked = csrf;
+  return async (text) => {
+    if (asked === csrf) await syncSession();
+    if (signedIn && asked === csrf) toast(esc(text));
+  };
+}
+
+// A change that the person has asked for goes on when they leave the section or the page. `live` tells
+// whether the section is still there to show a failure; when it is not, `lost` is said instead, and the
+// section shown now reads again: its first reading may have come before the change.
+export async function send(path, { method, body, live, lost }) {
+  const later = laterNotice();
+  try {
+    return await call(path, { method, body, withCsrf: true, keepalive: true });
+  } catch (error) {
+    if (!live() && error.message !== 'login_required') void later(lost);
+    throw error;
+  } finally {
+    if (!live()) void document.querySelector('.me-view')?.refreshFriends?.();
+  }
 }
 
 export async function deriveKey(email, password) {
@@ -156,6 +181,8 @@ export function adoptSession(token) {
     incomingRequests = 0;
     socialRequest = null;
   }
+  // Notices of one person do not stay for the next one.
+  if (changed) document.getElementById('toasts')?.replaceChildren();
   paintSocialIndicators();
 }
 
@@ -385,8 +412,21 @@ function gamesSection(me, freshToken) {
 
 const CONFIRM = {
   pause: 'Призупинити збір? Бої, зіграні під час паузи, не потраплять в історію TankPulse.',
-  unlink: 'Від’єднати акаунт? Історія збережеться прихованою, збір зупиниться, ключі BattleSync буде відкликано.',
+  unlink: unlinkText,
 };
+const UNLINK = 'Від’єднати акаунт? Історія збережеться прихованою, збір зупиниться, ключі BattleSync буде відкликано.';
+
+// The consent to the rating of all players belongs to the profile and stays without the account.
+async function unlinkText() {
+  const stays = 'згода на рейтинг усіх гравців лишиться й діятиме для наступного основного акаунта. Вийти можна в самому рейтингу.';
+  try {
+    const { categories } = await call('/api/me/privacy');
+    const joined = categories.some(({ category, level }) => category === 'leaderboard' && level === 'public');
+    return joined ? `${UNLINK} Ваша ${stays}` : UNLINK;
+  } catch {
+    return `${UNLINK} Якщо ви берете участь у рейтингу всіх гравців, ${stays}`;
+  }
+}
 
 function reauthDialog(app, me, action, resume) {
   const dialog = document.createElement('dialog');
@@ -491,8 +531,13 @@ export async function viewAccount(app, section, freshToken = null) {
   let rechecked = false;
   const actionButtons = new Map();
   const protect = (action, execute, confirmation, recent = true) => {
+    let asking = false;
     const run = async (afterProof = false) => {
-      const prompt = confirmation || (afterProof && action.startsWith('token:') ? 'Створити ключ BattleSync?' : null);
+      if (asking) return;
+      asking = true;
+      const prompt = (typeof confirmation === 'function' ? await confirmation() : confirmation)
+        || (afterProof && action.startsWith('token:') ? 'Створити ключ BattleSync?' : null);
+      asking = false;
       if (!app.isConnected || (prompt && !confirm(prompt))) return;
       try { await execute(); }
       catch (err) {

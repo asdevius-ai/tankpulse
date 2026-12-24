@@ -108,8 +108,10 @@ test.describe(() => {
     const { page } = await open(aster);
     await visit(page, birch, 4);
     const days = await view(page).locator('.me-blist [data-body]').evaluate((body) => [...body.children].map((c) => (c.className === 'me-daysep' ? 'day' : c.querySelector('.c-t').textContent)));
-    const zone = await page.evaluate(() => new Date().getTimezoneOffset());
-    const local = [25, 23, 5, 1].map((h) => new Date((midnight + h * 3600 - zone * 60) * 1000).toISOString());
+    // The offset of each battle: the clocks may have changed between them.
+    const times = [25, 23, 5, 1].map((h) => midnight + h * 3600);
+    const zones = await page.evaluate((list) => list.map((ts) => new Date(ts * 1000).getTimezoneOffset()), times);
+    const local = times.map((ts, i) => new Date((ts - zones[i] * 60) * 1000).toISOString());
     const wanted = local.flatMap((t, i) => [...(i && t.slice(0, 10) === local[i - 1].slice(0, 10) ? [] : ['day']), t.slice(11, 16)]);
     expect(days).toEqual(wanted);
     const names = await view(page).locator('.me-daysep').allTextContents();
@@ -245,7 +247,7 @@ test('coming back brings new battles on top, keeps the rest and moves nothing', 
   expect(await damage(page)).toEqual([4321, ...first(60)]);
 });
 
-test('a new battle inside the list, at its end or on a page that was the last one is not lost', async ({ app, seed, open }) => {
+test('a new battle inside the first page of the list, or at the end of a list of one page, is not lost', async ({ app, seed, open }) => {
   const { aster, birch } = await pair(app, seed);
   const { page } = await open(aster);
   await visit(page, birch);
@@ -284,7 +286,97 @@ test('a new battle inside the list, at its end or on a page that was the last on
   await expect.poll(() => damage(page)).toEqual([...oldest, 2001, 2002]);
 });
 
-test('the tanks of the earlier main account go with every reading of the list', async ({ app, seed, open }) => {
+test('when all pages were shown, a battle that belongs on the last one comes with the return', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed, 50);
+  const { page } = await open(aster);
+  await visit(page, birch);
+  await sort(page, 'Час').click();
+  await expect(sort(page, 'Час')).toHaveText('Час ▲');
+  await expect(rows(page)).toHaveCount(25);
+  await button(page, 'Показати ще').click();
+  await expect(rows(page)).toHaveCount(50);
+  await expect(button(page, 'Показати ще')).toBeHidden();
+  const oldest = first(50).reverse();
+  // The last page was full: the new battle is behind the button.
+  battle(app, 502, { ts: now() - 4, damage: 2001 });
+  await focusWindow(page);
+  await button(page, 'Показати ще').click();
+  await expect.poll(() => damage(page)).toEqual([...oldest, 2001]);
+  await expect(button(page, 'Показати ще')).toBeHidden();
+  battle(app, 502, { ts: now() - 3, damage: 2002 });
+  await focusWindow(page);
+  await expect.poll(() => damage(page)).toEqual([...oldest, 2001, 2002]);
+  await expect(view(page).locator('[data-total]')).toHaveText('показано 52');
+  // Newest first: one confirmed late, between the two oldest.
+  await sort(page, 'Час').click();
+  await expect(rows(page)).toHaveCount(25);
+  await button(page, 'Показати ще').click();
+  await expect(rows(page)).toHaveCount(50);
+  await button(page, 'Показати ще').click();
+  await expect(rows(page)).toHaveCount(52);
+  battle(app, 502, { ts: now() - 3600 - 48 * 10800 - 5400, damage: 3003 });
+  await focusWindow(page);
+  await expect.poll(() => damage(page)).toEqual([2002, 2001, ...first(49), 3003, 1049]);
+});
+
+test('nothing for the filter any more: the old rows go at once, also when the next reading fails', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed);
+  const { page } = await open(aster);
+  await visit(page, birch);
+  await button(page, 'Перемоги').click();
+  await expect(rows(page).locator('.res.win')).toHaveCount(25);
+  app.db.prepare('DELETE FROM records WHERE account_id = 502 AND wins = 1').run();
+  let release;
+  const held = new Promise((done) => { release = done; });
+  await page.route(/\/battles\?(.*&)?limit=1(&|$)/, async (route) => {
+    await held;
+    await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+  });
+  await focusWindow(page);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(view(page).locator('[data-total]')).toHaveText('');
+  release();
+  await expect(view(page).locator('.rt-history').getByRole('alert')).toHaveText('Не вдалося завантажити історію боїв');
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('one tank after another in the filter from the keyboard reads the list of tanks once', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed);
+  const { page } = await open(aster);
+  const asked = [];
+  page.on('request', (r) => { if (TANKS.test(r.url())) asked.push(r.url()); });
+  await visit(page, birch);
+  await select(page).focus();
+  await expect(select(page).getByRole('option')).toHaveCount(3);
+  const seen = new Set();
+  for (let i = 0; i < 2; i++) {
+    const read = page.waitForResponse((r) => ROUTE.test(r.url()));
+    await page.keyboard.press('ArrowDown');
+    await read;
+    await expect(rows(page)).toHaveCount(25);
+    seen.add(await select(page).inputValue());
+  }
+  expect([...seen].sort()).toEqual([String(ONE), String(TWO)].sort());
+  await button(page, 'Перемоги').click();
+  await expect(rows(page).locator('.res.win')).toHaveCount(20);
+  await sort(page, 'Шкода').click();
+  await expect(sort(page, 'Шкода')).toHaveAttribute('aria-pressed', 'true');
+  await select(page).focus();
+  await expect(select(page).getByRole('option')).toHaveCount(3);
+  expect(asked).toHaveLength(1);
+});
+
+test('several battles counted together are named in the right number', async ({ app, seed, open }) => {
+  const { aster, birch } = await pair(app, seed, 0);
+  const counts = [2, 3, 5, 11, 14, 21, 22, 25, 101, 112];
+  counts.forEach((battles, i) => battle(app, 502, { battles, ts: now() - 100 - i }));
+  const { page } = await open(aster);
+  await visit(page, birch, counts.length);
+  const said = await rows(page).locator('.res').allTextContents();
+  expect(said.map((text) => text.split(' разом')[0])).toEqual(['2 бої', '3 бої', '5 боїв', '11 боїв', '14 боїв', '21 бій', '22 бої', '25 боїв', '101 бій', '112 боїв']);
+});
+
+test('the tanks of the earlier main account go with a return, a new beginning and a choice that finds nothing', async ({ app, seed, open }) => {
   const { aster, birch } = await pair(app, seed);
   const { page: friend } = await open(birch);
   const { page } = await open(aster);
@@ -293,13 +385,14 @@ test('the tanks of the earlier main account go with every reading of the list', 
   const touch = async (wanted) => { await select(page).focus(); await expect.poll(options).toEqual(wanted); };
   const both = ['', String(ONE), String(TWO)];
   await visit(page, birch);
-  // A click on a filter.
   await touch(both);
-  await button(page, 'Перемоги').focus();
-  await swap(503);
   await button(page, 'Перемоги').click();
+  await expect(rows(page).locator('.res.win')).toHaveCount(25);
+  expect(await options()).toEqual(both);
+  await swap(503);
+  await focusWindow(page);
   await expect(rows(page)).toHaveCount(3);
-  expect(await options()).toEqual(['']);
+  await expect.poll(options).toEqual(['']);
   await touch(['', String(THREE)]);
   // Nothing for the filter, before and after the change.
   await button(page, 'Нічиї').click();
@@ -317,7 +410,11 @@ test('the tanks of the earlier main account go with every reading of the list', 
   await swap(502);
   await button(page, 'Скинути фільтри').click();
   await expect(rows(page)).toHaveCount(25);
-  await touch(both);
+  // A tank of the account before has no battles here, and the list is read again.
+  await touch(['', String(THREE)]);
+  await select(page).selectOption(String(THREE));
+  await expect(view(page)).toContainText('Боїв за цими умовами немає.');
+  await expect.poll(options).toEqual(expect.arrayContaining(both));
   await select(page).selectOption(String(TWO));
   await expect(view(page).locator('[data-total]')).toHaveText('показано 25');
   await expect.poll(options).toEqual(both);

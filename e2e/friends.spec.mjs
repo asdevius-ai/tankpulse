@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, cookieFor, fits, recordMotion, setHidden, still } from './support/helpers.mjs';
+import { apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, still } from './support/helpers.mjs';
 
 const route = '/#/me/friends';
 const tabs = (page) => page.locator('.friends-panel').getByRole('tab');
@@ -927,4 +927,55 @@ test('every state fits 1440, 390 and 320 px and an open menu is above the next r
     await expect(page.locator('.friends-panel')).toContainText('Немає заблокованих профілів');
     expect(await fits(page), `blocks at ${width}`).toBe(true);
   }
+});
+
+test('changes whose answer is lost are settled by reading again', async ({ app, seed, open }) => {
+  const { page, user } = await player(seed, open, 'Aster');
+  const { user: birch } = await player(seed, open, 'Birch');
+  befriend(app, user, birch);
+  await page.reload();
+  const lose = async (route) => { await route.fetch(); await route.abort('connectionreset'); };
+  const alert = page.locator('.friends-panel').getByRole('alert');
+  await page.route('**/api/me/friends/*', lose, { times: 1 });
+  await more(page, 'Birch').click();
+  await action(page, 'Видалити', 'Birch').click();
+  await confirm(page);
+  await expect(more(page, 'Birch')).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
+
+  await tab(page, 'Знайти').click();
+  await page.getByLabel('Хто може надсилати запити').selectOption('nobody');
+  await page.route('**/api/me/social/settings', (r) => (r.request().method() === 'PATCH' ? lose(r) : r.fallback()));
+  await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
+  await expect(page.locator('.friends-feedback')).toHaveText('Налаштування збережено');
+  await expect(alert).toHaveCount(0);
+
+  const code = (await apiGet(page, '/api/me/social/settings')).body.friend_code;
+  await page.route('**/api/me/social/friend-code/rotate', lose, { times: 1 });
+  await page.locator('[data-friends-rotate=ask]').click();
+  await page.locator('[data-friends-rotate=confirm]').click();
+  await expect(page.locator('.friends-feedback')).not.toHaveText('');
+  const now = (await apiGet(page, '/api/me/social/settings')).body.friend_code;
+  expect(now).not.toBe(code);
+  await expect(page.locator('[data-friends-code]')).toContainText(now);
+  await expect(alert).toHaveCount(0);
+});
+
+test('a block goes on when the section is left at once', async ({ app, seed, open }) => {
+  const { page, user } = await player(seed, open, 'Aster');
+  const { user: birch } = await player(seed, open, 'Birch');
+  befriend(app, user, birch);
+  await page.reload();
+  let release;
+  const held = new Promise((done) => { release = done; });
+  await page.route('**/api/me/blocks/*', async (r) => { await held; await r.continue().catch(() => {}); });
+  const asked = page.waitForRequest('**/api/me/blocks/*');
+  await more(page, 'Birch').click();
+  await action(page, 'Заблокувати', 'Birch').click();
+  await confirm(page);
+  await asked;
+  await page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name: 'Рейтинги' }).click();
+  await expect(page.locator('.ratings-panel')).toBeVisible();
+  release();
+  await expect.poll(() => count(app, 'SELECT count(*) AS n FROM user_blocks')).toBe(1);
 });

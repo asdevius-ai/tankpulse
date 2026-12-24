@@ -2,13 +2,15 @@
 // GET /api/me/ratings/global, joining and leaving. Places and order come from the server. The rows lead
 // nowhere and carry nothing that tells who a person is to the viewer. The answer lives in this closure
 // only; another period or order drops it, so nobody who has left comes back from an earlier one.
-import { apiFor, errorMessage, failure, loading } from './friends.js?v=my10dr8i';
-import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my10dr8i';
-import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my10dr8i';
-import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my10dr8i';
+import { laterNotice } from './auth.js?v=my12xs2r';
+import { apiFor, errorMessage, failure, loading } from './friends.js?v=my12xs2r';
+import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my12xs2r';
+import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my12xs2r';
+import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my12xs2r';
 
 const settings = (text) => `<a href="#/me/settings">${text}</a>`;
 const LEAVING = `Вийти можна будь-коли, це діє одразу. Статистика для друзів лишиться відкритою, закрити її можна в ${settings('налаштуваннях')}.`;
+const lost = (what) => `Не вдалося підтвердити ${what}. Відкрийте рейтинг усіх гравців і перевірте.`;
 const PERIOD = { d7: 'за 7 днів', d30: 'за 30 днів', b100: 'за останніми боями' };
 
 const MEMBER = `<div class="me-sec"><h2>Ваша участь <span class="tag good"><i class="dot-s"></i>Берете участь</span></h2><button class="btn" type="button" data-ratings-leave>Вийти з рейтингу</button></div>
@@ -20,7 +22,7 @@ const NAME = `<div class="me-sec"><h2 tabindex="-1">Взяти участь</h2>
 // The consent (ADR-022). What the button sends hangs on it as `stats` and is written together with the
 // sentence that says it, so a click never opens more than the text above it tells.
 const joinHtml = ({ open, name }, sameNick) => `<div class="me-sec"><h2 tabindex="-1">Взяти участь</h2></div>
-  <p class="muted">Усі, хто увійшов у TankPulse, побачать ваше місце, ім’я, аватар, кількість боїв, WN8, вінрейт і середню шкоду за 7 днів, 30 днів та останні 100 боїв. Бої до прив’язки акаунта теж враховано. Танків та історії боїв рейтинг не показує. Вийти можна будь-коли, це діє одразу.</p>
+  <p class="muted">Усі, хто увійшов у TankPulse, побачать ваше місце, ім’я, аватар, кількість боїв, WN8, вінрейт і середню шкоду за 7 днів, 30 днів та останні 100 боїв. Бої до прив’язки акаунта теж враховано. Танків та історії боїв рейтинг не показує. Вийти можна будь-коли, це діє одразу. Згода стосується профілю: після від’єднання акаунта вона лишається й діє для наступного основного.</p>
   ${open ? '' : `<p><b>Статистика також відкриється друзям.</b> <span class="muted">Вони побачать її на вашій сторінці й у рейтингу друзів. Після виходу з рейтингу вона лишиться відкритою, закрити її можна в ${settings('налаштуваннях')}.</span></p>`}
   ${sameNick ? noteHtml('alert', `Ваше ім’я збігається з ніком у грі, тож усі побачать нік <b>${esc(name)}</b>. ${settings('Змінити ім’я')}`)
     : noteHtml('user', `Вас побачать як <b>${esc(name)}</b>. ${settings('Змінити ім’я')}`)}
@@ -79,6 +81,16 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
     if (part.joined) put(top.querySelector('[data-ratings-text]'), reason() + LEAVING, true);
   }
 
+  // Before joining: whether the consent on screen still tells the truth. A new text needs a new click.
+  async function check(agreed) {
+    const now = await readTerms();
+    if (!now) return new Error('unavailable');
+    terms = now;
+    if (!now.name) return new Error('profile_name_required');
+    if (agreed.open && !now.open) return new Error('stats_required');
+    return now.open !== agreed.open || now.name !== agreed.name ? new Error('terms_changed') : null;
+  }
+
   // Joins or leaves. The next reading shows the result, whatever became of the request.
   async function change(button, joining) {
     const levels = joining ? { leaderboard: 'public', ...(button.dataset.ratingsJoin === 'stats' && { stats: 'friends' }) } : { leaderboard: 'private' };
@@ -87,9 +99,11 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
     feedback.textContent = '';
     alert.innerHTML = '';
     wanted = null;
-    let refused = null;
+    const later = laterNotice();
+    let refused = joining ? await check(terms) : null;
+    if (!live()) return void later('Участь у рейтингу всіх гравців не ввімкнено: ви перейшли на іншу сторінку.');
     try {
-      await api('privacy', 'PATCH', levels);
+      if (!refused) await api('privacy', 'PATCH', levels, lost(joining ? 'участь у рейтингу' : 'вихід з рейтингу'));
     } catch (error) {
       refused = error;
     }
@@ -104,6 +118,8 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
     } else if (refused.message === 'stats_required') {
       alert.innerHTML = failure('Участь не ввімкнено: вашу статистику тим часом закрито. Прочитайте оновлений текст');
       terms = { ...terms, open: false };
+    } else if (refused.message === 'terms_changed') {
+      alert.innerHTML = failure('Участь не ввімкнено: дані вашого профілю тим часом змінилися. Прочитайте оновлений текст');
     } else {
       alert.innerHTML = failure(errorMessage(refused));
       if (refused.message === 'profile_name_required') terms = { ...terms, name: null };
@@ -169,7 +185,7 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
     feedback.textContent = '';
     markPeriod(main, ui.window);
     if (find('[data-slot]')) {
-      body.style.minHeight = `${body.offsetHeight}px`;
+      body.style.minHeight = `${body.getBoundingClientRect().height}px`;
       if (find('tbody')) {
         find('thead').innerHTML = headHtml(ui, sortsOf(ui.window));
         find('tbody').shown = null;

@@ -1,10 +1,10 @@
 // The battle history: what the own tab (profile.js) and the one on the page of a friend draw alike,
 // and the list of a friend itself (Phase 07.5). The battles of a friend live in the closure of
 // friendHistory() only and go with the tab.
-import { failure, loading, tooMany } from './friends.js?v=my10dr8i';
-import { noteHtml } from './ratings.js?v=my10dr8i';
-import { summarize } from './wn8.js?v=my10dr8i';
-import { appear, emptyHtml, esc, fmt0, icon, play, segment, tankHtml, wn8Html } from './ui.js?v=my10dr8i';
+import { failure, loading, tooMany } from './friends.js?v=my12xs2r';
+import { noteHtml } from './ratings.js?v=my12xs2r';
+import { summarize } from './wn8.js?v=my12xs2r';
+import { appear, emptyHtml, esc, fmt0, icon, play, segment, tankHtml, wn8Html } from './ui.js?v=my12xs2r';
 
 const DAY = 86400;
 const PAGE = 25;
@@ -19,8 +19,11 @@ export const historySegments = (filters) => `${segment('days', 'Період', [
       ${segment('result', 'Результат', [['all', 'Усі'], ['win', 'Перемоги'], ['loss', 'Поразки'], ['draw', 'Нічиї']], filters.result)}`;
 export const nextSort = (clicked, sort) => (clicked === 'damage' ? 'damage' : sort === 'recent' ? 'oldest' : 'recent');
 
+const forms = new Intl.PluralRules('uk');
+export const battlesText = (n) => `${fmt0(n)} ${{ one: 'бій', few: 'бої' }[forms.select(n)] ?? 'боїв'}`;
+
 export function resultHtml(b) {
-  if (b.battles > 1) return `<span class="res multi">${fmt0(b.battles)} боїв разом · ${fmt0(b.wins)}П / ${fmt0(b.losses)}Н</span>`;
+  if (b.battles > 1) return `<span class="res multi">${battlesText(b.battles)} разом · ${fmt0(b.wins)}П / ${fmt0(b.losses)}Н</span>`;
   if (b.wins) return '<span class="res win">Перемога</span>';
   return b.losses ? '<span class="res loss">Поразка</span>' : '<span class="res draw">Нічия</span>';
 }
@@ -66,10 +69,11 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
   let shown = []; // all battles in the list
   let params = {}; // of the list; the cursor belongs to exactly these
   let next = null;
+  let tail = null; // the last page after the first one: its cursor and the number of its battles
   let lastDay = null;
   let request = 0;
   let tanks = null; // null: to be read when the filter is touched
-  let age = 0; // of the list of tanks: an answer asked for before it changed is too old
+  let age = 0; // of the list of tanks: an answer asked for before it was dropped is too old
   let placed = null; // what stands instead of the list and its filters
   let ended = false;
   panel.innerHTML = '<div class="me-sec"><h2 tabindex="-1">Історія боїв</h2><span class="muted small" data-total></span></div><div class="rt-stack" data-history></div>';
@@ -149,11 +153,15 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
     select.innerHTML = tankOptions(filters.tank && !some.includes(Number(filters.tank)) ? [Number(filters.tank), ...some] : some, state, filters.tank);
   }
 
-  // Every new reading of the list may be that of another account, and the answer does not say so. The
-  // tanks are read again when the filter is touched, or at once for a person who is in it.
-  function forgetTanks() {
+  // The list of tanks costs a reading of the whole history, so it stays while only the filters and the
+  // order change. After a return, a new beginning or an empty history it may be that of another account:
+  // it is read again when the filter is touched, or at once for a person who is in it.
+  function dropTanks() {
     age++;
     setTanks(null);
+  }
+  function forgetTanks() {
+    dropTanks();
     if (held('select')) void askTanks();
   }
 
@@ -175,19 +183,29 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
   const problem = (error, title) => (error.message === 'rate_limited' ? tooMany.join(' ') : title);
 
   // Without a battle for these filters it matters whether there are any at all: if not, the history
-  // may have been closed, and what is left of it on the page goes, too.
-  async function drawEmpty(current) {
-    const none = !filtered() || !(await read({ limit: 1 })).items.length;
-    if (!current()) return;
+  // may have been closed, and what is left of it on the page goes, too. The rows go before that is known.
+  async function drawEmpty(current, returned = false) {
     shown = [];
-    next = null;
+    next = tail = null;
+    let none = !filtered();
+    if (!none) {
+      if (find('[data-body]')?.childElementCount) clearRows();
+      try {
+        none = !(await read({ limit: 1 })).items.length;
+      } catch (error) {
+        if (current()) dropTanks();
+        throw error;
+      }
+      if (!current()) return;
+    }
     if (none) {
       filters = unfiltered();
       replace(NOTHING);
       return forgetTanks();
     }
     drawFrame();
-    forgetTanks();
+    // A tank of the list always has battles, unless the list is that of another account.
+    if (returned || (filters.tank && !filters.days && filters.result === 'all')) forgetTanks();
     const lost = find('[data-list]').contains(document.activeElement) || held('[data-more]');
     find('[data-list]').innerHTML = NO_MATCH;
     find('[data-more]').hidden = true;
@@ -196,38 +214,45 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
     if (lost) focus('[data-reset]');
   }
 
-  // The first page, after a change of the filters or of what is behind the list. A quiet one leaves
-  // what is there until it knows more.
+  // Takes the rows away while the filters, the head and the focus stay.
+  function clearRows() {
+    const lost = held('[data-reset]') || held('[data-more]');
+    if (find('.me-blist')) {
+      drawHead();
+      find('[data-body]').replaceChildren();
+    } else find('[data-list]').replaceChildren();
+    find('[data-more]').hidden = true;
+    find('[data-total]').textContent = '';
+    say('Завантаження…');
+    if (lost) focus('h2');
+  }
+
+  // Nothing could be read and there is nothing to keep.
+  function broken(error) {
+    const html = failure(problem(error, 'Не вдалося завантажити історію боїв'), 'battles');
+    if (!find('.me-filters')) return replace(html);
+    find('[data-list]').innerHTML = html;
+    say();
+  }
+
+  // The first page, after a change of the filters or of what is behind the list. A quiet one, after a
+  // return, leaves what is there until it knows more.
   function start(quiet = false) {
     params = { limit: PAGE, result: filters.result, sort: filters.sort };
     if (filters.days) params.from = Math.floor(Date.now() / 1000) - Number(filters.days) * DAY;
     if (filters.tank) params.tank = filters.tank;
     shown = [];
-    next = null;
+    next = tail = null;
     if (quiet) say();
-    else if (find('.me-filters')) {
-      const lost = held('[data-reset]') || held('[data-more]');
-      if (find('.me-blist')) {
-        drawHead();
-        find('[data-body]').replaceChildren();
-      } else find('[data-list]').replaceChildren();
-      find('[data-more]').hidden = true;
-      find('[data-total]').textContent = '';
-      say('Завантаження…');
-      if (lost) focus('h2');
-    } else replace(loading('Завантажуємо історію боїв…'));
+    else if (find('.me-filters')) clearRows();
+    else replace(loading('Завантажуємо історію боїв…'));
     return step(() => read(params), (page, current) => {
-      if (!page.items.length) return drawEmpty(current);
+      if (!page.items.length) return drawEmpty(current, quiet);
       shown = page.items;
       next = page.next;
       redraw(false);
-      forgetTanks();
-    }, (error) => {
-      const html = failure(problem(error, 'Не вдалося завантажити історію боїв'), 'battles');
-      if (!find('.me-filters')) return replace(html);
-      find('[data-list]').innerHTML = html;
-      say();
-    });
+      if (quiet) forgetTanks();
+    }, broken);
   }
 
   function more() {
@@ -237,6 +262,7 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
     return step(() => read({ ...params, cursor: next }), (page) => {
       // There was more when the cursor was made. Now the history is closed or that of another account.
       if (!page.items.length) return restart();
+      tail = { cursor: next, count: page.items.length };
       shown = shown.concat(page.items);
       next = page.next;
       addRows(page.items, false);
@@ -259,22 +285,38 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
   }
 
   // The reader has come back to the page. New battles come on top and the rest of the list stays; when
-  // it does not follow from the answer any more, the list begins anew.
+  // it does not follow from the answer any more, the list begins anew. When everything was shown, the
+  // last page is read as well: battles that belong at the end are not in the first one. A late battle on
+  // a page between the two waits for the next beginning of the list.
   function refresh() {
     if (!shown.length) return start(true);
-    return step(() => read(params), (page, current) => {
-      if (!page.items.length) return drawEmpty(current);
+    return step(() => read(params), async (page, current) => {
+      if (!page.items.length) return drawEmpty(current, true);
       forgetTanks();
       const fresh = page.items.findIndex((item) => same(item, shown[0]));
       const rest = page.items.slice(fresh);
       const follows = fresh >= 0 && same(rest, shown.slice(0, rest.length));
       shown = follows ? page.items.slice(0, fresh).concat(shown) : page.items;
       // Without more pages behind the first one its cursor is the one of the list.
-      if (shown.length === page.items.length) next = page.next;
-      if (fresh || !follows) return redraw(true);
+      if (shown.length === page.items.length) {
+        next = page.next;
+        tail = null;
+      }
+      if (fresh || !follows) redraw(true);
       find('[data-more]').hidden = !next;
       say();
+      if (next || !tail) return;
+      const end = await read({ ...params, cursor: tail.cursor });
+      if (!current()) return;
+      if (!end.items.length) return restart();
+      if (!end.next && same(end.items, shown.slice(-tail.count))) return;
+      shown = shown.slice(0, -tail.count).concat(end.items);
+      next = end.next;
+      tail.count = end.items.length;
+      redraw(true);
     }, (error) => {
+      if (error.message === 'bad_request' && tail) return restart();
+      if (!shown.length) return broken(error);
       find('[data-more]').hidden = !next;
       say(problem(error, 'Не вдалося оновити історію. Це попередній список.'));
     });
@@ -321,6 +363,10 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
   const onChange = (event) => {
     if (event.target.name !== 'tank') return;
     filters.tank = event.target.value;
+    // A tank kept only because it was chosen goes with the choice.
+    if (tanks) for (const { value } of [...event.target.options]) {
+      if (value && value !== filters.tank && !tanks.includes(Number(value))) event.target.querySelector(`option[value="${value}"]`).remove();
+    }
     void start();
   };
   const onFocus = (event) => { if (event.target.name === 'tank') void askTanks(); };
@@ -341,7 +387,7 @@ export function friendHistory(panel, { path, api, state, live, gone }) {
       ended = true;
       shown = [];
       tanks = null;
-      next = null;
+      next = tail = null;
       for (const [name, listener] of listeners) panel.removeEventListener(name, listener);
       panel.replaceChildren();
     },

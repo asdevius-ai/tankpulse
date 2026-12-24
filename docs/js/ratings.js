@@ -2,9 +2,9 @@
 // all players (players.js) and the page of a friend. The API gives the numbers of everybody the viewer
 // may see now, places and order are made here (ranking.js). Nothing of others is stored: the answer
 // lives in this closure and goes with the board.
-import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my10dr8i';
-import { MINIMUM, SORTS, WINDOWS, ranked, reader } from './ranking.js?v=my10dr8i';
-import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my10dr8i';
+import { apiFor, cardName, errorMessage, failure, friendHref, loading, tooMany } from './friends.js?v=my12xs2r';
+import { MINIMUM, SORTS, WINDOWS, ranked, reader } from './ranking.js?v=my12xs2r';
+import { appear, emptyHtml, esc, fmt0, fmtClock, fmtPct, icon, play, segment, wn8Html } from './ui.js?v=my12xs2r';
 
 const COLUMNS = [['wn8', 'WN8'], ['winrate', 'Вінрейт'], ['damage', 'Шкода'], ['battles', 'Бої']];
 const toFriends = '<a class="btn" href="#/me/friends">Перейти до друзів</a>';
@@ -85,6 +85,7 @@ export function friendsRating({ shell, main, heading, body, feedback, alert, liv
   const api = apiFor(signal, live);
   Object.assign(ui, { sort: 'wn8', ascending: false });
   let answer = null;
+  let doubt = false; // opening the statistics failed without telling whether it was done
   let failed = null;
   let retrying = false;
 
@@ -166,6 +167,8 @@ export function friendsRating({ shell, main, heading, body, feedback, alert, liv
       const quiet = Boolean(answer);
       answer = value;
       failed = null;
+      if (doubt && value.shared) alert.innerHTML = '';
+      doubt = false;
       draw(quiet);
       settle();
       return value.updating && !document.hidden;
@@ -187,14 +190,16 @@ export function friendsRating({ shell, main, heading, body, feedback, alert, liv
     button.disabled = true;
     feedback.textContent = '';
     alert.innerHTML = '';
+    doubt = false;
     try {
-      await api('privacy', 'PATCH', { stats: 'friends' });
+      await api('privacy', 'PATCH', { stats: 'friends' }, 'Не вдалося підтвердити, що статистику відкрито друзям. Перевірте в «Налаштуваннях».');
     } catch (error) {
       if (!live()) return;
       alert.innerHTML = failure(errorMessage(error));
       button.disabled = false;
       button.focus();
-      return;
+      doubt = true;
+      return void numbers.now();
     }
     if (!live()) return;
     feedback.textContent = 'Статистику відкрито друзям';

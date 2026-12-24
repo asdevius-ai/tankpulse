@@ -5,7 +5,7 @@
 // drawn with the in-game class markers; the map zooms (wheel, pinch, buttons) and pans.
 // Beside it, the battle's timeline follows the replay. A platoon mate who also runs the
 // mod sent his own record: picking him on the map switches the timeline to his.
-import { esc, icon, placeIndicator, tierRoman } from './ui.js?v=my10dr8i';
+import { esc, icon, placeIndicator, tierRoman } from './ui.js?v=my12xs2r';
 
 const VIEW = 1000; // SVG user units across the map
 const ALLY = '#5bd08a';

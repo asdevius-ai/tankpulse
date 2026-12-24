@@ -59,13 +59,13 @@ test('the settings form opens five categories to a friend and closes them again'
   expect((await apiSend(page, 'PATCH', '/api/me/privacy', { stats: 'private' })).status).toBe(200);
   await row('Профіль').getByLabel('Лише я').check();
   await other.getByRole('button', { name: 'Зберегти приватність' }).click();
-  await expect(other.locator('[data-privacy]').getByRole('status')).toHaveText('Зміни збережено.');
+  await expect(other.locator('[data-privacy]').getByRole('status')).toHaveText('Зміни збережено. Рівні тим часом змінилися, показано нові.');
   await expect(row('Статистика').getByLabel('Лише я')).toBeChecked();
   expect(await seen()).toEqual([null, 'P985', null, null]);
   // Saving without a change sends nothing and shows what is true now.
   expect((await apiSend(page, 'PATCH', '/api/me/privacy', { stats: 'friends', profile: 'friends' })).status).toBe(200);
   await other.getByRole('button', { name: 'Зберегти приватність' }).click();
-  await expect(other.locator('[data-privacy]').getByRole('status')).toHaveText('Змін немає.');
+  await expect(other.locator('[data-privacy]').getByRole('status')).toHaveText('Рівні тим часом змінилися, показано нові.');
   await expect(row('Статистика').getByLabel('Друзі')).toBeChecked();
   expect(await seen()).toEqual(['Synthetic bio', 'P985', 1, null]);
   await other.close();
