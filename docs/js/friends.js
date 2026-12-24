@@ -1,5 +1,5 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my1avyyw';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my1avyyw';
+import { INVITE_CODE, call, send } from './auth.js?v=my1buxhh';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my1buxhh';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {

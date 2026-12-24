@@ -219,7 +219,7 @@ for (const width of WIDTHS) {
       expect(await fits(guest.page)).toBe(true);
       // Paragraphs and buttons of this page fill their column, so there is no width to compare: very
       // wide letters must still wrap inside the window.
-      await guest.page.addStyleTag({ content: '.auth, .auth * { letter-spacing: .2em !important; }' });
+      await guest.page.addStyleTag({ content: '.auth, .auth * { letter-spacing: .45em !important; }' });
       expect(await fits(guest.page)).toBe(true);
       await inReach(guest.page, guest.page.locator('.auth button'));
     }

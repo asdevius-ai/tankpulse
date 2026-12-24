@@ -1,7 +1,7 @@
 // The way out of the letters at #/unsubscribe/<token> (Phase 08.5 and 08.6), with no sign-in. The
 // token only turns letters off. It is sent in the body, never in an address, and leaves the address
 // bar once the work is done. The page never says whose it is.
-import { authPage, call } from './auth.js?v=my1avyyw';
+import { authPage, call } from './auth.js?v=my1buxhh';
 
 const TOKEN = /^(?:[0-9a-f]{64}|i1\.[0-9a-f]{64}\.[A-Za-z0-9_-]{43})$/;
 const TITLE = 'Листи TankPulse';
@@ -25,7 +25,8 @@ export function viewUnsubscribe(app, token) {
   const text = token.startsWith('i1.') ? TEXTS.invitations : TEXTS.notices;
   const bad = () => {
     const settings = text === TEXTS.invitations ? '' : ' або вимкніть листи в <a href="#/me/settings">налаштуваннях</a>';
-    app.innerHTML = authPage(TITLE, `<p class="note" role="alert">Посилання недійсне або скопійоване не повністю. Відкрийте його з листа ще раз${settings}.</p>`);
+    // .note is a flex row: without the span the link becomes a column of its own.
+    app.innerHTML = authPage(TITLE, `<p class="note" role="alert"><span>Посилання недійсне або скопійоване не повністю. Відкрийте його з листа ще раз${settings}.</span></p>`);
   };
   if (!TOKEN.test(token)) return bad();
   app.innerHTML = authPage(TITLE, `<form><p>${text.question}</p>
