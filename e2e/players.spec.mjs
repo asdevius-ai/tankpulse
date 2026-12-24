@@ -381,11 +381,18 @@ test('another name or statistics opened since the consent was shown: it is told 
   await settled(page);
   expect(sent).toEqual([]);
   // Without the terms nothing is sent either.
-  await page.route('**/api/me/profile', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }), { times: 1 });
+  let refusals = 0;
+  await page.route('**/api/me/profile', (route) => { refusals++; return route.fulfill({ status: 503, json: { error: 'unavailable' } }); });
   await join(page).click();
   await expect(panel(page).getByRole('alert')).toHaveText('Не вдалося виконати запит');
   expect(sent).toEqual([]);
+  // The quiet reading that follows cannot read them either; the offer stays as it was.
+  await expect.poll(() => refusals).toBeGreaterThan(1);
+  await focusWindow(page);
+  await expect.poll(() => refusals).toBeGreaterThan(2);
+  await page.waitForTimeout(300);
   await expect(join(page)).toBeEnabled();
+  await page.unroute('**/api/me/profile');
   await join(page).click();
   await expect(leave(page)).toBeVisible();
   expect(sent).toEqual([{ leaderboard: 'public' }]);

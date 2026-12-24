@@ -2,11 +2,11 @@
 // GET /api/me/ratings/global, joining and leaving. Places and order come from the server. The rows lead
 // nowhere and carry nothing that tells who a person is to the viewer. The answer lives in this closure
 // only; another period or order drops it, so nobody who has left comes back from an earlier one.
-import { laterNotice } from './auth.js?v=my12xs2r';
-import { apiFor, errorMessage, failure, loading } from './friends.js?v=my12xs2r';
-import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my12xs2r';
-import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my12xs2r';
-import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my12xs2r';
+import { laterNotice } from './auth.js?v=my13ofxg';
+import { apiFor, errorMessage, failure, loading } from './friends.js?v=my13ofxg';
+import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my13ofxg';
+import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my13ofxg';
+import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my13ofxg';
 
 const settings = (text) => `<a href="#/me/settings">${text}</a>`;
 const LEAVING = `Вийти можна будь-коли, це діє одразу. Статистика для друзів лишиться відкритою, закрити її можна в ${settings('налаштуваннях')}.`;
@@ -218,8 +218,9 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
       const quiet = Boolean(answer);
       answer = value;
       failed = null;
-      if (!value.joined && (value.known || !asked)) terms = value.known;
-      asked = Boolean(!value.joined && terms);
+      // When they cannot be read, the terms on screen stay: check() reads them again before joining.
+      if (!value.joined && value.known) terms = value.known;
+      asked = !value.joined && (asked || Boolean(value.known));
       if (wanted === value.joined) alert.innerHTML = '';
       wanted = null;
       const first = !part;

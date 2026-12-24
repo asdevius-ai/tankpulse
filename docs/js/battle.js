@@ -1,10 +1,10 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; battledata.js inflates them and makes the typed copy used here.
-import { CONFIG } from './config.js?v=my12xs2r';
-import { summarize } from './wn8.js?v=my12xs2r';
-import { readBattle } from './battledata.js?v=my12xs2r';
-import { battleMap } from './battlemap.js?v=my12xs2r';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my12xs2r';
+import { CONFIG } from './config.js?v=my13ofxg';
+import { summarize } from './wn8.js?v=my13ofxg';
+import { readBattle } from './battledata.js?v=my13ofxg';
+import { battleMap } from './battlemap.js?v=my13ofxg';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my13ofxg';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const BAD_DATA = 'Детальні результати цього бою пошкоджені, показати їх не можна.';

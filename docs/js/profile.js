@@ -1,17 +1,17 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
-import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, send, viewAccount } from './auth.js?v=my12xs2r';
-import { viewRatings } from './boards.js?v=my12xs2r';
-import { readBattle } from './battledata.js?v=my12xs2r';
-import { CONFIG } from './config.js?v=my12xs2r';
-import { tooMany, viewFriends } from './friends.js?v=my12xs2r';
-import { viewFriend } from './friend.js?v=my12xs2r';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my12xs2r';
-import { rollingWn8, summarize } from './wn8.js?v=my12xs2r';
+import { adoptSession, call, paintSocialIndicators, refreshSocialSummary, send, viewAccount } from './auth.js?v=my13ofxg';
+import { viewRatings } from './boards.js?v=my13ofxg';
+import { readBattle } from './battledata.js?v=my13ofxg';
+import { CONFIG } from './config.js?v=my13ofxg';
+import { tooMany, viewFriends } from './friends.js?v=my13ofxg';
+import { viewFriend } from './friend.js?v=my13ofxg';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my13ofxg';
+import { rollingWn8, summarize } from './wn8.js?v=my13ofxg';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my12xs2r';
+} from './ui.js?v=my13ofxg';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
