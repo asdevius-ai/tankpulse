@@ -56,7 +56,7 @@ const hooked = (t, pattern, before) => {
   const { DB } = t.env;
   let ran = false;
   t.env.DB = { ...DB, batch: async (list) => {
-    if (!ran && pattern.test(list[0].sql)) { ran = true; await before(DB); }
+    if (!ran && list.some(({ sql }) => pattern.test(sql))) { ran = true; await before(DB); }
     return DB.batch(list);
   } };
   return () => { t.env.DB = DB; assert.ok(ran); };
@@ -152,9 +152,44 @@ test('without a key: a repeat after the link gets the same refusal, not the word
   const a = await person(t, 'a');
   assert.equal((await send(t, 1))[0], 200);
   assert.deepEqual(await send(t, 1), [200, { ok: true, duplicate: true, arena_unique_id: '1', recorded: true }]);
-  const undo = hooked(t, /INSERT INTO mod_battles/, () => link(t, a.userId));
+  const undo = hooked(t, /AS known/, () => link(t, a.userId));
   assert.deepEqual(await send(t, 1), [403, { error: 'player is not tracked by the site' }]);
   undo();
+});
+
+test('a repeat whose right is lost while it is being answered gets the answer of the lost right', async () => {
+  const keyless = await setup();
+  tracked(keyless);
+  const b = await person(keyless, 'b');
+  assert.equal((await send(keyless, 1))[0], 200);
+  const undoLink = hooked(keyless, /AS still/, () => link(keyless, b.userId));
+  assert.deepEqual(await send(keyless, 1), [403, { error: 'player is not tracked by the site' }]);
+  undoLink();
+  for (const [between, answer] of [
+    [(t) => t.db.prepare('UPDATE battlesync_tokens SET revoked_at = ?').run(live()), [401, { error: 'invalid token' }]],
+    [async (t, a) => assert.equal((await call(t, a, '/api/auth/games/pause', game)).status, 200), [200, { ok: true, ignored: 'paused', duplicate: false, arena_unique_id: '1', recorded: false }]],
+  ]) {
+    const t = await setup();
+    tracked(t);
+    const a = await person(t, 'a');
+    await link(t, a.userId);
+    const token = await key(t, a);
+    assert.equal((await send(t, 1, token))[0], 200);
+    const undo = hooked(t, /AS still/, () => between(t, a));
+    assert.deepEqual(await send(t, 1, token), answer);
+    undo();
+  }
+});
+
+test('a new key that only repeats a stored battle is shown as used', async () => {
+  const t = await setup();
+  tracked(t);
+  const a = await person(t, 'a');
+  await link(t, a.userId);
+  assert.equal((await send(t, 1, await key(t, a)))[0], 200);
+  t.db.exec('UPDATE battlesync_tokens SET last_used_at = NULL');
+  assert.equal((await send(t, 1, await key(t, a)))[1].duplicate, true);
+  assert.equal(t.db.prepare('SELECT count(*) n FROM battlesync_tokens WHERE last_used_at IS NOT NULL').get().n, 1);
 });
 
 test('with a key: a revoke or a pause that lands before the write leaves no trace of the battle', async () => {
@@ -171,9 +206,13 @@ test('with a key: a revoke or a pause that lands before the write leaves no trac
     assert.equal((await send(t, 1, token))[0], 200);
     assert.notEqual(t.db.prepare('SELECT mod_last_seen s FROM players WHERE account_id = ?').get(ACC).s, null);
     t.db.exec('UPDATE players SET mod_last_seen = 5; UPDATE battlesync_tokens SET last_used_at = 5');
-    // A repeat of a stored battle still counts as a sign of life.
+    // A repeat of a stored battle still counts as a sign of life, once an hour.
     assert.equal((await send(t, 1, token))[1].duplicate, true);
-    assert.ok(JSON.parse(seen(t))[0].mod_last_seen > 5);
+    assert.ok(JSON.parse(seen(t))[0].mod_last_seen > 5 && JSON.parse(seen(t))[1][0].last_used_at > 5);
+    const writes = () => t.db.prepare('SELECT total_changes() n').get().n;
+    const written = writes();
+    assert.equal((await send(t, 1, token))[1].duplicate, true);
+    assert.equal(writes(), written);
     t.db.exec('UPDATE players SET mod_last_seen = 5; UPDATE battlesync_tokens SET last_used_at = 5');
     const before = seen(t);
     const undo = hooked(t, /INSERT INTO mod_battles/, () => between(t, a));

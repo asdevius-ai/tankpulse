@@ -903,8 +903,9 @@ function watch(t) {
 
 // The numbers of commit e919f74, the last before Phase 09, measured with this scenario. A difference
 // means the collection of battles now does more or other work: ADR-028 says Phase 09 must not.
-const POST = { batches: 2, single: 2, statements: 35, tables: { battlesync_tokens: 6, events: 1, game_accounts: 1,
-  mod_battles: 2, mod_match: 33, player_state: 13, players: 7, records: 35, users: 1 } };
+// The check for a repeated battle added one look into battlesync_tokens, mod_battles and player_state.
+const POST = { batches: 2, single: 2, statements: 35, tables: { battlesync_tokens: 7, events: 1, game_accounts: 1,
+  mod_battles: 3, mod_match: 33, player_state: 14, players: 7, records: 35, users: 1 } };
 const COLLECTION = {
   'poll with a new battle': { batches: 2, single: 3, statements: 37, tables: { events: 3, meta: 1, mod_match: 33,
     player_state: 10, players: 7, records: 36, tank_snapshots: 2, write_guards: 1 } },

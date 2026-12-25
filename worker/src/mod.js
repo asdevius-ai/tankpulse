@@ -21,6 +21,7 @@ export const MAX_DETAIL = 200_000; // compressed detail, decoded
 // stats cannot be faked: a mod battle only replaces an API battle with the same stats.
 export const LIMIT_HOUR = 60;
 export const LIMIT_DAY = 300;
+export const REPEAT_SEEN = 3600;
 export const MAX_AGE = 7 * 86400; // battles older than this are not accepted
 const MATCH_ROUNDS = 4; // mod battles matched per batch; the rest wait for the next one
 export const MATCH_TS_BEFORE = 120; // API ts is the account's last_battle_time, ≥ the battle end
@@ -243,25 +244,9 @@ export async function handleBattle(req, env, json) {
     if (auth instanceof Response) return auth;
     token = auth && auth.token;
   }
-  const [who, recent] = await db.batch([
-    db.prepare('SELECT account_id FROM players WHERE account_id = ? AND active = 1').bind(b.accountId),
-    db
-      .prepare('SELECT COUNT(*) AS day, COALESCE(SUM(received_at > ?2), 0) AS hour FROM mod_battles WHERE account_id = ?1 AND received_at > ?3')
-      .bind(b.accountId, now - 3600, now - 86400),
-  ]);
-  if (!who.results.length) return json({ error: 'player is not tracked by the site' }, 403);
-  const r = recent.results[0];
-  if (r.hour >= LIMIT_HOUR || r.day >= LIMIT_DAY) return json({ error: 'too many battles, try later' }, 429);
-
-  // Last, because it is the only check that costs CPU: posts refused above never get here.
-  const bad = b.detail && (await detailError(b));
-  if (bad) return json({ error: bad }, 400);
-
-  const s = b.summary;
-  // Every write re-checks in the same transaction what authorize() found: with a token, that it is
-  // live and the game is not paused; without one, that the account is still not linked. So a revoke,
-  // a pause or a link that lands first wins.
-  const marks = (n) => Array(n).fill('?').join(',');
+  // Every write, and the answer that a battle is known, re-checks in the same transaction what
+  // authorize() found: with a token, that it is live and the game is not paused; without one, that the
+  // account is still not linked. So a revoke, a pause or a link that lands first wins.
   let allowed = '';
   let guarded = [];
   if (token) {
@@ -272,6 +257,39 @@ export async function handleBattle(req, env, json) {
     allowed = 'NOT EXISTS (SELECT 1 FROM player_state WHERE account_id = ?)';
     guarded = [b.accountId];
   }
+  const [who, recent] = await db.batch([
+    db.prepare('SELECT account_id FROM players WHERE account_id = ? AND active = 1').bind(b.accountId),
+    db
+      .prepare(`SELECT COUNT(*) AS day, COALESCE(SUM(received_at > ?), 0) AS hour,
+          EXISTS (SELECT 1 FROM mod_battles WHERE arena_unique_id = ? AND account_id = ?${allowed && ` AND ${allowed}`}) AS known
+        FROM mod_battles WHERE account_id = ? AND received_at > ?`)
+      .bind(now - 3600, b.arena, b.accountId, ...guarded, b.accountId, now - 86400),
+  ]);
+  if (!who.results.length) return json({ error: 'player is not tracked by the site' }, 403);
+  const r = recent.results[0];
+  // A battle the site already has (the mod sends it again when the answer was lost). The limits below
+  // count stored battles only, so a repeat may write no more than a sign of life once in REPEAT_SEEN.
+  // Matching goes on after every poll.
+  if (r.known) {
+    const also = allowed && ` AND ${allowed}`;
+    const seen = [db.prepare(`UPDATE players SET mod_last_seen = ? WHERE account_id = ? AND COALESCE(mod_last_seen, 0) < ?${also}`)
+      .bind(now, b.accountId, now - REPEAT_SEEN, ...guarded)];
+    if (token) seen.push(db.prepare(`UPDATE battlesync_tokens SET last_used_at = ? WHERE id = ? AND COALESCE(last_used_at, 0) < ?${also}`)
+      .bind(now, token, now - REPEAT_SEEN, ...guarded));
+    seen.push(db.prepare(`SELECT ${allowed || '1'} AS still`).bind(...guarded));
+    // A right that was lost meanwhile: go on, the guarded write below gives the answer that belongs to it.
+    if ((await db.batch(seen)).at(-1).results[0].still) {
+      return json({ ok: true, duplicate: true, arena_unique_id: b.arena, recorded: b.summary.bonus_type === RANDOM });
+    }
+  }
+  if (r.hour >= LIMIT_HOUR || r.day >= LIMIT_DAY) return json({ error: 'too many battles, try later' }, 429);
+
+  // Last, because it is the only check that costs CPU: posts refused above never get here.
+  const bad = b.detail && (await detailError(b));
+  if (bad) return json({ error: bad }, 400);
+
+  const s = b.summary;
+  const marks = (n) => Array(n).fill('?').join(',');
   const values = (n) => (allowed ? `SELECT ${marks(n)} WHERE ${allowed}` : `VALUES (${marks(n)})`);
   const stmts = [
     db
@@ -302,7 +320,8 @@ export async function handleBattle(req, env, json) {
   if (core && !token && res.at(-1).results.length) return json(NOT_TRACKED, 403);
   let duplicate = res[0].meta.changes === 0;
   if (duplicate && token) {
-    // Nothing was written: a duplicate, or the token was revoked or the game paused meanwhile.
+    // Nothing was written: the same battle came twice at once, or the token was revoked or the game
+    // paused meanwhile.
     const live = await db.prepare(`SELECT s.paused_at FROM battlesync_tokens t
       JOIN game_accounts g ON g.id = t.game_id LEFT JOIN player_state s ON s.account_id = g.account_id
       WHERE t.id = ? AND t.revoked_at IS NULL`).bind(token).first();

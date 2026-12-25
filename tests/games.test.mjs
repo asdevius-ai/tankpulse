@@ -394,8 +394,11 @@ test('BattleSync: linked accounts need a live token of their owner, legacy accou
   assert.deepEqual([early.status, early.body.ignored], [200, 'before_tracking']);
   const ok = await battle(env, battleBody(A, 5), token);
   assert.deepEqual([ok.status, ok.body.duplicate, ok.body.recorded], [200, false, true]);
+  const writes = () => count(t, 'SELECT total_changes() n');
+  const before = writes();
   const again = await battle(env, battleBody(A, 5), token);
   assert.deepEqual([again.status, again.body.duplicate], [200, true]);
+  assert.equal(writes(), before); // a repeat right after the battle writes nothing
   assert.equal(count(t, "SELECT count(*) n FROM mod_battles WHERE account_id=? AND arena_unique_id='5'", A), 1);
   assert.equal(count(t, "SELECT count(*) n FROM records WHERE account_id=? AND arena_unique_id='5'", A), 1);
   // A's token cannot post for B, nor B's history be written by another user.
