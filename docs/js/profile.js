@@ -3,20 +3,20 @@
 import {
   UNCONFIRMED, UNSENT, adoptSession, call, inviteWayBack, paintSocialIndicators, readOwn, refreshSocialSummary, returnToInvite, send,
   viewAccount,
-} from './auth.js?v=my1gsuyz';
-import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my1gsuyz';
-import { viewRatings } from './boards.js?v=my1gsuyz';
-import { readBattle } from './battledata.js?v=my1gsuyz';
-import { CONFIG } from './config.js?v=my1gsuyz';
-import { tooMany, viewFriends } from './friends.js?v=my1gsuyz';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my1gsuyz';
-import { viewFriend } from './friend.js?v=my1gsuyz';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my1gsuyz';
-import { rollingWn8, summarize } from './wn8.js?v=my1gsuyz';
+} from './auth.js?v=my340j2j';
+import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my340j2j';
+import { viewRatings } from './boards.js?v=my340j2j';
+import { readBattle } from './battledata.js?v=my340j2j';
+import { CONFIG } from './config.js?v=my340j2j';
+import { tooMany, viewFriends } from './friends.js?v=my340j2j';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my340j2j';
+import { viewFriend } from './friend.js?v=my340j2j';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my340j2j';
+import { rollingWn8, summarize } from './wn8.js?v=my340j2j';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my1gsuyz';
+} from './ui.js?v=my340j2j';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],

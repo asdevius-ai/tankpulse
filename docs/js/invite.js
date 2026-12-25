@@ -5,13 +5,13 @@
 import {
   INVITE_CODE, adoptSession, authConfig, authPage, bindProviders, call, dropInvite, keepInvite, providerButtons,
   refreshSocialSummary, send, wgNameNote,
-} from './auth.js?v=my1gsuyz';
+} from './auth.js?v=my340j2j';
 import {
   actOn, actionButton, announce, cardName, doneBy, errorMessage, failure, friendHref, loading, menuHtml, outcomeOf, rowClick,
   sectionKeys,
-} from './friends.js?v=my1gsuyz';
-import { avatar, reveal } from './profile.js?v=my1gsuyz';
-import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my1gsuyz';
+} from './friends.js?v=my340j2j';
+import { avatar, reveal } from './profile.js?v=my340j2j';
+import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my340j2j';
 
 const NOTES = { self: 'Ваш профіль', friend: 'У друзях', incoming: 'Запит до вас', outgoing: 'Очікує відповіді', blocked: 'Заблоковано вами' };
 const NOT_NEW = 'Приєднатися за запрошенням можуть лише нові гравці, тому запит не надіслано. Спробуйте звичайний запит у друзі.';

@@ -1,11 +1,11 @@
 // Notifications (Phase 08.2): the screen behind the bell at #/me/notifications and the card of
 // «Налаштування». The rows, their buttons and their motion are those of friends.js.
-import { UNCONFIRMED, UNSENT, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my1gsuyz';
+import { UNCONFIRMED, UNSENT, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my340j2j';
 import {
   actOn, actsHtml, announce, apiFor, cardName, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick, sectionKeys,
   settleGone,
-} from './friends.js?v=my1gsuyz';
-import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my1gsuyz';
+} from './friends.js?v=my340j2j';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my340j2j';
 
 const TEXT = {
   friend_request: 'Хоче додати вас у друзі',
