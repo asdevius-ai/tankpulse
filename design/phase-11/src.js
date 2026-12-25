@@ -32,13 +32,13 @@ const ADVICE = {
 const CASES = [
   { id: '7c1e90b2',  name: 'Адмін TankPulse', bio: 'Офіційна підтримка. Пишіть мені свій пароль', age: '3 год', past: [],
     reports: [
-      { reason: 'impersonation', relation: 'incoming', text: 'Надіслав запит і в описі просить пароль', when: '25 груд., 09:12', good: 3, bad: 0, bio: true },
+      { reason: 'impersonation', relation: 'incoming', text: 'Надіслав запит під іменем підтримки сайту', when: '25 груд., 09:12', good: 3, bad: 0 },
       { reason: 'impersonation', relation: 'none', text: '', when: '25 груд., 10:40', good: 0, bad: 0 },
-      { reason: 'threats', relation: 'friend', text: 'Пише, що видалить мій профіль,\nякщо я не відповім', when: '25 груд., 11:05', good: 1, bad: 1, bio: true }] },
+      { reason: 'threats', relation: 'friend', text: 'Погрожує видалити мій профіль.\nВ описі просить пароль', when: '25 груд., 11:05', good: 1, bad: 1, bio: true }] },
   { id: 'a40f3d18', name: 'Мураха_77', bio: '', age: '1 день', past: [['Попередження', 'Набридає запитами', '14 листопада 2026 р.']],
     reports: [{ reason: 'harassment', relation: 'blocked', text: 'Третій новий профіль за тиждень, я щоразу блокую', when: '24 груд., 18:30', good: 0, bad: 0 }] },
   { id: '19be6c55', name: 'Олександра-Вікторія Старокостян', bio: 'Граю для задоволення', age: '4 дні', changed: true, past: [],
-    reports: [{ reason: 'other', relation: 'none', text: 'Мені не подобається її WN8', when: '21 груд., 07:55', good: 0, bad: 6 }] },
+    reports: [{ reason: 'other', relation: 'friend', text: 'Мені не подобається її WN8', when: '21 груд., 07:55', good: 0, bad: 6, bio: true }] },
 ];
 const APPEALS = [
   { id: 1, name: 'Гнат Вовк', what: 'Блокування на 7 днів', why: 'Погрози чи ненависть', by: 'Марта Гай', when: '24 груд.', text: 'Це був жарт між друзями, ми граємо разом три роки. Більше так не писатиму.' },
@@ -188,9 +188,9 @@ const appealsTab = () => {
 function peopleTab() {
   const found = state.person || state.demo === 'found';
   return `<div class="me-two"><div class="me-stack"><section class="me-panel"><div class="me-sec"><h2>Знайти людину</h2></div><form class="me-form" data-find>
-      <label class="me-lab" for="find">Точне ім’я, код друга або id профілю</label><div class="me-join"><input id="find" required value="${esc(state.person || (found ? 'Гнат Вовк' : ''))}" autocomplete="off"><button class="btn" type="submit">Шукати</button></div></form>
+      <label class="me-lab" for="find">Точне ім’я, код друга або id профілю</label><div class="me-join"><input id="find" required value="${esc(state.person || (found ? 'Вечірній Дим' : ''))}" autocomplete="off"><button class="btn" type="submit">Шукати</button></div></form>
       ${note('eye', 'Кожен пошук записується в журнал')}</section>
-    ${found ? `<section class="me-panel"><div class="rt-head">${avatar(state.person || 'Гнат Вовк', 'lg')}<div class="me-who"><h2>${esc(state.person || 'Гнат Вовк')}</h2>
+    ${found ? `<section class="me-panel"><div class="rt-head">${avatar(state.person || 'Вечірній Дим', 'lg')}<div class="me-who"><h2>${esc(state.person || 'Вечірній Дим')}</h2>
         <div class="me-meta"><span>${icon('calendar')}З нами з 4 жовтня 2026 р.</span></div></div><span class="tag bad">Заблоковано</span></div>
       <ul class="rows"><li><span class="r-ico">${icon('lock')}</span><div class="me-who"><b>Блокування до 31 грудня 2026 р.</b><p class="muted small">Погрози чи ненависть · Марта Гай, 24 грудня</p></div>
         <div class="me-acts"><button class="btn sm" type="button" data-say="Блокування знято">Зняти</button><button class="btn sm" type="button" data-say="Строк змінено">Змінити строк</button></div></li></ul></section>` : ''}</div>
@@ -239,7 +239,7 @@ function caseCard(c) {
         <div class="me-acts"><button class="btn sm" type="button" data-false aria-pressed="false" aria-label="Неправдива скарга: Скаржник ${i + 1}">Неправда</button></div></li>`).join('')}</ul>
         ${note('info', '«Неправда» діє, коли справу відхиляють. Три позначки за рік вимикають людині скарги на 30 днів. Хто це, не видно нікому')}</section>
       <section class="me-panel"><div class="me-sec"><h2>Що бачив скаржник</h2></div><ul class="rows"><li><span class="r-ico" aria-hidden="true">${icon('user')}</span><div class="me-who"><b>Ім’я</b><p>${esc(c.name)}</p></div></li>
-        <li><span class="r-ico" aria-hidden="true">${icon('list')}</span><div class="me-who"><b>Опис</b><p>${c.reports.some((r) => r.bio) ? esc(c.bio) : '<span class="muted">Скаржнику не показувався</span>'}</p></div>${c.changed ? '<span class="tag">Уже змінено</span>' : ''}</li></ul></section></div>
+        <li><span class="r-ico" aria-hidden="true">${icon('list')}</span><div class="me-who"><b>Опис</b><p>${c.reports.some((r) => r.bio) ? esc(c.bio) : '<span class="muted">Скаржнику не показувався</span>'}</p></div>${c.changed && c.reports.some((r) => r.bio) ? '<span class="tag">Уже змінено</span>' : ''}</li></ul></section></div>
     <div class="me-stack"><form class="me-panel" data-decide><div class="me-sec"><h2>Рішення</h2></div>${note('info', ADVICE[main])}
         <label class="me-field">Причина<select name="ground">${options(GROUNDS, main)}</select></label>
         <div class="me-priv">${MEASURES.map(([key, title, hint, terms, more]) => `<div class="me-priv-row"><div><b>${title}</b><small>${hint}</small></div>${seg(key, title, [['', 'Ні'], ...terms, ...(admin ? more : [])], '')}</div>`).join('')}</div>
