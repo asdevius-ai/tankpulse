@@ -588,6 +588,8 @@ test('the previous Worker schema works again after a rollback with social data p
   const [a, b, c] = [await seed(t, 'Alice'), await seed(t, 'Bob'), await seed(t, 'Carol')];
   insertFriendship(t, a, b, 'accepted');
   expect(await put(t, a, 'blocks/' + c.publicId), 200, { relation: 'blocked' });
+  // 0011 took a trigger of 0007 away, so it goes back first.
+  t.db.exec(readFileSync(new URL('../worker/rollback/0011_down.sql', import.meta.url), 'utf8'));
   t.db.exec(readFileSync(new URL('../worker/rollback/0007_down.sql', import.meta.url), 'utf8'));
   const store = userStore(t.env);
   await t.env.DB.batch(store.registration({ provider: 'google', issuer: 'https://accounts.google.com', sub: 'after-rollback' }).statements);
