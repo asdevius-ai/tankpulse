@@ -36,7 +36,7 @@ The services tab runs entirely in the browser:
 
 The mod ([`mod/`](mod/README.md)) sends every battle to `POST /battle`. There are no tokens: one mod file works for every player, with nothing to set up. The Worker accepts battles only for players the site tracks (`players.active = 1`). Faked counted stats can't get in, because a mod battle only replaces an API battle with the same stats (see below). What remains is junk, so the Worker limits it:
 
-- 60 new battles per player per hour and 300 per day (HTTP 429; the mod keeps the battle and retries later);
+- 60 new battles per player per hour and 300 per day (HTTP 429; the mod keeps the battle and retries later); a battle that is already stored is answered as a duplicate and only refreshes the time of the last contact, once an hour;
 - a 300 KB body and 200 KB of compressed detail;
 - the battle must have ended within the last 7 days;
 - numbers within wide bounds, tighter for random battles, and `tank_id` must be a vehicle's compact descriptor (item type 1 in the low 4 bits), so no list of tanks is needed and a new one is never refused;

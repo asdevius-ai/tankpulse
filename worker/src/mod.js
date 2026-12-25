@@ -20,6 +20,7 @@ export const MAX_DETAIL = 200_000; // compressed detail, decoded
 // with the same stats.
 export const LIMIT_HOUR = 60;
 export const LIMIT_DAY = 300;
+export const REPEAT_SEEN = 3600;
 export const MAX_AGE = 7 * 86400; // battles older than this are not accepted
 const MATCH_ROUNDS = 4; // mod battles matched per batch; the rest wait for the next one
 export const MATCH_TS_BEFORE = 120; // API ts is the account's last_battle_time, ≥ the battle end
@@ -192,11 +193,21 @@ export async function handleBattle(req, env, json) {
   const [who, recent] = await db.batch([
     db.prepare('SELECT account_id FROM players WHERE account_id = ? AND active = 1').bind(b.accountId),
     db
-      .prepare('SELECT COUNT(*) AS day, COALESCE(SUM(received_at > ?2), 0) AS hour FROM mod_battles WHERE account_id = ?1 AND received_at > ?3')
-      .bind(b.accountId, now - 3600, now - 86400),
+      .prepare(`SELECT COUNT(*) AS day, COALESCE(SUM(received_at > ?), 0) AS hour,
+          EXISTS (SELECT 1 FROM mod_battles WHERE arena_unique_id = ? AND account_id = ?) AS known
+        FROM mod_battles WHERE account_id = ? AND received_at > ?`)
+      .bind(now - 3600, b.arena, b.accountId, b.accountId, now - 86400),
   ]);
   if (!who.results.length) return json({ error: 'player is not tracked by the site' }, 403);
   const r = recent.results[0];
+  // A battle the site already has (the mod sends it again when the answer was lost). The limits below
+  // count stored battles only, so a repeat may write no more than a sign of life once in REPEAT_SEEN.
+  // Matching goes on after every poll.
+  if (r.known) {
+    await db.prepare('UPDATE players SET mod_last_seen = ? WHERE account_id = ? AND COALESCE(mod_last_seen, 0) < ?')
+      .bind(now, b.accountId, now - REPEAT_SEEN).run();
+    return json({ ok: true, duplicate: true, arena_unique_id: b.arena, recorded: b.summary.bonus_type === RANDOM });
+  }
   if (r.hour >= LIMIT_HOUR || r.day >= LIMIT_DAY) return json({ error: 'too many battles, try later' }, 429);
 
   // Last, because it is the only check that costs CPU: posts refused above never get here.

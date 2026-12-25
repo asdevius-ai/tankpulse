@@ -156,6 +156,28 @@ test('resending the same battle is harmless', async () => {
   assert.deepEqual(counters(DB), { rec_battles: 1, rec_single: 1, rec_records: 1 });
 });
 
+test('a battle the site already has costs no write, even when the hourly limit is reached', async () => {
+  const { env, DB } = await setup();
+  const b = battle({ damage: 1000, xp: 500 });
+  assert.equal((await send(env, b)).status, 200);
+  const written = () => DB.raw.prepare('SELECT total_changes() AS n').get().n;
+  const before = written();
+  for (let i = 0; i < 5; i++) {
+    const again = await send(env, b);
+    assert.deepEqual([again.status, again.body], [200, { ok: true, duplicate: true, arena_unique_id: b.key.arena_unique_id, recorded: true }]);
+  }
+  assert.equal(written(), before);
+  // Once an hour a repeat still counts as a sign of life.
+  DB.raw.exec('UPDATE players SET mod_last_seen = 5');
+  await send(env, b);
+  assert.ok(DB.raw.prepare('SELECT mod_last_seen AS s FROM players WHERE account_id=?').get(ACC).s > 5);
+  // The same battle of another tracked player is a new row.
+  assert.equal((await send(env, { ...b, detail: null, key: { ...b.key, account_id: OTHER } })).body.duplicate, false);
+  for (let i = 1; i < LIMIT_HOUR; i++) await send(env, battle({}, { bonus: 2 }));
+  assert.equal((await send(env, battle({}))).status, 429);
+  assert.deepEqual([(await send(env, b)).status, (await send(env, b)).body.duplicate], [200, true]);
+});
+
 test('three battles the API lumped together are split into exact battles', async () => {
   const { env, DB, state } = await setup();
   // The real case from 2026-12-20: three Dravec battles, one API record.
