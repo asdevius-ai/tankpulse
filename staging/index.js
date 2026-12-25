@@ -3,6 +3,7 @@ import { poll } from '../worker/src/poll.js';
 import { b64url, clientNetwork, cookieValue, hmac, now, safeEqual, setCookie } from '../worker/src/auth/common.js';
 import { audit, hit } from '../worker/src/auth/guard.js';
 import { isMePath } from '../worker/src/auth/me.js';
+import { isStaffPath } from '../worker/src/auth/staff.js';
 
 // Access to staging needs either the X-Stage-Key header (automated checks) or a gate cookie
 // obtained by posting the key once in a form. The key never travels in a URL. The Lax cookie
@@ -11,7 +12,7 @@ const GATE = '__Host-tankpulse-stage';
 const GATE_TTL = 7 * 86400;
 const AUTH_VARS = ['USER_CORE', 'AUTH_SESSIONS', 'APP_ORIGIN', 'AUTH_SECRET', 'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET', 'WG_APPLICATION_ID', 'RESEND_API_KEY', 'EMAIL_FROM', 'EMAIL_ALLOWLIST',
-  'EMAIL_SIGNUP', 'RATE_LIMITER',
+  'EMAIL_SIGNUP', 'RATE_LIMITER', 'MODERATION',
   // Phase 08 letters. Allowed but not set anywhere: see project-docs/LETTERS_CHECKLIST.md.
   'NOTIFY_MAIL', 'INVITE_MAIL', 'INVITE_KEYS'];
 
@@ -101,7 +102,8 @@ async function route(request, env, ctx, probe) {
   }
   // The way out of the letters stays behind the gate: the page of the site can use it, a mail
   // program cannot.
-  if (pathname.startsWith('/api/auth/') || isMePath(pathname) || pathname === '/api/mail/unsubscribe') {
+  if (pathname.startsWith('/api/auth/') || isMePath(pathname) || isStaffPath(pathname)
+    || pathname === '/api/suspended' || pathname.startsWith('/api/suspended/') || pathname === '/api/mail/unsubscribe') {
     const authEnv = { DB: env.DB };
     for (const name of AUTH_VARS) authEnv[name] = env[name];
     return handleRequest(request, authEnv, ctx, {});
@@ -115,6 +117,12 @@ async function route(request, env, ctx, probe) {
   // Forward no credentials to the asset binding.
   return env.ASSETS.fetch(new Request(request.url));
 }
+
+// On every page and answer. The E2E server sends the same, so that a page breaking them fails there.
+export const PAGE_GUARD = {
+  'Content-Security-Policy': "connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  'X-Frame-Options': 'DENY',
+};
 
 export function staging(probe) {
   return {
@@ -130,7 +138,7 @@ export function staging(probe) {
       // Pages use same-origin: with no-referrer, browsers send Origin: null on same-origin
       // POSTs and the Origin checks would refuse them. Auth responses keep no-referrer.
       if (!response.headers.has('Referrer-Policy')) response.headers.set('Referrer-Policy', 'same-origin');
-      response.headers.set('Content-Security-Policy', "connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
+      for (const [name, value] of Object.entries(PAGE_GUARD)) response.headers.set(name, value);
       return response;
     },
   };

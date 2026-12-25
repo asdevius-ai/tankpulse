@@ -20,20 +20,29 @@ export function enabled(env) {
   return env.USER_CORE === 'enabled' && env.AUTH_SESSIONS === 'enabled';
 }
 
+// Phase 11: roles, reports and sanctions exist only with this switch.
+export const moderation = (env) => env.MODERATION === 'enabled';
+
+// `staff_at` records that this very request proved the one Google identity written in the live role
+// of the user. The role is looked up by the statement that writes it, so no earlier read can be stale.
+const rolePins = (user) => `EXISTS (SELECT 1 FROM staff WHERE user_id=${user} AND identity_id=? AND revoked_at IS NULL)`;
+
 // The account page reads every open session of a user, so sign-ins must not pile them up: the
 // sessions seen longest ago close first.
 export const MAX_SESSIONS = 20;
 
 // Call only after server-side authentication. Never accept a client-supplied user ID.
-export async function issueSession(env, userId) {
+// `identity` is the sign-in method that was proved in this request, if the caller has one.
+export async function issueSession(env, userId, identity = null) {
   if (!enabled(env)) throw new Error('Sessions disabled');
   const token = randomId();
   const time = now();
   const hash = await digest(token);
+  const proved = moderation(env) && identity !== null;
   const [result] = await env.DB.batch([env.DB.prepare(`INSERT INTO sessions
-    (family,id_hash,user_id,issued_at,last_seen_at,expires_at)
-    SELECT ?,?,id,?,?,? FROM users WHERE id=? AND status='active'`)
-    .bind(crypto.randomUUID(), hash, time, time, time + lifetime, userId),
+    (family,id_hash,user_id,issued_at,last_seen_at,expires_at${proved ? ',staff_at' : ''})
+    SELECT ?,?,id,?,?,?${proved ? `,CASE WHEN ${rolePins('users.id')} THEN ? END` : ''} FROM users WHERE id=? AND status='active'`)
+    .bind(crypto.randomUUID(), hash, time, time, time + lifetime, ...(proved ? [identity, time] : []), userId),
   env.DB.prepare(`UPDATE sessions SET revoked_at=?1 WHERE id_hash IN (SELECT id_hash FROM sessions
     WHERE user_id=?2 AND revoked_at IS NULL AND id_hash<>?3 ORDER BY last_seen_at DESC, issued_at DESC LIMIT -1 OFFSET ${MAX_SESSIONS - 1})`)
     .bind(time, userId, hash)]);
@@ -51,13 +60,15 @@ export async function rotateSession(env, session, identity = null) {
   if (!enabled(env)) throw new Error('Sessions disabled');
   const token = randomId();
   const time = now();
-  const proofField = identity ? ',reauth_at=?' : '';
+  const proved = moderation(env) && identity !== null;
+  const proofField = (identity ? ',reauth_at=?' : '')
+    + (proved ? `,staff_at=CASE WHEN ${rolePins('sessions.user_id')} THEN ? ELSE staff_at END` : '');
   const proofCheck = identity ? `AND EXISTS (
     SELECT 1 FROM auth_identities a WHERE a.id=? AND a.user_id=sessions.user_id AND a.disabled_at IS NULL
   )` : '';
   const row = await env.DB.prepare(`UPDATE sessions SET id_hash=?,last_seen_at=?${proofField}
     WHERE ${live} AND user_id=? ${proofCheck} RETURNING expires_at`)
-    .bind(await digest(token), time, ...(identity ? [time] : []),
+    .bind(await digest(token), time, ...(identity ? [time] : []), ...(proved ? [identity, time] : []),
       session.hash, time, time - idle, session.userId, ...(identity ? [identity] : [])).first();
   return row ? cookie(token, row.expires_at - time) : null;
 }
@@ -81,7 +92,7 @@ export async function readSession(req, env) {
   if (!row) return null;
   if (env.reads) env.reads.userId = row.user_id;
   return { hash, family: row.family, userId: row.user_id, issuedAt: row.issued_at, seenAt: row.last_seen_at,
-    reauthAt: row.reauth_at ?? row.issued_at, csrf: await digest('csrf:' + token) };
+    reauthAt: row.reauth_at ?? row.issued_at, staffAt: row.staff_at ?? null, csrf: await digest('csrf:' + token) };
 }
 
 function reply(status, body, clear = false) {

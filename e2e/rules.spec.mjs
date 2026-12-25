@@ -102,7 +102,8 @@ for (const width of [390, 320]) {
     const inside = () => view(page).locator('.me-table').evaluate((frame) => frame.scrollWidth <= frame.clientWidth);
     expect(await rule(page, 1).evaluate((row) => getComputedStyle(row).display)).toBe('grid');
     expect(await fits(page) && await inside()).toBe(true);
-    await widerText(page, { measure: '.rules-page h2' });
+    // Headings have wider letters to start with, so they need more to grow by the same share.
+    await widerText(page, { measure: '.rules-page h2', spacing: '.2em' });
     expect(await fits(page) && await inside()).toBe(true);
     for (const link of [view(page).getByRole('link', { name: 'Правило 1', exact: true }), page.locator('.foot a')]) {
       const box = await link.boundingBox();

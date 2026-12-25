@@ -5,6 +5,8 @@ import { AuthError, normalizeEmail, now, randomToken, reply } from './common.js'
 import { limit } from './guard.js';
 import { invitationLetter, inviteReady, later, plainAddress, unmetered } from './letters.js';
 import { body } from './request.js';
+import { moderation } from '../sessions.js';
+import { locked, locks, socialRefusal } from './sanctions.js';
 import { CARD_FIELDS, PROFILE_JOIN, REACHABLE, RELATION, RELATION_JOINS, card, decisionBatch, joinState } from './social.js';
 
 const CODE = /^[A-Za-z0-9_-]{22}$/; // 128 random bits
@@ -40,11 +42,16 @@ async function createLink(req, env, s) {
   const context = `WITH input AS (SELECT ?1 AS actor_id, ?2 AS code, ?3 AS at), decision AS (
     SELECT 'change' AS result FROM input JOIN users u ON u.id = input.actor_id AND u.status = 'active'
   )`;
-  const result = await decisionBatch(env, req, s, {
-    context, args: [s.userId, randomToken(16), now()], action: `'invite_link_create'`, auditWhen: `result = 'change'`,
-    writes: [`INSERT INTO invite_links(user_id, code, created_at) SELECT ?1, ?2, ?3 FROM decision WHERE result = 'change'
-      ON CONFLICT(user_id) DO UPDATE SET code = excluded.code, created_at = excluded.created_at`],
-  });
+  let result;
+  try {
+    result = await decisionBatch(env, req, s, {
+      context, args: [s.userId, randomToken(16), now()], action: `'invite_link_create'`, auditWhen: `result = 'change'`,
+      writes: [`INSERT INTO invite_links(user_id, code, created_at) SELECT ?1, ?2, ?3 FROM decision WHERE result = 'change'
+        ON CONFLICT(user_id) DO UPDATE SET code = excluded.code, created_at = excluded.created_at`],
+    });
+  } catch (e) {
+    return socialRefusal(env, s.userId, e);
+  }
   if (!result) throw new AuthError('login_required', 401);
   // Read after the write: another request may have replaced or removed the link since.
   return reply(200, { link: linkOf(await currentCode(env, s.userId)) });
@@ -75,7 +82,12 @@ async function mailLink(req, env, s, _url, _id, ctx) {
     JOIN user_social_settings settings ON settings.user_id = l.user_id
     WHERE l.user_id = ? AND settings.discoverability <> 'hidden' AND settings.request_policy <> 'nobody'`)
     .bind(s.userId).first('code');
-  if (!code) throw new AuthError('link_required', 409);
+  if (!code) {
+    // A sanction on requests took the link away: say that and not that there is none.
+    const held = moderation(env) && (await locks(env, s.userId)).find((l) => l.kind === 'social');
+    if (held) return locked('social_restricted', held.ends_at);
+    throw new AuthError('link_required', 409);
+  }
   // Every accepted attempt counts, also one that sends nothing: else the limit would tell them apart.
   await limit(env, req, [['invite_mail:user', s.userId], ['daily:user', s.userId]]);
   await later(ctx, 'invitation letter', () => invitationLetter(unmetered(env), req, { userId: s.userId, email, code }));

@@ -2,13 +2,14 @@
 // exact HTTPS APP_ORIGIN are configured. Every state change needs the exact Origin; actions
 // on an existing session also need its CSRF token.
 import { userStore } from '../users.js';
-import { cookie as sessionCookie, enabled, idle, issueSession, readSession, rotateSession, sessionRoute } from '../sessions.js';
+import { cookie as sessionCookie, enabled, idle, issueSession, moderation, readSession, rotateSession, sessionRoute } from '../sessions.js';
 import {
   AuthError, clientNetwork, constraintReason, cookieValue, normalizeEmail, now, randomToken, redirect, reply,
   setCookie, sha256hex,
 } from './common.js';
 import { RECENT, body, session } from './request.js';
 import { GAME_ROUTES, gameRows, shapeGames } from './games.js';
+import { FRESH_AGE } from './staff.js';
 import { audit, auditStatement, cleanupDue, limit } from './guard.js';
 import { withinBurst } from './quota.js';
 import { CLIENT_KDF, hashPassword, validKey, verifyPassword } from './password.js';
@@ -33,13 +34,13 @@ function emailField(value) {
 }
 
 // Replace any session this browser already holds before issuing a new one.
-async function signIn(req, env, userId) {
+async function signIn(req, env, userId, identity = null) {
   const old = await readSession(req, env);
   if (old) {
     await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE family=? AND revoked_at IS NULL')
       .bind(now(), old.family).run();
   }
-  return issueSession(env, userId);
+  return issueSession(env, userId, identity);
 }
 
 // --- email -------------------------------------------------------------------
@@ -332,7 +333,7 @@ async function reauthPassword(req, env) {
 
 async function identityOwner(env, proof) {
   const [p, ns, subject] = providerKey(proof);
-  return env.DB.prepare(`SELECT ai.user_id, ai.disabled_at, u.status FROM auth_identities ai
+  return env.DB.prepare(`SELECT ai.id, ai.user_id, ai.disabled_at, u.status FROM auth_identities ai
     JOIN users u ON u.id = ai.user_id WHERE ai.provider=? AND ai.namespace=? AND ai.subject=?`)
     .bind(p, ns, subject).first();
 }
@@ -342,7 +343,7 @@ async function loginProvider(req, env, proof) {
   if (owner) {
     if (owner.disabled_at !== null || owner.status !== 'active') throw new AuthError('not_allowed');
     await limit(env, req, [['login_ok:user', [owner.user_id, clientNetwork(req), proof.provider].join('|')]]);
-    const cookie = await signIn(req, env, owner.user_id);
+    const cookie = await signIn(req, env, owner.user_id, owner.id);
     await audit(env, req, { actor: owner.user_id, action: 'login', provider: proof.provider });
     return result('signed_in', [cookie]);
   }
@@ -384,7 +385,7 @@ async function linkProvider(req, env, attempt, proof) {
 async function me(req, env) {
   const s = await session(req, env, { csrf: false });
   const time = now();
-  const [user, identities, sessions, games, tokens] = await env.DB.batch([
+  const [user, identities, sessions, games, tokens, staff] = await env.DB.batch([
     env.DB.prepare('SELECT public_id, created_at FROM users WHERE id=?').bind(s.userId),
     env.DB.prepare(`SELECT ai.id, ai.provider, ai.subject, ai.created_at, p.nickname FROM auth_identities ai
       LEFT JOIN players p ON ai.provider='wg' AND p.account_id = ai.wg_account_id
@@ -393,7 +394,10 @@ async function me(req, env) {
       WHERE user_id=? AND revoked_at IS NULL AND expires_at>? AND last_seen_at>? ORDER BY issued_at DESC`)
       .bind(s.userId, time, time - idle),
     ...gameRows(env, s.userId),
+    ...(moderation(env) ? [env.DB.prepare('SELECT role, identity_id FROM staff WHERE user_id=? AND revoked_at IS NULL')
+      .bind(s.userId)] : []),
   ]);
+  const role = staff?.results[0];
   return reply(200, {
     user: user.results[0],
     recent: s.reauthAt >= time - RECENT,
@@ -405,6 +409,8 @@ async function me(req, env) {
     })),
     games: shapeGames(games.results, tokens.results),
     sessions: sessions.results.map((r) => ({ ...r, current: r.family === s.family })),
+    ...(role && { staff: { role: role.role, identity_id: role.identity_id, open: s.staffAt !== null,
+      confirmed: s.staffAt !== null && s.staffAt >= time - FRESH_AGE } }),
   });
 }
 
@@ -426,9 +432,12 @@ async function removeIdentity(req, env) {
     ]);
     if (!removed.meta.changes) throw new AuthError('not_found', 404);
   } catch (e) {
-    if (constraintReason(e) === 'last_login') {
-      await audit(env, req, { actor: s.userId, action: 'unlink', provider: 'session', outcome: 'denied', reason: 'last_login' });
-      throw new AuthError('last_login', 409);
+    // staff_identity: the Google written in a live role stays. Not part of constraintReason, so that
+    // no other route can tell whether an identity belongs to staff.
+    const reason = String(e?.message).includes('staff_identity') ? 'staff_identity' : constraintReason(e);
+    if (reason === 'last_login' || reason === 'staff_identity') {
+      await audit(env, req, { actor: s.userId, action: 'unlink', provider: 'session', outcome: 'denied', reason });
+      throw new AuthError(reason, 409);
     }
     throw e;
   }
@@ -461,6 +470,7 @@ function config(env) {
     email_signup: signupOpen(env),
     google: googleEnabled(env),
     wg: wgEnabled(env),
+    moderation: moderation(env),
     kdf: CLIENT_KDF,
   });
 }

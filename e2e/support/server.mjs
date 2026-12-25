@@ -1,6 +1,6 @@
 // Isolated HTTPS fixture for browser tests. It runs inside the Playwright worker process, so
 // tests reach the database and the provider doubles directly: there are no seed or control
-// endpoints, and nothing here is part of worker/src or staging.
+// endpoints, and nothing here is part of worker/src or staging. Only the CSP comes from staging.
 //
 // Isolation layers against real services:
 //   1. the served config.js points the frontend at its own origin (like staging/build.mjs);
@@ -18,6 +18,7 @@ import worker from '../../worker/src/index.js';
 import { makeD1 } from '../../tests/d1-sqlite.mjs';
 import { fixture, migrations, providers } from '../../tests/harness.mjs';
 import { poll } from '../../worker/src/poll.js';
+import { PAGE_GUARD } from '../../staging/index.js';
 
 export const HOST = 'localhost';
 const DOCS = resolve(fileURLToPath(new URL('../../docs/', import.meta.url)));
@@ -160,6 +161,7 @@ export async function startServer() {
   }
 
   const server = createServer({ key: pems.private, cert: pems.cert }, async (req, res) => {
+    for (const [name, value] of Object.entries(PAGE_GUARD)) res.setHeader(name, value);
     try {
       const url = new URL(req.url, state.origin);
       if (!url.pathname.startsWith('/api/') && url.pathname !== '/api' && url.pathname !== '/battle') {

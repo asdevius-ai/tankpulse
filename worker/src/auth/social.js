@@ -3,6 +3,7 @@ import { AuthError, hex, now, reply } from './common.js';
 import { ipHash, limit } from './guard.js';
 import { noticeLetter } from './letters.js';
 import { body } from './request.js';
+import { socialRefusal } from './sanctions.js';
 
 export const PUBLIC_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fail = (code, status = 400) => { throw new AuthError(code, status); };
@@ -238,7 +239,9 @@ async function sendRequest(req, env, s, _url, _id, ctx) {
     FROM input JOIN actor LEFT JOIN target LEFT JOIN pair
   ), ${BY_INVITE}`;
   const args = pairArgs(s, id);
-  const result = await decisionBatch(env, req, s, {
+  let result;
+  try {
+    result = await decisionBatch(env, req, s, {
     context, args: [...args, invite],
     action: `CASE WHEN result = 'accept' THEN 'friend_accept' ELSE 'friend_request' END`,
     auditWhen: `result IN ('send', 'accept', 'request_unavailable')`,
@@ -255,7 +258,11 @@ async function sendRequest(req, env, s, _url, _id, ctx) {
         updated_at = excluded.updated_at, accepted_at = excluded.accepted_at, declined_at = NULL, retry_after = NULL
       WHERE (friendships.status = 'declined' AND excluded.status = 'pending')
         OR (friendships.status = 'pending' AND friendships.requested_by <> ?1 AND excluded.status = 'accepted')`],
-  });
+    });
+  } catch (e) {
+    // Under a sanction on requests (the triggers of migration 0011). Consent to a request still works.
+    return socialRefusal(env, s.userId, e);
+  }
   if (result === 'send' || result === 'accept') {
     await noticeLetter(env, ctx, { actorId: s.userId, to: id, at: args[2],
       kinds: result === 'send' ? ['friend_request', 'invite_joined'] : ['friend_accepted'] });

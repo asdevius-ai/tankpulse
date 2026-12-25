@@ -9,6 +9,7 @@
 import { enabled } from '../sessions.js';
 import { AuthError, hex, hmac, now, reply } from './common.js';
 import { auditStatement, limit, secret } from './guard.js';
+import { locked, locks } from './sanctions.js';
 import { reserve, softLimit, withinBurst } from './quota.js';
 import { body, session } from './request.js';
 import { gameRows, shapeGames } from './games.js';
@@ -21,6 +22,7 @@ import { FRIEND_CATEGORIES, hasName, statsOpen } from '../access.js';
 import { friendAchievements, friendPage, friendsRating, globalRating } from './compare.js';
 import { BATTLE_ORDER, BATTLE_RESULTS, battleFilters, friendBattleTanks, friendBattles, intParam, seal, unseal } from './history.js';
 import { invitesHandler } from './invites.js';
+import { moderationHandler } from './moderation.js';
 import { notificationsHandler } from './notifications.js';
 import { socialHandler } from './social.js';
 
@@ -121,28 +123,46 @@ async function patchProfile(req, env, s) {
   if ('bio' in input) change.bio = biography(input.bio);
   if ('avatar' in input) change.avatar = avatar(input.avatar);
   await limit(env, req, [['profile:user', s.userId], ['daily:user', s.userId]]);
+  // While a sanction holds the name or the description, a trigger drops the whole change of the row. The
+  // rest of the request is then saved without them, and the answer says until when they stay.
+  if (await saveProfile(req, env, s.userId, change)) return reply(200, { profile: await readProfile(env, s.userId) });
+  const held = await locks(env, s.userId);
+  const stopped = [['name', 'display_name'], ['bio', 'bio']].flatMap(([kind, field]) => {
+    const lock = field in change && held.find((l) => l.kind === kind);
+    return lock ? [{ kind, field, until: lock.ends_at }] : [];
+  });
+  if (stopped.length) {
+    for (const { field } of stopped) delete change[field];
+    if (Object.keys(change).length) await saveProfile(req, env, s.userId, change);
+    return locked(`${stopped[0].kind}_locked`, stopped[0].until);
+  }
+  return reply(200, { profile: await readProfile(env, s.userId) });
+}
+
+// Whether the row of the profile took the change.
+async function saveProfile(req, env, userId, change) {
   const time = now();
-  await env.DB.batch([
-    env.DB.prepare(`INSERT OR IGNORE INTO user_profiles(user_id, created_at, updated_at) VALUES (?1, ?2, ?2)`).bind(s.userId, time),
+  const [, saved] = await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO user_profiles(user_id, created_at, updated_at) VALUES (?1, ?2, ?2)`).bind(userId, time),
     env.DB.prepare(`UPDATE user_profiles SET
       display_name = CASE WHEN ?2 THEN ?3 ELSE display_name END,
       bio = CASE WHEN ?4 THEN ?5 ELSE bio END,
       avatar_kind = CASE WHEN ?6 THEN ?7 ELSE avatar_kind END,
       avatar_id = CASE WHEN ?6 THEN ?8 ELSE avatar_id END,
-      updated_at = ?9 WHERE user_id = ?1`).bind(s.userId,
+      updated_at = ?9 WHERE user_id = ?1`).bind(userId,
       'display_name' in change ? 1 : 0, change.display_name ?? null,
       'bio' in change ? 1 : 0, change.bio ?? null,
       change.avatar ? 1 : 0, change.avatar ? change.avatar.kind : null, change.avatar ? change.avatar.id : null,
       time),
     ...('display_name' in change ? [env.DB.prepare(`UPDATE user_social_settings SET search_key = ? WHERE user_id = ?`)
-      .bind(searchKey(change.display_name), s.userId)] : []),
+      .bind(searchKey(change.display_name), userId)] : []),
     // Without a name nobody takes part in the rating of all players, and a later name, which may be
     // the nickname of a linked account, is no new consent.
     ...(change.display_name === null ? [env.DB.prepare(`UPDATE user_privacy SET level = 'private', updated_at = ?2
-      WHERE user_id = ?1 AND category = 'leaderboard' AND level <> 'private'`).bind(s.userId, time)] : []),
-    await auditStatement(env, req, { actor: s.userId, action: 'profile_update', provider: 'session' }),
+      WHERE user_id = ?1 AND category = 'leaderboard' AND level <> 'private'`).bind(userId, time)] : []),
+    await auditStatement(env, req, { actor: userId, action: 'profile_update', provider: 'session' }),
   ]);
-  return reply(200, { profile: await readProfile(env, s.userId) });
+  return saved.meta.changes > 0;
 }
 
 // --- games and collection -----------------------------------------------------------------------
@@ -433,7 +453,7 @@ const PATCH = {
 // Reads of a few rows that the frame of the page needs, with its way to the security section. They
 // and changes stay open when the budget of rows is used up. Friendships do not: one change reads
 // all relations of both people. Blocking somebody stays possible, with its own daily limit.
-const LIGHT = ['/api/me/profile', '/api/me/games', '/api/me/privacy'];
+const LIGHT = ['/api/me/profile', '/api/me/games', '/api/me/privacy', '/api/me/moderation'];
 // Marking notifications as seen is a POST, yet it reads like their list and has no counter of its own.
 const MARK = '/api/me/notifications/read';
 const isCapped = (method, path) => (method === 'GET' ? !LIGHT.includes(path)
@@ -449,7 +469,8 @@ export async function meRoute(req, env, url, ctx) {
     const routes = req.method === 'GET' ? GET : req.method === 'PATCH' ? PATCH : null;
     const friend = req.method === 'GET' && /^\/api\/me\/social\/friends\/([^/]+)(\/battles(?:\/tanks)?|\/achievements)?$/.exec(path);
     const social = friend ? { handler: FRIEND[friend[2] ?? ''], id: friend[1] }
-      : notificationsHandler(req.method, path) || invitesHandler(req.method, path) || socialHandler(req.method, path);
+      : notificationsHandler(req.method, path) || moderationHandler(req.method, path, env)
+        || invitesHandler(req.method, path) || socialHandler(req.method, path);
     const handler = social?.handler || (routes && routes[path]);
     if (!handler && !detail) {
       const status = social?.status ?? (routes ? 404 : 405);

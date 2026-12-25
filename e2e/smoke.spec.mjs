@@ -56,3 +56,29 @@ test('each test starts from a fresh database', async ({ app }) => {
   expect(app.db.prepare('SELECT count(*) n FROM players').get().n).toBe(1);
   expect(app.mail).toEqual([]);
 });
+
+test('every page and answer forbids foreign scripts and frames, and the pages obey it', async ({ page, app }) => {
+  const broken = [];
+  page.on('console', (m) => { if (/Content Security Policy|Refused to/i.test(m.text())) broken.push(m.text()); });
+  await registerByEmail(page, app, 'user-a@example.test');
+  for (const path of ['/', '/js/app.js', '/api/auth/config', '/api/auth/me', '/api/staff/cases', '/api/suspended', '/missing']) {
+    const headers = (await page.request.get(path)).headers();
+    expect(headers['content-security-policy'], path).toContain("script-src 'self'");
+    expect(headers['content-security-policy'], path).toContain("frame-ancestors 'none'");
+    expect(headers['x-frame-options'], path).toBe('DENY');
+  }
+  for (const hash of ['#/', '#/overall', '#/services', '#/rules', '#/me', '#/me/friends', '#/me/ratings', '#/me/settings', '#/me/security']) {
+    await page.goto('/' + hash);
+    await expect(page.locator('#app')).not.toBeEmpty();
+  }
+  expect(broken).toEqual([]);
+  // An injected script and a frame around the site do nothing.
+  await page.evaluate(() => {
+    const s = document.createElement('script');
+    s.textContent = 'window.injected = 1';
+    document.body.append(s);
+    document.body.insertAdjacentHTML('beforeend', '<img src="x" onerror="window.injected = 1"><iframe src="/"></iframe>');
+  });
+  await expect.poll(() => broken.length).toBeGreaterThan(1);
+  expect(await page.evaluate(() => window.injected)).toBeUndefined();
+});

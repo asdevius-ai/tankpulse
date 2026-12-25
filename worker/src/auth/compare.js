@@ -145,14 +145,15 @@ const JOINED = `SELECT EXISTS (SELECT 1 FROM user_privacy b WHERE b.user_id = u.
 //
 // Refreshed are the viewer, then in turn a member of the shown places and one of the others, in both
 // groups those counted longest ago: the top is right soon, and nobody waits for ever.
-const CELLS = 'display_name, avatar_kind, avatar_id, battles, wn8, wins, damage, value';
+// public_id is for reports from this table (moderation.js) and is never part of the answer.
+const CELLS = 'public_id, display_name, avatar_kind, avatar_id, battles, wn8, wins, damage, value';
 function globalSql(w, sort, late) {
   return `WITH board AS MATERIALIZED (SELECT u.id = ?1 AS you, u.public_id, p.display_name, p.avatar_kind, p.avatar_id, ${state(2, 3)},
       ${IN_RATING.map((c) => `r.${w}_${c} AS ${c}`).join(', ')}, ${GAME},
       CASE WHEN r.${w}_battles >= ${MINIMUM[w]} AND r.last_ts >= ?4 THEN ${SORTS[sort](w)} END AS value
     FROM ${MEMBERS} ${READY_SUMS} WHERE ${isMember}),
   top AS NOT MATERIALIZED (SELECT * FROM board WHERE value IS NOT NULL ORDER BY value DESC, public_id LIMIT ${TOP}),
-  mine AS MATERIALIZED (SELECT ${CELLS} FROM (SELECT u.id = ?1 AS you, p.display_name, p.avatar_kind, p.avatar_id,
+  mine AS MATERIALIZED (SELECT ${CELLS} FROM (SELECT u.id = ?1 AS you, u.public_id, p.display_name, p.avatar_kind, p.avatar_id,
       ${IN_RATING.map((c) => `r.${w}_${c} AS ${c}`).join(', ')},
       CASE WHEN r.${w}_battles >= ${MINIMUM[w]} AND r.last_ts >= ?4 THEN ${SORTS[sort](w)} END AS value
     FROM ${MEMBERS} ${READY_SUMS} WHERE b.user_id = ?1 AND ${isMember})),
@@ -165,10 +166,29 @@ function globalSql(w, sort, late) {
   UNION ALL SELECT CASE WHEN you THEN 'you' END, ${CELLS}, NULL, NULL, NULL FROM top ${late ? 'WHERE NOT EXISTS (SELECT 1 FROM late)' : ''}`;
 }
 
+// Equal values share a place, and the next one is left out.
+function places(top) {
+  let place = 0;
+  return top.map((r, i) => ({ ...r, place: place = i && r.value === top[i - 1].value ? place : i + 1 }));
+}
+
+export const isBoard = (window, sort) => Object.hasOwn(MINIMUM, window) && Object.hasOwn(SORTS, sort);
+
+// The table as globalRating shows it, with the public id of each row, for a report about a name in it:
+// the same statement, without a refresh, so that it reads what the page read last. The own row of the
+// viewer is added when it stands below the shown places.
+export async function boardRows(env, userId, window, sort, time) {
+  const { results: [total, ...top] } = await env.DB.prepare(globalSql(window, sort, false))
+    .bind(userId, dayOf(time), EDITION, time - LAST_BATTLE).all();
+  const rows = places(top);
+  if (total.value !== null && !rows.some((r) => r.kind === 'you')) rows.push({ ...total, kind: 'you', place: total.above + 1 });
+  return rows;
+}
+
 export async function globalRating(req, env, s, url) {
   const window = url.searchParams.get('window') ?? 'd30';
   const sort = url.searchParams.get('sort') ?? 'wn8';
-  if (!Object.hasOwn(MINIMUM, window) || !Object.hasOwn(SORTS, sort)
+  if (!isBoard(window, sort)
     || [...url.searchParams.keys()].sort().some((k, i, all) => !['window', 'sort'].includes(k) || k === all[i - 1])) throw new AuthError('bad_request');
   const time = now();
   const args = [s.userId, dayOf(time), EDITION, time - LAST_BATTLE];
@@ -184,14 +204,12 @@ export async function globalRating(req, env, s, url) {
     return { place, name, initials, avatar, you, battles: r.battles, wn8: r.wn8,
       winrate: r.battles ? (100 * r.wins) / r.battles : null, damage: r.battles ? r.damage / r.battles : null };
   };
-  let place = 0;
   return reply(200, {
     as_of: time,
     updating: Boolean(total.updating),
     joined: Boolean(viewer.joined),
     minimum: MINIMUM[window],
-    // Equal values share a place, and the next one is left out.
-    rows: top.map((r, i) => row(r, place = i && r.value === top[i - 1].value ? place : i + 1, r.kind === 'you')),
+    rows: places(top).map((r) => row(r, r.place, r.kind === 'you')),
     you: total.display_name === null ? null : row(total, total.value === null ? null : total.above + 1, true),
   });
 }

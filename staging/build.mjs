@@ -49,6 +49,7 @@ writeFileSync('build.local/wrangler.json', JSON.stringify({
     EMAIL_FROM: 'TankPulse Staging <onboarding@resend.dev>', EMAIL_SIGNUP: 'enabled',
     STAGE_POLL: pollOn ? 'enabled' : 'disabled', STAGE_POLL_UNTIL: String(cron ? pollUntil : 0),
     STAGE_BATTLESYNC: 'disabled',
+    MODERATION: process.env.STAGING_MODERATION === 'enabled' ? 'enabled' : 'disabled',
   },
   observability: { enabled: false },
   triggers: { crons: cron ? [cron] : [] },

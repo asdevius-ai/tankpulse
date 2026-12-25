@@ -5,6 +5,8 @@ import { AuthError, now, reply } from './common.js';
 import { limit } from './guard.js';
 import { NOTIFY_CAP, NOTIFY_KEEP, NOTIFY_QUIET, SETTINGS, VISIBLE, noticeReady } from './letters.js';
 import { body } from './request.js';
+import { moderation } from '../sessions.js';
+import { openTo } from './sanctions.js';
 import { CARD_FIELDS, PROFILE_JOIN, PUBLIC_ID, VIEWER_EDGES, card, decisionBatch } from './social.js';
 
 export { NOTIFY_CAP, NOTIFY_KEEP, NOTIFY_QUIET };
@@ -59,9 +61,26 @@ function counters([totals, unread]) {
   return { incoming, outgoing, friends, unread: count, waiting: incoming - requests };
 }
 
+// Phase 11: the new sanctions of the viewer and, with a role, what waits for the viewer's decision. One
+// statement: without a role nothing of the queue is read. A replaced sanction is never shown, so it must
+// not count as new.
+const WAITING = 100;
+const waiting = (from) => `(SELECT count(*) FROM (SELECT 1 FROM ${from} LIMIT ${WAITING}))`;
+const MODERATION = `SELECT sanctions, CASE role
+    WHEN 'moderator' THEN ${waiting(`moderation_cases c WHERE c.decided_at IS NULL AND ${openTo('moderator', 1)}`)}
+    WHEN 'admin' THEN ${waiting(`moderation_cases c WHERE c.decided_at IS NULL AND ${openTo('admin', 1)}`)}
+      + ${waiting(`appeals a JOIN sanctions x ON x.id = a.sanction_id WHERE a.decided_at IS NULL AND x.user_id <> ?1`)}
+    END AS cases
+  FROM (SELECT (SELECT count(*) FROM sanctions WHERE user_id = ?1 AND seen_at IS NULL AND outcome IS NOT 'replaced') AS sanctions,
+    (SELECT role FROM staff WHERE user_id = ?1 AND revoked_at IS NULL) AS role)`;
+
 async function summary(req, env, s) {
   // One transaction, so that the two counters cannot disagree.
-  return reply(200, counters(await env.DB.batch(counting(env, s.userId, now()))));
+  const results = await env.DB.batch([...counting(env, s.userId, now()),
+    ...(moderation(env) ? [env.DB.prepare(MODERATION).bind(s.userId)] : [])]);
+  const own = results[2]?.results[0];
+  return reply(200, { ...counters(results), ...(own && { sanctions: own.sanctions,
+    ...(own.cases !== null && { cases: own.cases }) }) });
 }
 
 async function list(req, env, s) {

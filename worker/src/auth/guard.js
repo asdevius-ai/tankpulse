@@ -25,6 +25,16 @@ export const LIMITS = {
   'social_lookup:user': [30, 900],
   'social_lookup:ip': [100, 900],
   'social:user': [60, 900],
+  'staff:user': [300, 900],
+  'staff_write:user': [100, 3600],
+  // Phase 11. Every attempt of a report counts, also one about an unknown profile. The three of the site
+  // count accepted reports only: all, those from strangers, and those of them from young profiles.
+  'report:user': [5, DAY],
+  'report:site': [200, DAY],
+  'report:strangers': [100, DAY],
+  'report:young': [40, DAY],
+  'appeal:user': [10, DAY],
+  'moderation:user': [60, 900],
   'friend_code_rotate:user': [5, 3600],
   'invite_link:user': [5, 3600],
   // Letters nobody asked for just now. With the 60 of signing in they stay under the 100 a day of the
@@ -162,6 +172,47 @@ export async function cleanupDue(env) {
   if (now() - own.cleanedAt < 60) return;
   own.cleanedAt = now();
   await cleanup(env);
+  if (env.MODERATION !== 'enabled') return; // sessions.js imports this module, so not its moderation()
+  // Its own transaction: a failure stops neither signing in nor the cleanup above.
+  try {
+    await cleanupModeration(env);
+  } catch (e) {
+    console.error('moderation cleanup failed', e && e.name);
+  }
+}
+
+// The terms of project-docs/PHASE11_PLAN.md, section 8, in small portions. The triggers of migration
+// 0011 check them against the clock of the database, so nothing here may run ahead of it.
+export async function cleanupModeration(env) {
+  const at = 'min(?1, unixepoch())';
+  const before = (days) => `${at} - ${days * DAY}`;
+  // Texts of a case stay while an appeal about it waits.
+  const appealed = `EXISTS (SELECT 1 FROM sanctions s JOIN appeals a ON a.sanction_id = s.id
+    WHERE s.case_id = c.id AND a.decided_at IS NULL)`;
+  await env.DB.batch([
+    `UPDATE sanctions SET closed_at = ends_at, outcome = 'expired' WHERE id IN (SELECT id FROM sanctions
+      WHERE closed_at IS NULL AND ends_at IS NOT NULL AND ends_at <= ${at} LIMIT 20)`,
+    `UPDATE reports SET text = NULL, name_seen = NULL, bio_seen = NULL WHERE (case_id, reporter_id) IN (
+      SELECT r.case_id, r.reporter_id FROM reports r CROSS JOIN moderation_cases c ON c.id = r.case_id
+      WHERE (r.text IS NOT NULL OR r.name_seen IS NOT NULL OR r.bio_seen IS NOT NULL) AND r.created_at < ${before(90)}
+        AND (c.decided_at < ${before(90)} OR (c.decided_at IS NULL AND r.created_at < ${before(365)}))
+        AND NOT ${appealed} LIMIT 50)`,
+    `UPDATE moderation_cases SET note = NULL WHERE id IN (SELECT id FROM moderation_cases c
+      WHERE note IS NOT NULL AND decided_at < ${before(90)} AND NOT ${appealed} LIMIT 20)`,
+    `DELETE FROM staff_ties WHERE (staff_id, user_id) IN (SELECT staff_id, user_id FROM staff_ties
+      WHERE ended_at < ${before(90)} LIMIT 20)`,
+    `UPDATE appeals SET text = NULL WHERE sanction_id IN (SELECT sanction_id FROM appeals
+      WHERE text IS NOT NULL AND decided_at < ${before(90)} LIMIT 20)`,
+    // Sanctions go before the cases they point at. Their appeals go with them.
+    `DELETE FROM sanctions WHERE id IN (SELECT id FROM sanctions s WHERE closed_at IS NOT NULL
+      AND closed_at < ${before(366)} AND NOT EXISTS (SELECT 1 FROM appeals a WHERE a.sanction_id = s.id
+        AND a.decided_at IS NULL) LIMIT 20)`,
+    `DELETE FROM moderation_cases WHERE id IN (SELECT id FROM moderation_cases c WHERE decided_at IS NOT NULL
+      AND decided_at < ${before(366)} AND NOT EXISTS (SELECT 1 FROM sanctions WHERE case_id = c.id) LIMIT 20)`,
+    `DELETE FROM moderation_log WHERE id IN (SELECT id FROM moderation_log WHERE at < ${before(731)} LIMIT 50)`,
+    `DELETE FROM suspended_visits WHERE id_hash IN (SELECT id_hash FROM suspended_visits
+      WHERE expires_at < ?1 LIMIT 50)`,
+  ].map((sql) => env.DB.prepare(sql).bind(now())));
 }
 
 export async function cleanup(env) {
