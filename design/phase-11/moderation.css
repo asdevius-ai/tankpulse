@@ -1,0 +1,18 @@
+/* Phase 11 prototype. Everything else comes from docs/css. */
+
+/* The words of a report: as typed, set off from the server's own words around them. */
+.me-view .md-quote { margin: 4px 0 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--line2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+
+/* Switches of a decision under a finger, by the rule of «Приватність» in the settings; a mouse keeps the small ones. */
+@media (max-width: 760px), (pointer: coarse) { .me-view .me-touch .me-priv .me-seg label { min-height: 44px; } }
+
+/* The page of a suspended person is one of the sign-in pages, which had no large field before. */
+.auth textarea { width: 100%; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--line2); background: rgba(0, 0, 0, .3); color: var(--text); font: inherit; resize: vertical; }
+
+/* «Неправда» beside a report, once it is on. */
+.me-view .me-acts [data-false][aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+
+/* Only the prototype: the state switcher. */
+.rt-demo { max-width: 1240px; margin: 22px auto 0; color: var(--muted); font-size: 13px; }
+.rt-demo > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rt-demo [aria-pressed="true"] { border-color: var(--gold); }
