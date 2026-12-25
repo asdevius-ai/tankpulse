@@ -1,10 +1,10 @@
 // Full results of one battle the BattleSync client mod sent (#/battle/<account_id>/<arena_unique_id>).
 // The Worker returns the mod's zlib bytes as they are; battledata.js inflates them and makes the typed copy used here.
-import { CONFIG } from './config.js?v=my0e4a2m';
-import { summarize } from './wn8.js?v=my0e4a2m';
-import { readBattle } from './battledata.js?v=my0e4a2m';
-import { battleMap } from './battlemap.js?v=my0e4a2m';
-import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my0e4a2m';
+import { CONFIG } from './config.js?v=my342hwx';
+import { summarize } from './wn8.js?v=my342hwx';
+import { readBattle } from './battledata.js?v=my342hwx';
+import { battleMap } from './battlemap.js?v=my342hwx';
+import { avatar, countUp, esc, fmt0, fmt1, fmtPct, fmtTimeFull, icon, num, sortableTable, tankHtml, tierRoman, wn8Html } from './ui.js?v=my342hwx';
 
 const NET_ERR = 'Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз.';
 const BAD_DATA = 'Детальні результати цього бою пошкоджені, показати їх не можна.';
@@ -113,7 +113,7 @@ async function loadTeamWn8(ctx, players, onValue) {
       return;
     }
     for (const id of mine) {
-      const p = data.players.find((x) => String(x.account_id) === id);
+      const p = (data?.players || []).find((x) => String(x.account_id) === id);
       const s = p ? summarize(p.tanks, state.ev) : null;
       const b = Math.round(p?.battles || 0);
       onValue(id, { wn8: s?.wn8 ?? null, title: s?.wn8 != null ? `WN8 за останні записані бої (${battlesCount(b)}, не більше ${fmt0(WN8_LAST)})` : 'Немає записаних боїв' });
