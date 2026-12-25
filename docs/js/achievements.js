@@ -1,9 +1,9 @@
 // The owner's «Нагороди» and the card «Прогрес» of «Огляд» (Phase 09). The server sends sums already worked
 // out; the rules (thresholds, levels, weeks) are those of progress.js, so no number is written twice.
-import { call } from './auth.js?v=my340j2j';
-import { failure, loading, tooMany } from './friends.js?v=my340j2j';
-import { BADGES, WEEK, levelOf, levelStart, weekOf } from './progress.js?v=my340j2j';
-import { appear, countUp, emptyHtml, esc, fmt0, icon, num, play, ring, tierRoman } from './ui.js?v=my340j2j';
+import { call } from './auth.js?v=my3jzmls';
+import { failure, loading, tooMany } from './friends.js?v=my3jzmls';
+import { BADGES, WEEK, levelOf, levelStart, weekOf } from './progress.js?v=my3jzmls';
+import { appear, countUp, emptyHtml, esc, fmt0, icon, num, play, ring, tierRoman } from './ui.js?v=my3jzmls';
 
 // Name, unit after a number, icon. The page of a friend (09.3) draws the same badges.
 export const BADGE_LOOK = {

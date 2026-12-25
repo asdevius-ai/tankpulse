@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my340j2j';
-import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my340j2j';
+import { CONFIG } from './config.js?v=my3jzmls';
+import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my3jzmls';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -81,6 +81,7 @@ export async function call(path, { method = 'GET', body, withCsrf = false, signa
   if (!res.ok) {
     const error = new Error(data.error || (res.status === 401 ? 'login_required' : 'unavailable'));
     if (error.message === 'not_pending') error.relation = data.relation;
+    if (error.message === 'reports_off') error.until = data.until;
     throw error;
   }
   return data;
@@ -262,7 +263,7 @@ function pendingInvite() {
 // and the section of its own detour. Anywhere else means the person has moved on.
 export function leaveInvite(page, section) {
   const entry = pendingInvite();
-  if (!entry || page === 'invite' || page === 'auth' || (page === 'me' && entry.back && section === DETOURS[entry.back])) return;
+  if (!entry || page === 'invite' || page === 'auth' || page === 'rules' || (page === 'me' && entry.back && section === DETOURS[entry.back])) return;
   dropInvite();
 }
 
@@ -487,20 +488,23 @@ async function viewLogin(app) {
   bindProviders(app);
 }
 
+// Under the registration, outside its form.
+const RULES_LINE = '<p class="muted rules-line">Користуючись профілем, дотримуйтесь <a href="#/rules">правил</a></p>';
+
 function viewEmailStart(app, kind) {
   const register = kind === 'register';
   if (!config.email_signup) {
     app.innerHTML = authPage(register ? 'Реєстрація' : 'Відновлення пароля', `<p class="note">${register
       ? 'Реєстрація поштою поки закрита. Створіть профіль через Google або Wargaming.'
       : 'Листи для відновлення пароля поки не надсилаємо. Увійдіть через Google або Wargaming, якщо додали їх до профілю.'}</p>
-      ${providerButtons('login')}
+      ${providerButtons('login')}${register ? RULES_LINE : ''}
       <p><a href="#/auth/login">До входу</a></p>`);
     bindProviders(app);
     return;
   }
   app.innerHTML = authPage(register ? 'Реєстрація' : 'Відновлення пароля', `<form>
     ${field('email', 'Пошта', 'email', 'autocomplete="email"')}
-    <button type="submit">Надіслати посилання</button><p class="note" role="status"></p></form>`);
+    <button type="submit">Надіслати посилання</button><p class="note" role="status"></p></form>${register ? RULES_LINE : ''}`);
   bind(app, async ({ email }, note) => {
     await call(register ? '/api/auth/email/register' : '/api/auth/password/forgot', { method: 'POST', body: { email } });
     note.textContent = 'Якщо адресу можна використати, ми надіслали лист. Посилання діє 30 хвилин.';

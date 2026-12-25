@@ -1,10 +1,11 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my340j2j';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my340j2j';
+import { INVITE_CODE, call, send } from './auth.js?v=my3jzmls';
+import { openReport, reportsOn } from './report.js?v=my3jzmls';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3jzmls';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
   accept: 'Прийняти', decline: 'Відхилити', cancel: 'Скасувати', remove: 'Видалити',
-  block: 'Заблокувати', unblock: 'Розблокувати', send: 'Надіслати запит',
+  block: 'Заблокувати', unblock: 'Розблокувати', send: 'Надіслати запит', report: 'Поскаржитись',
 };
 const cardTitles = { friends: 'Список друзів', requests: 'Запити', blocks: 'Заблоковані профілі' };
 const directions = [['incoming', 'Вхідні'], ['outgoing', 'Вихідні']];
@@ -74,7 +75,9 @@ function looksLikeCode(value) {
   return /\d/.test(code) || value.split(separators).filter(Boolean).every((group) => group.length === 4);
 }
 const relationText = { self: 'Ваш профіль', friend: 'У друзях', incoming: 'Запит до вас', outgoing: 'Очікує відповіді', blocked: 'Заблоковано вами' };
-const buttonTone = { accept: ' gold', send: ' gold', remove: ' danger-t', block: ' danger-t' };
+const buttonTone = { accept: ' gold', send: ' gold', remove: ' danger-t', block: ' danger-t', report: ' danger-t' };
+// Where «Поскаржитись» stands in the menu of a person.
+const REPORTABLE = ['friend', 'incoming', 'blocked'];
 export const destructive = { remove: 'Видалити з друзів?', block: 'Заблокувати профіль?' };
 
 // `invite` is the code of an invitation link: the request then also says that the person came by it.
@@ -126,7 +129,8 @@ export async function settleGone(api, action, publicId, shown, feedback) {
   announce(feedback, outcomeOf(action, { relation }).notice);
 }
 
-export const actionButton = (action, name) => `<button class="btn sm${buttonTone[action] || ''}" type="button" data-friends-action="${action}" aria-label="${labels[action]} — ${esc(name)}">${labels[action]}</button>`;
+// A report is no change of the relation, so it has a mark of its own: see openReport.
+export const actionButton = (action, name) => `<button class="btn sm${buttonTone[action] || ''}" type="button" ${action === 'report' ? 'data-report-open' : `data-friends-action="${action}"`} aria-label="${labels[action]} — ${esc(name)}">${labels[action]}</button>`;
 export const menuHtml = (list, name) => `<details class="me-menu" name="friends-more"><summary class="btn sm" aria-label="Інші дії — ${esc(name)}">${icon('dots')}</summary><div>${list.map((action) => actionButton(action, name)).join('')}</div></details>`;
 
 // Asks in place of the buttons; a click on them carries data-friends-confirm or data-friends-back.
@@ -152,7 +156,8 @@ export function actOn(api, action, id, invite) {
 // The buttons of a person; `listed` rows have no menu.
 export function actsHtml(relation, name, view, hint = '') {
   const [main, secondary, menu] = actions[relation] || actions.self;
-  return `${hint || (main ? actionButton(main, name) : '')}${secondary.map((action) => actionButton(action, name)).join('')}${menu.length && view !== 'listed' ? menuHtml(menu, name) : ''}`;
+  const more = reportsOn() && REPORTABLE.includes(relation) ? ['report', ...menu] : menu;
+  return `${hint || (main ? actionButton(main, name) : '')}${secondary.map((action) => actionButton(action, name)).join('')}${more.length && view !== 'listed' ? menuHtml(more, name) : ''}`;
 }
 
 // A click among the buttons of a row: asks first, takes the question back or runs the action.
@@ -750,6 +755,23 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     }
   }
 
+  function report(button, index) {
+    const { person } = rows[index];
+    const id = person.public_id;
+    openReport({
+      from: button, api, live, to: id, name: active === 'blocks' ? '' : person.name || '',
+      // The list may have been read again under the dialog, so the row is found by the person.
+      block: person.relation === 'blocked' ? undefined : () => {
+        const now = rows.findIndex((row) => row.person.public_id === id);
+        const acts = panel.querySelector(`[data-friends-row="${now}"] .me-acts`);
+        if (busy || !acts) return status('Список змінився. Заблокувати можна в меню людини');
+        askInPlace(acts, 'block', cardName(rows[now].person));
+      },
+      say: (text, failed) => (failed ? (alert.innerHTML = failure(text)) : status(text)),
+      fallback: () => root.querySelector('#friends-heading'),
+    });
+  }
+
   const restoreRow = (index) => restoreActs(panel, index, renderRows(rows, active === 'find' ? 'search' : section(), profile, renderAvatar));
 
   async function saveSettings(form) {
@@ -873,6 +895,7 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const row = trigger.closest('[data-friends-row]');
     if (!row) return;
     const index = Number(row.dataset.friendsRow);
+    if ('reportOpen' in data) return report(trigger, index);
     rowClick(event, trigger, cardName(rows[index].person, active === 'blocks'), () => restoreRow(index), (action) => void changeRelation(action, index));
   }
 

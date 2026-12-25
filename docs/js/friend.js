@@ -2,16 +2,17 @@
 // viewer, battle history (history.js), the friend's friends and rewards (achievements.js). Every reading
 // asks the server again, a closed field and an empty one look the same. The answer lives in this closure
 // only and goes with the page.
-import { friendRewards } from './achievements.js?v=my340j2j';
+import { friendRewards } from './achievements.js?v=my3jzmls';
 import {
   actOn, announce, apiFor, askInPlace, cardName, destructive, failure, loading, menuHtml, nextTab, renderRows, sectionKeys, settleGone,
-} from './friends.js?v=my340j2j';
-import { friendHistory } from './history.js?v=my340j2j';
-import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my340j2j';
-import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my340j2j';
+} from './friends.js?v=my3jzmls';
+import { friendHistory } from './history.js?v=my3jzmls';
+import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my3jzmls';
+import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my3jzmls';
+import { openReport, reportsOn } from './report.js?v=my3jzmls';
 import {
   accentFor, appear, bandInfo, changeHtml, countUp, emptyHtml, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, play, wn8Html, wn8Ring,
-} from './ui.js?v=my340j2j';
+} from './ui.js?v=my3jzmls';
 
 const TABS = [['stats', 'Статистика'], ['compare', 'Порівняння'], ['battles', 'Історія боїв'], ['friends', 'Друзі'], ['rewards', 'Нагороди']];
 const KPI = [['Бої', 'battles', '0'], ['Вінрейт', 'winrate', 'p'], ['Сер. шкода', 'damage', '0'], ['Фраги / бій', 'frags', '2'],
@@ -91,7 +92,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
     const acts = find('.rt-head .me-acts');
     acts.removeAttribute('role');
     acts.removeAttribute('aria-label');
-    acts.innerHTML = menuHtml(['remove', 'block'], cardName(data.person));
+    acts.innerHTML = menuHtml([...(reportsOn() ? ['report'] : []), 'remove', 'block'], cardName(data.person));
   }
 
   function drawCard() {
@@ -291,6 +292,18 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
 
   const act = (action, target) => actOn(api, action, target);
 
+  function report(button) {
+    openReport({
+      from: button, api, live, to: publicId, name: data.person.name || '',
+      block: () => {
+        if (busy || !data) return;
+        askInPlace(find('.rt-head .me-acts'), 'block', cardName(data.person));
+      },
+      say: (text, failed) => say(failed ? '' : text, failed ? text : ''),
+      fallback: () => find('.rt-head summary') || find('.rt-back'),
+    });
+  }
+
   function select(key) {
     if (key === active || busy) return;
     active = key;
@@ -323,6 +336,7 @@ export function viewFriend(root, { publicId, profile, state, hasGame, signal, on
     }
     // As in the lists: the second half of a double click may land on what has just come in its place.
     if (event.detail > 1) return;
+    if ('reportOpen' in button.dataset) return report(button);
     if (friendsConfirm) return void part(friendsConfirm);
     if (destructive[friendsAction]) return askInPlace(button.closest('.me-acts'), friendsAction, cardName(data.person));
     if (friendsAction) return void ask(friendsAction, Number(button.closest('[data-friends-row]').dataset.friendsRow));

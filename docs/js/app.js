@@ -1,15 +1,16 @@
-import { CONFIG } from './config.js?v=my340j2j';
-import { rollingWn8, summarize } from './wn8.js?v=my340j2j';
+import { CONFIG } from './config.js?v=my3jzmls';
+import { rollingWn8, summarize } from './wn8.js?v=my3jzmls';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my340j2j';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my340j2j';
-import { viewBattle } from './battle.js?v=my340j2j';
-import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my340j2j';
-import { viewProfile } from './profile.js?v=my340j2j';
-import { viewInvite } from './invite.js?v=my340j2j';
-import { viewUnsubscribe } from './unsubscribe.js?v=my340j2j';
+} from './ui.js?v=my3jzmls';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3jzmls';
+import { viewBattle } from './battle.js?v=my3jzmls';
+import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3jzmls';
+import { viewProfile } from './profile.js?v=my3jzmls';
+import { viewInvite } from './invite.js?v=my3jzmls';
+import { viewUnsubscribe } from './unsubscribe.js?v=my3jzmls';
+import { viewRules } from './rules-page.js?v=my3jzmls';
 
 const app = document.getElementById('app');
 const state = {
@@ -781,7 +782,7 @@ function syncTabs(tab) {
 }
 
 const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
-const tabFor = (a) => (['me', 'invite', 'unsubscribe'].includes(a) ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
+const tabFor = (a) => (['me', 'invite', 'unsubscribe', 'rules'].includes(a) ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 let profileRequest;
 let profileResume;
 
@@ -789,7 +790,8 @@ async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
   const [, a, b, arg] = h.split('/');
   profileRequest?.abort();
-  app.querySelector('.me-view')?.remove();
+  // The rules stay on the screen while only the marked rule changes.
+  app.querySelector(a === 'rules' ? '.me-view:not(.rules-page)' : '.me-view')?.remove();
   if (a === 'account') {
     history.replaceState(null, '', '#/me/security');
     return route();
@@ -811,6 +813,7 @@ async function route() {
     else if (a === 'mods') await viewMods(view);
     else if (a === 'auth') await viewAuthRoute(app, b, arg || '');
     else if (a === 'unsubscribe') viewUnsubscribe(app, b || '');
+    else if (a === 'rules') viewRules(app, b);
     else if (a === 'me') {
       profileRequest = new AbortController();
       const root = document.createElement('div');
@@ -838,7 +841,8 @@ onAccountChange(() => {
 });
 window.addEventListener('pagehide', () => {
   profileRequest?.abort();
-  app.querySelector('.me-view')?.remove();
+  // The rules hold nothing of anybody and stay for the way back.
+  app.querySelector('.me-view:not(.rules-page)')?.remove();
 });
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && /^#\/(me|account|invite)(\/|$)/.test(location.hash)) route();
@@ -884,7 +888,8 @@ document.addEventListener('visibilitychange', async () => {
     root.style.visibility = 'hidden';
     root.inert = true;
     root.querySelector('.token-once')?.remove();
-    root.querySelector('dialog[open]')?.close();
+    // A report keeps what was typed: «Правила» in it opens another tab.
+    root.querySelector('dialog[open]:not([data-report-dialog])')?.close();
     return;
   }
   if (root?.dataset.section !== 'friends') void refreshSocialSummary();

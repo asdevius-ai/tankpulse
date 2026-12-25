@@ -2,11 +2,12 @@
 // GET /api/me/ratings/global, joining and leaving. Places and order come from the server. The rows lead
 // nowhere and carry nothing that tells who a person is to the viewer. The answer lives in this closure
 // only; another period or order drops it, so nobody who has left comes back from an earlier one.
-import { laterNotice } from './auth.js?v=my340j2j';
-import { apiFor, errorMessage, failure, loading } from './friends.js?v=my340j2j';
-import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my340j2j';
-import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my340j2j';
-import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my340j2j';
+import { laterNotice } from './auth.js?v=my3jzmls';
+import { apiFor, errorMessage, failure, loading } from './friends.js?v=my3jzmls';
+import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my3jzmls';
+import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my3jzmls';
+import { openReport, reportsOn } from './report.js?v=my3jzmls';
+import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my3jzmls';
 
 const settings = (text) => `<a href="#/me/settings">${text}</a>`;
 const LEAVING = `Вийти можна будь-коли, це діє одразу. Статистика для друзів лишиться відкритою, закрити її можна в ${settings('налаштуваннях')}.`;
@@ -142,7 +143,7 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
     const held = body.contains(document.activeElement);
     if (!find('[data-slot]')) {
       body.shown = null;
-      body.innerHTML = `<div class="rt-stack"><div data-slot></div><div data-wait></div><div data-terms></div>${basis}<div data-fresh></div></div>`;
+      body.innerHTML = `<div class="rt-stack"><div data-slot></div><div data-report-slot></div><div data-wait></div><div data-terms></div>${basis}<div data-fresh></div></div>`;
       play(body.firstElementChild, appear);
     }
     put(find('[data-wait]'), '', true);
@@ -165,9 +166,27 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
       }
       putRows(find('tbody'), html.join(''), keys, quiet);
     }
+    // Rows carry no id, so one link under the table asks who is meant.
+    put(find('[data-report-slot]'), reportsOn() && others().length
+      ? `<p class="me-note rt-fresh">${icon('flag')}<span>Чиєсь ім’я порушує правила? <button type="button" class="link-b" data-report-board>Поскаржитись на ім’я</button></span></p>` : '', true);
     put(find('[data-terms]'), noteHtml('info', `Тут до 100 перших місць серед тих, хто погодився взяти участь. Потрібно від ${fmt0(minimum)} боїв за вибраний період і хоча б один бій за останні 30 днів`), true);
     drawFresh();
     if (held && !body.contains(document.activeElement)) heading.focus({ preventScroll: true });
+  }
+
+  const others = () => answer?.rows.filter((row) => !row.you) ?? [];
+
+  // What the dialog sends is what was on the screen when it opened: a later reading changes nothing in it.
+  function report(button) {
+    const { window: period, sort } = answer ?? {};
+    const players = others().map(({ place, name }) => ({ label: `${place}. ${name ?? 'Профіль без імені'}`, board: { period, sort, place, name } }));
+    if (!players.length) return;
+    openReport({
+      from: button, api, live, players, name: null,
+      say: (text, failed) => { if (failed) alert.innerHTML = failure(text); else feedback.textContent = text; },
+      fallback: () => heading,
+      stale: () => void numbers.now(),
+    });
   }
 
   function drawFresh() {
@@ -192,6 +211,7 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
         find('tbody').replaceChildren();
       } else put(find('[data-slot]'), '', true);
       put(find('[data-wait]'), loading('Завантажуємо рейтинг…'), false);
+      put(find('[data-report-slot]'), '', true);
       drawFresh();
     } else put(body, loading('Завантажуємо рейтинг…'), false);
     void numbers.now();
@@ -246,6 +266,7 @@ export function playersRating({ shell, main, heading, body, feedback, alert, liv
 
   function click(button, event) {
     const { window: period, sort } = button.dataset;
+    if ('reportBoard' in button.dataset) return void report(button);
     if ('ratingsJoin' in button.dataset || 'ratingsLeave' in button.dataset) {
       // The second half of a double click may land on what has just come in place of the first button.
       if (event.detail > 1 || busy) return;

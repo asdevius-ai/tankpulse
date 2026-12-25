@@ -1,11 +1,12 @@
 // Notifications (Phase 08.2): the screen behind the bell at #/me/notifications and the card of
 // «Налаштування». The rows, their buttons and their motion are those of friends.js.
-import { UNCONFIRMED, UNSENT, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my340j2j';
+import { UNCONFIRMED, UNSENT, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my3jzmls';
 import {
-  actOn, actsHtml, announce, apiFor, cardName, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick, sectionKeys,
+  actOn, actsHtml, announce, apiFor, askInPlace, cardName, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick, sectionKeys,
   settleGone,
-} from './friends.js?v=my340j2j';
-import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my340j2j';
+} from './friends.js?v=my3jzmls';
+import { openReport } from './report.js?v=my3jzmls';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my3jzmls';
 
 const TEXT = {
   friend_request: 'Хоче додати вас у друзі',
@@ -132,6 +133,20 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
     }
   }
 
+  function report(button, person) {
+    openReport({
+      from: button, api, live, to: person.public_id, name: person.name || '',
+      block: () => {
+        const now = items.findIndex((item) => item.person.public_id === person.public_id && item.person.relation === 'incoming');
+        const acts = target.querySelector(`[data-friends-row="${now}"] .me-acts`);
+        if (busy || !acts) return announce(feedback, 'Список змінився. Заблокувати можна в «Друзях»');
+        askInPlace(acts, 'block', cardName(items[now].person));
+      },
+      say: (text, failed) => (failed ? (alert.innerHTML = failure(text)) : announce(feedback, text)),
+      fallback: () => shell.querySelector('#notices-heading'),
+    });
+  }
+
   shell.addEventListener('click', (event) => {
     const button = event.target.closest('button');
     if (!button || busy) return;
@@ -139,6 +154,7 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
     const row = button.closest('[data-friends-row]');
     if (!row) return;
     const index = Number(row.dataset.friendsRow);
+    if ('reportOpen' in button.dataset) return report(button, items[index].person);
     rowClick(event, button, cardName(items[index].person), () => restoreActs(target, index, listHtml(items)), (action) => void change(action, index));
   });
   shell.addEventListener('keydown', sectionKeys);
