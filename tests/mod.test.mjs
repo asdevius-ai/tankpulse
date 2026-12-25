@@ -441,20 +441,26 @@ test('large details are stored without the check, which would cost too much CPU'
 });
 
 test('the check stops inflating at its limit', async () => {
+  const bomb = new Uint8Array(deflateSync(Buffer.alloc(90_000_000, 32)));
+  assert.ok(bomb.length > 50_000);
+  assert.equal(await detailError({ detail: bomb }), null);
+  // How far the real stream of Node runs ahead depends on the speed of the computer. This one gives the
+  // output of a slice at once, as Workers do, so the slices that went in can be counted exactly.
   let written = 0;
   const Real = globalThis.DecompressionStream;
   globalThis.DecompressionStream = class {
-    constructor(format) {
-      const s = new Real(format);
-      const count = new TransformStream({ transform: (c, ctl) => ((written += c.length), ctl.enqueue(c)) });
-      count.readable.pipeTo(s.writable).catch(() => {});
-      return { writable: count.writable, readable: s.readable };
+    constructor() {
+      let out;
+      this.readable = new ReadableStream({ start(controller) { out = controller; } });
+      this.writable = new WritableStream({
+        write(slice) { written += slice.length; out.enqueue(new Uint8Array(slice.length * 1000).fill(32)); },
+        close() { out.close(); },
+      });
     }
   };
   try {
-    const bomb = new Uint8Array(deflateSync(Buffer.alloc(90_000_000, 32)));
     assert.equal(await detailError({ detail: bomb }), null);
-    assert.ok(bomb.length > 50_000 && written < 20_000, `${written} of ${bomb.length}`);
+    assert.equal(written, 4096);
   } finally {
     globalThis.DecompressionStream = Real;
   }
