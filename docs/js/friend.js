@@ -2,17 +2,17 @@
 // viewer, battle history (history.js), the friend's friends and rewards (achievements.js). Every reading
 // asks the server again, a closed field and an empty one look the same. The answer lives in this closure
 // only and goes with the page.
-import { friendRewards } from './achievements.js?v=my4d1ng4';
+import { friendRewards } from './achievements.js?v=my4dsgtw';
 import {
   actOn, announce, apiFor, askInPlace, cardName, destructive, failure, loading, menuHtml, nextTab, renderRows, sectionKeys, settleGone,
-} from './friends.js?v=my4d1ng4';
-import { friendHistory } from './history.js?v=my4d1ng4';
-import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my4d1ng4';
-import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my4d1ng4';
-import { openReport, reportsOn } from './report.js?v=my4d1ng4';
+} from './friends.js?v=my4dsgtw';
+import { friendHistory } from './history.js?v=my4dsgtw';
+import { MINIMUM, WINDOWS, reader } from './ranking.js?v=my4dsgtw';
+import { basis, freshHtml, loadFailure, markPeriod, noteHtml, periods, put } from './ratings.js?v=my4dsgtw';
+import { openReport, reportsOn } from './report.js?v=my4dsgtw';
 import {
   accentFor, appear, bandInfo, changeHtml, countUp, emptyHtml, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, play, wn8Html, wn8Ring,
-} from './ui.js?v=my4d1ng4';
+} from './ui.js?v=my4dsgtw';
 
 const TABS = [['stats', 'Статистика'], ['compare', 'Порівняння'], ['battles', 'Історія боїв'], ['friends', 'Друзі'], ['rewards', 'Нагороди']];
 const KPI = [['Бої', 'battles', '0'], ['Вінрейт', 'winrate', 'p'], ['Сер. шкода', 'damage', '0'], ['Фраги / бій', 'frags', '2'],

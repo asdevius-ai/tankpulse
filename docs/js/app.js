@@ -1,22 +1,22 @@
-import { CONFIG } from './config.js?v=my4d1ng4';
-import { rollingWn8, summarize } from './wn8.js?v=my4d1ng4';
+import { CONFIG } from './config.js?v=my4dsgtw';
+import { rollingWn8, summarize } from './wn8.js?v=my4dsgtw';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, emptyHtml, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my4d1ng4';
-import { setupSearch } from './search.js?v=my4d1ng4';
-import { setupServices, viewMods, viewPm, viewTank, viewThresholds } from './services.js?v=my4d1ng4';
-import { viewBattle } from './battle.js?v=my4d1ng4';
+} from './ui.js?v=my4dsgtw';
+import { setupSearch } from './search.js?v=my4dsgtw';
+import { setupServices, viewMods, viewPm, viewTank, viewThresholds } from './services.js?v=my4dsgtw';
+import { viewBattle } from './battle.js?v=my4dsgtw';
 import {
-  authConfig, initAuth, isGuest, isSignedIn, leaveInvite, onAccountChange, onSession, paintSocialIndicators, readPerson, refreshSocialSummary, setAway, syncSession,
+  authConfig, initAuth, isAway, isGuest, isSignedIn, leaveInvite, onAccountChange, onSession, paintSocialIndicators, readPerson, refreshSocialSummary, setAway, syncSession,
   viewAuthRoute,
-} from './auth.js?v=my4d1ng4';
-import { drawSections, drawTabs, guestHtml, markTab, place, titleOf } from './navigation.js?v=my4d1ng4';
-import { viewProfile } from './profile.js?v=my4d1ng4';
-import { viewInvite } from './invite.js?v=my4d1ng4';
-import { viewUnsubscribe } from './unsubscribe.js?v=my4d1ng4';
-import { viewRules } from './rules-page.js?v=my4d1ng4';
-import { viewSuspended } from './suspended.js?v=my4d1ng4';
+} from './auth.js?v=my4dsgtw';
+import { drawSections, drawTabs, guestHtml, markTab, place, titleOf } from './navigation.js?v=my4dsgtw';
+import { viewProfile } from './profile.js?v=my4dsgtw';
+import { viewInvite } from './invite.js?v=my4dsgtw';
+import { viewUnsubscribe } from './unsubscribe.js?v=my4dsgtw';
+import { viewRules } from './rules-page.js?v=my4dsgtw';
+import { viewSuspended } from './suspended.js?v=my4dsgtw';
 
 const app = document.getElementById('app');
 const tabs = document.querySelector('.tabs');
@@ -789,7 +789,8 @@ let profileRequest;
 let profileResume;
 let mine = false; // the page on screen was one of Player Center
 
-const who = () => ({ auth: Boolean(authConfig()), guest: isGuest() });
+const who = () => ({ auth: Boolean(authConfig()), guest: isGuest(), signedIn: isSignedIn() });
+let home = null; // whether the open rating on screen is the first page of a guest
 const recorded = (id) => state.players.some((p) => String(p.account_id) === String(id));
 
 // The address of the page stays: the router would take #main for a page.
@@ -803,7 +804,9 @@ document.querySelector('.nv-skip').addEventListener('click', (event) => {
 const search = setupSearch(document.querySelector('.top'), {
   tanks: () => state.veh,
   signedIn: isSignedIn,
-  open: (to) => { location.hash = to; },
+  remote: Boolean(CONFIG.WG_APP_ID),
+  // The field is left, and the keyboard goes on from the page.
+  open: (to) => { location.hash = to; document.getElementById('main').focus({ preventScroll: true }); },
   // Without a key of Wargaming only those are found whose battles are recorded here.
   players: async (value) => (CONFIG.WG_APP_ID ? await wg('/account/list/', { search: value, type: 'startswith', limit: 5 }) ?? []
     : state.players.filter((p) => p.nickname.toLowerCase().startsWith(value.toLowerCase())).slice(0, 5))
@@ -816,6 +819,8 @@ function drawMenu(next) {
   drawSections(sections, next, { ...who(), recorded: recorded(next.arg) });
   paintSocialIndicators();
   document.title = titleOf(next);
+  // Straight to the first page, without a step for the way back.
+  document.querySelector('.brand').href = isSignedIn() ? '#/me/overview' : '#/';
   document.body.classList.toggle('nv-guest-home', Boolean(next.home && isGuest()));
 }
 
@@ -843,6 +848,7 @@ async function route({ inside = false } = {}) {
     window.scrollTo({ top: 0, behavior: 'instant' });
     return;
   }
+  home = next.view === 'open' ? next.home : null;
   profileRequest?.abort();
   // The rules stay on the screen while only the marked rule changes.
   app.querySelector(a === 'rules' ? '.me-view:not(.rules-page)' : '.me-view')?.remove();
@@ -894,6 +900,7 @@ window.addEventListener('hashchange', (event) => {
   void route({ inside: true });
   // The pages of the profile show the person themselves.
   if (!/^#\/me(\/|$)/.test(location.hash)) void readPerson();
+  if (isAway()) void syncSession();
 });
 app.addEventListener('me-game-change', () => route());
 onAccountChange(() => {
@@ -903,9 +910,13 @@ onAccountChange(() => {
   else void readPerson();
 });
 // The menu follows the session also under a page that has nothing to do with it.
-onSession(() => {
+onSession(({ left }) => {
+  // What one person has typed does not stay for the next one.
+  if (left) search.clear();
   const next = place(location.hash, who());
-  if (!next.to) drawMenu(next);
+  // The open rating greets a guest and nobody else.
+  if (next.view === 'open' && home !== null && next.home !== home) void route();
+  else if (!next.to) drawMenu(next);
 });
 window.addEventListener('pagehide', () => {
   setAway(true);
@@ -915,6 +926,7 @@ window.addEventListener('pagehide', () => {
 });
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
+  if (!isSignedIn()) setAway(false);
   if (/^#\/(me|account|invite|suspended)(\/|$)/.test(location.hash)) void route();
   else void syncSession();
 });
@@ -945,11 +957,11 @@ window.addEventListener('focus', () => {
   if (document.hidden) return;
   const root = app.querySelector('.me-view:is([data-section="friends"], [data-section="ratings"], [data-section="settings"], [data-section="notifications"], [data-section="moderation"])');
   if (root?.revalidate) void resumeProfile(root);
-  else if (app.querySelector('.me-view')) void syncSession();
+  else if (isAway() || app.querySelector('.me-view')) void syncSession();
   else void refreshSocialSummary();
 });
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) setAway(true);
+  if (document.hidden || !isSignedIn()) setAway(document.hidden);
   if (!/^#\/(me|invite)(\/|$)/.test(location.hash)) {
     if (document.hidden) return;
     // Somebody has signed in in another tab meanwhile, and the first page is theirs now.
@@ -987,7 +999,16 @@ document.addEventListener('keydown', (e) => {
 });
 
 setupServices({ app, state, wg, api, getJson, wgTankRow });
-await Promise.all([loadReference(), refreshPlayers(), initAuth().then(() => drawTabs(tabs, who()))]);
+// Without an answer about the sign-in the open tabs come first, and it is asked for again.
+async function startAuth(wait = 4000) {
+  const slow = setTimeout(() => drawTabs(tabs, who()), 2500);
+  const answer = await initAuth();
+  clearTimeout(slow);
+  drawTabs(tabs, who());
+  if (answer === null) setTimeout(async () => { if (await startAuth(Math.min(wait * 2, 300_000))) { void route(); void readPerson(); } }, wait);
+  return answer;
+}
+await Promise.all([loadReference(), refreshPlayers(), startAuth()]);
 void route();
 if (!/^#\/me(\/|$)/.test(location.hash)) void readPerson();
 setInterval(refreshPlayers, 30_000);

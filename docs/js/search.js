@@ -1,6 +1,6 @@
 // One search for players and tanks (ADR-034), in the header and on the first page of a guest. Tanks are
 // found in the browser. Wargaming gets only what can be a nick, never a friend code.
-import { avatar, className, esc, icon, tankHtml } from './ui.js?v=my4d1ng4';
+import { avatar, className, esc, icon, tankHtml } from './ui.js?v=my4dsgtw';
 
 const plain = (text) => text.toLowerCase().replace(/[\s.\-_/()«»]/g, '');
 // Cyrillic letters that people type for the same tank names.
@@ -23,10 +23,14 @@ export function findTanks(veh, value, most) {
 export const nickLike = (value) => /^[A-Za-z0-9_]{3,24}$/.test(value) && !codeLike(value);
 export const codeLike = (value) => /^[0-9a-f]{12}$/i.test(value.replace(/[^\p{L}\p{N}]+/gu, '')) && /\d/.test(value);
 
+// The beginning of a code looks like a nick, and somebody types a code letter by letter. So a line of nothing
+// but hex characters goes to Wargaming only when the person says so.
+export const codeStart = (value) => /^[0-9a-f]+$/i.test(value);
+
 let made = 0;
 // `context`: tanks() is the reference, players(value) finds people by the beginning of a nick, open(address)
-// goes there and signedIn() tells whether friends can be looked for.
-function finder(box, { tanks: reference, players, open, signedIn }, onClose = () => {}) {
+// goes there, signedIn() tells whether friends can be looked for and `remote` whether players() asks Wargaming.
+function finder(box, { tanks: reference, players, open, signedIn, remote }, onClose = () => {}) {
   const own = `found-${++made}`;
   box.classList.add('search', 'nv-find');
   box.setAttribute('role', 'search');
@@ -42,7 +46,10 @@ function finder(box, { tanks: reference, players, open, signedIn }, onClose = ()
     const node = options()[index];
     if (node) { input.setAttribute('aria-activedescendant', node.id); node.scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
   };
-  const go = (node) => { close(); input.value = ''; input.blur(); onClose(); open(node.dataset.to); };
+  const go = (node) => {
+    if ('ask' in node.dataset) { input.focus(); return ask(true); }
+    close(); input.value = ''; input.blur(); onClose(); open(node.dataset.to);
+  };
   function draw() {
     const veh = reference();
     const value = input.value.trim();
@@ -52,6 +59,7 @@ function finder(box, { tanks: reference, players, open, signedIn }, onClose = ()
     // Tanks are here at once and stand first, so an answer about players never moves them.
     const tankPart = tanks.length ? group('Танки', tanks.map((id) => row(`#/tank/${id}`, `${tankHtml(veh, id, false)}<span class="tag">${esc(className(veh[id].c))}</span>`)).join('')) : '';
     const people = codeLike(value) && signedIn() ? group('Друзі', row('#/me/friends/find', `<span class="r-ico" aria-hidden="true">${icon('users')}</span><span>Схоже на код друга. Відкрити «Знайти друга»</span>`))
+      : asking === 'held' ? group('Гравці EU', `<button type="button" role="option" aria-selected="false" tabindex="-1" data-ask><span class="r-ico" aria-hidden="true">${icon('search')}</span><span>Шукати гравця «${esc(value)}»</span></button>`)
       : asking === 'wait' ? group('Гравці EU', message('refresh', 'Шукаємо гравців…'))
         : asking === 'fail' ? group('Гравці EU', `${message('alert', 'Сервер Wargaming не відповів')}<button type="button" class="btn sm" data-again>${icon('refresh')}Спробувати ще раз</button>`)
           : found.length ? group('Гравці EU', found.map((p) => row(p.to, `${avatar(p.nickname, 'sm')}<span>${esc(p.nickname)}</span><span class="tag">${p.recorded ? 'Бої записуються' : 'Гравець'}</span>`)).join('')) : '';
@@ -65,7 +73,7 @@ function finder(box, { tanks: reference, players, open, signedIn }, onClose = ()
     live.textContent = asking === 'wait' ? '' : asking === 'fail' ? 'Сервер Wargaming не відповів' : count ? `Знайдено: ${count}` : 'Нічого не знайдено';
     if (enter && asking !== 'wait') { enter = false; if (options()[0]) go(options()[0]); }
   }
-  function ask() {
+  function ask(sure = false) {
     const my = ++run, value = input.value.trim();
     clearTimeout(timer);
     found = [];
@@ -73,22 +81,22 @@ function finder(box, { tanks: reference, players, open, signedIn }, onClose = ()
     active = -1;
     if (value.length < 2) { asking = ''; return close(); }
     tanks = findTanks(reference(), value, 4);
-    asking = nickLike(value) ? 'wait' : '';
+    asking = !nickLike(value) ? '' : remote && codeStart(value) && !sure ? 'held' : 'wait';
     draw();
-    if (!asking) return;
+    if (asking !== 'wait') return;
     timer = setTimeout(async () => {
       try { found = (await players(value)).slice(0, 5); if (my === run) asking = ''; } catch { if (my === run) asking = 'fail'; }
       if (my === run && !list.hidden) draw();
     }, 280);
   }
-  input.addEventListener('input', ask);
+  input.addEventListener('input', () => ask());
   input.addEventListener('focus', () => { if (input.value.trim().length > 1) ask(); });
-  input.addEventListener('blur', (event) => { if (!box.contains(event.relatedTarget)) close(); });
+  box.addEventListener('focusout', (event) => { if (!box.contains(event.relatedTarget)) close(); });
   box.addEventListener('mousedown', (event) => { if (event.target.closest('.sugg')) event.preventDefault(); });
   box.addEventListener('click', (event) => {
     const option = event.target.closest('[role=option]');
     if (option) go(option);
-    else if (event.target.closest('[data-again]')) { input.focus(); ask(); }
+    else if (event.target.closest('[data-again]')) { input.focus(); ask(true); }
   });
   input.addEventListener('keydown', (event) => {
     const last = options().length - 1;
@@ -112,6 +120,7 @@ function finder(box, { tanks: reference, players, open, signedIn }, onClose = ()
     mark(event.key === 'ArrowDown' ? (active >= last ? 0 : active + 1) : active <= 0 ? last : active - 1);
   });
   return {
+    close,
     focus: () => input.focus(),
     visible: () => input.offsetParent !== null,
     // What is typed moves to the search that takes the place of this one.
@@ -141,6 +150,8 @@ export function setupSearch(top, context) {
     button.innerHTML = icon(on ? 'back' : 'search');
   };
   const close = (back) => {
+    bar.close();
+    here?.close();
     if (!top.classList.contains('nv-finding')) return;
     paint(false);
     if (back) button.focus();
@@ -154,8 +165,12 @@ export function setupSearch(top, context) {
   };
   paint(false);
   button.addEventListener('click', () => (top.classList.contains('nv-finding') ? close(true) : open()));
-  document.addEventListener('pointerdown', (event) => { if (!top.contains(event.target)) close(); });
-  return { open, close, place(target) {
+  document.addEventListener('pointerdown', (event) => { if (!event.target.closest('.top, .nv-find')) close(); });
+  const clear = () => {
+    bar.give();
+    here?.give();
+  };
+  return { open, close, clear, place(target) {
     here = target ? finder(target, context) : null;
     if (!here) return;
     const typed = bar.give();

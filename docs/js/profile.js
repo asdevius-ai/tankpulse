@@ -2,24 +2,24 @@
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
 import {
   UNCONFIRMED, UNSENT, adoptSession, authConfig, call, inviteWayBack, readOwn, refreshSocialSummary, returnToInvite, send, showPerson, viewAccount,
-} from './auth.js?v=my4d1ng4';
-import { EMBLEMS, avatar } from './avatar.js?v=my4d1ng4';
-import { viewAchievements } from './achievements.js?v=my4d1ng4';
-import { viewRatings } from './boards.js?v=my4d1ng4';
-import { readBattle } from './battledata.js?v=my4d1ng4';
-import { CONFIG } from './config.js?v=my4d1ng4';
-import { tooMany, viewFriends } from './friends.js?v=my4d1ng4';
-import { viewModeration } from './moderation.js?v=my4d1ng4';
-import { pageTitle } from './navigation.js?v=my4d1ng4';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my4d1ng4';
-import { syncTag, trackTag, viewOverview } from './overview.js?v=my4d1ng4';
-import { viewFriend } from './friend.js?v=my4d1ng4';
-import { battleHead, battleRows, historySegments, nextSort, option, tankOptions } from './history.js?v=my4d1ng4';
-import { rollingWn8, summarize } from './wn8.js?v=my4d1ng4';
+} from './auth.js?v=my4dsgtw';
+import { EMBLEMS, avatar } from './avatar.js?v=my4dsgtw';
+import { viewAchievements } from './achievements.js?v=my4dsgtw';
+import { viewRatings } from './boards.js?v=my4dsgtw';
+import { readBattle } from './battledata.js?v=my4dsgtw';
+import { CONFIG } from './config.js?v=my4dsgtw';
+import { tooMany, viewFriends } from './friends.js?v=my4dsgtw';
+import { viewModeration } from './moderation.js?v=my4dsgtw';
+import { pageTitle } from './navigation.js?v=my4dsgtw';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my4dsgtw';
+import { syncTag, trackTag, viewOverview } from './overview.js?v=my4dsgtw';
+import { viewFriend } from './friend.js?v=my4dsgtw';
+import { battleHead, battleRows, historySegments, nextSort, option, tankOptions } from './history.js?v=my4dsgtw';
+import { rollingWn8, summarize } from './wn8.js?v=my4dsgtw';
 import {
   changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html,
-} from './ui.js?v=my4d1ng4';
+} from './ui.js?v=my4dsgtw';
 
 const PRIVACY = {
   profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],
@@ -586,13 +586,16 @@ export async function viewProfile(root, where, state, signal) {
   let { page } = where;
   const { arg: requestedGame, person } = where;
   // Without a role the address is like any other unknown one of the profile.
-  let me = null;
+  let me = null, failed = null;
   if (page === 'moderation') {
     try {
       me = authConfig()?.moderation ? await call('/api/auth/me', { signal }) : null;
-    } catch { /* signed out or no answer: the profile below tells */ }
+    } catch (error) {
+      failed = error;
+    }
     if (signal.aborted) return;
-    if (!me?.staff) {
+    // No answer says nothing about the role: the address stays for another try.
+    if (!me?.staff && !['unavailable', 'rate_limited'].includes(failed?.message)) {
       location.replace('#/me/overview');
       return;
     }
@@ -601,6 +604,7 @@ export async function viewProfile(root, where, state, signal) {
   root.dataset.section = page;
   root.innerHTML = '<div class="sk me-skeleton" role="status" aria-label="Завантаження профілю"></div>';
   try {
+    if (failed) throw failed;
     const { csrf } = await call('/api/auth/session', { signal });
     if (signal.aborted) return;
     adoptSession(csrf);
@@ -646,6 +650,7 @@ export async function viewProfile(root, where, state, signal) {
       root.openSection = (next) => !person && !next.person && next.page === page && !root.inert && !signal.aborted && panel.openSection(next.section);
     }
     else if (page === 'overview') {
+      root.refreshFriends = () => panel.refreshFriends?.();
       await viewOverview(panel, { game, games: games.length, state, signal, api, social, renderAvatar: avatar, reveal, onSocialChange: refreshSocialSummary });
     }
     else if (!game) {

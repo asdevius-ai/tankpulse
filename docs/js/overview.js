@@ -1,18 +1,20 @@
 // «Огляд» of «Мій профіль» (ADR-034): the day of today in one screen. What needs an answer, Recent WN8, the
 // battles of today, the last ones, the place among friends, the progress and the collection. Longer periods
 // and charts are in «Статистика».
-import { loadProgress, progressSlot } from './achievements.js?v=my4d1ng4';
-import { CONFIG } from './config.js?v=my4d1ng4';
-import { actOn, actionButton, announce, apiFor, cardName, failure, friendHref, sectionKeys } from './friends.js?v=my4d1ng4';
-import { resultHtml, timeShort } from './history.js?v=my4d1ng4';
-import { TEXT } from './notifications.js?v=my4d1ng4';
-import { MINIMUM, ranked } from './ranking.js?v=my4d1ng4';
+import { loadProgress, progressSlot } from './achievements.js?v=my4dsgtw';
+import { CONFIG } from './config.js?v=my4dsgtw';
+import { actOn, actionButton, announce, apiFor, cardName, failure, friendHref, sectionKeys } from './friends.js?v=my4dsgtw';
+import { resultHtml, timeShort } from './history.js?v=my4dsgtw';
+import { TEXT } from './notifications.js?v=my4dsgtw';
+import { MINIMUM, ranked } from './ranking.js?v=my4dsgtw';
 import {
   accentFor, ago, appear, bandInfo, countUp, emptyHtml as empty, esc, fmt0, fmtDate, fmtPct, icon, num, pct, per, play, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my4d1ng4';
-import { summarize } from './wn8.js?v=my4d1ng4';
+} from './ui.js?v=my4dsgtw';
+import { summarize } from './wn8.js?v=my4dsgtw';
 
 const WINDOW = 'd30';
+// The battles are read again when the person comes back, but not at every look.
+const FRESH = 60_000;
 const LATEST = 7;
 // The cards that come last must not leave their places waiting for ever; call() has no limit of its own.
 const CARD_TIMEOUT = 8000;
@@ -72,7 +74,7 @@ function latestHtml(latest, id, state, midnight) {
     <span class="me-rb-t">${when(b.ts, midnight)}</span>${tankHtml(state.veh, b.tank_id, false)}
     <span class="me-rb-r">${resultHtml(b)}</span><span class="num"><span class="sr-only">Шкода </span>${fmt0(b.damage)}</span>
     ${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</a>`).join('');
-  return `<section class="me-panel">${sec('Останні бої', more(`#/me/battles/${id}`, 'Уся історія'))}${!latest ? '<p class="muted">Не вдалося завантажити останні бої.</p>'
+  return `<section class="me-panel" data-latest>${sec('Останні бої', more(`#/me/battles/${id}`, 'Уся історія'))}${!latest ? '<p class="muted">Не вдалося завантажити останні бої.</p>'
     : rows ? `<div class="me-rb"><div class="me-rb-row me-rb-head" aria-hidden="true"><span>Час</span><span>Танк</span><span>Результат</span><span>Шкода</span><span>WN8</span></div>${rows}</div>`
       : empty('list', 'Боїв немає', 'Записаних боїв ще немає.')}</section>`;
 }
@@ -147,7 +149,8 @@ const newsHtml = (items, renderAvatar) => (items.length ? `<section class="me-pa
   <ul class="rows">${items.slice(0, 3).map((item) => newsRow(item, renderAvatar)).join('')}</ul></section>` : '');
 
 // Answers a request on the spot. Everything else about a person is in «Друзі» and «Сповіщення».
-function bindNews(panel, signal, onSocialChange) {
+// `changed` gets the counters that follow an answer.
+function bindNews(panel, signal, changed) {
   const news = panel.querySelector('[data-news-panel]');
   if (!news) return;
   const feedback = panel.querySelector('.me-feedback'), alert = panel.querySelector('.me-alert');
@@ -171,7 +174,7 @@ function bindNews(panel, signal, onSocialChange) {
       return;
     }
     announce(feedback, outcome.notice);
-    void onSocialChange({ afterMutation: true });
+    changed();
     const next = row.nextElementSibling ?? row.previousElementSibling;
     row.remove();
     if (next) next.focus();
@@ -182,23 +185,34 @@ function bindNews(panel, signal, onSocialChange) {
   });
 }
 
+// Puts a card read again in the place of the old one, and keeps the focus in it.
+function replace(card, html) {
+  const next = Object.assign(document.createElement('div'), { innerHTML: html }).firstElementChild;
+  if (!card || card.isEqualNode(next)) return;
+  const focused = card.contains(document.activeElement);
+  card.replaceWith(next);
+  if (focused) next.querySelector('a').focus({ preventScroll: true });
+}
+
 // ------------------------------------------------------------------ view
 
 // `social` is the reading of the counters that the page has begun: it says whether there is anything new
 // and any friend at all. `api(path, params, signal)` reads /api/me/.
 export async function viewOverview(panel, { game, games, state, signal, api, social, renderAvatar, reveal, onSocialChange }) {
-  const midnight = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
+  const dayStart = () => Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
+  const midnight = dayStart();
+  let read = Date.now();
   // A part that failed says so in its place, but an ended session closes the whole page.
   const part = (promise) => promise.catch((error) => {
     if (error.message === 'login_required') throw error;
     return null;
   });
   const id = game?.account_id;
+  const battles = (from) => [part(api('stats', { game: id, from }, signal)), part(api('battles', { game: id, limit: LATEST }, signal))];
   const [recent, lifetime, today, latest, news] = await Promise.all([
     game && api('stats', { game: id }, signal),
     game && api('lifetime', { game: id }, signal),
-    game && part(api('stats', { game: id, from: midnight }, signal)),
-    game && part(api('battles', { game: id, limit: LATEST }, signal)),
+    ...(game ? battles(midnight) : [null, null]),
     part(social.then((counts) => (counts?.unread ? api('notifications', null, AbortSignal.any([signal, AbortSignal.timeout(CARD_TIMEOUT)])) : null))),
   ]);
   if (signal.aborted) return;
@@ -210,10 +224,22 @@ export async function viewOverview(panel, { game, games, state, signal, api, soc
     <p class="me-feedback friends-feedback" role="status"></p><div class="me-alert" data-friends-alert></div></div>`;
   reveal(panel.firstElementChild);
   if (game) countUp(panel.querySelector('.me-grid'), 1200);
-  bindNews(panel, signal, onSocialChange);
+  const placed = (counts) => {
+    const place = panel.querySelector('[data-place]');
+    if (place) void loadPlace(place, counts, { hasGame: Boolean(game), games, renderAvatar, api: (path, { signal: own }) => api(path, null, own) }, signal);
+  };
+  bindNews(panel, signal, () => placed(onSocialChange({ afterMutation: true })));
   // Read last and not awaited: they spend the same budget of reads, and nothing here may wait for them.
   if (game) void loadProgress(panel.querySelector('[data-progress]'), id, signal);
-  void loadPlace(panel.querySelector('[data-place]'), social, {
-    hasGame: Boolean(game), games, renderAvatar, api: (path, { signal: own }) => api(path, null, own),
-  }, signal);
+  placed(social);
+  // A battle played meanwhile. The rest of the page changes slowly and waits for the next visit.
+  panel.refreshFriends = async () => {
+    if (!game || Date.now() - read < FRESH) return;
+    read = Date.now();
+    const from = dayStart();
+    const [day, last] = await Promise.all(battles(from)).catch(() => []);
+    if (signal.aborted) return;
+    if (day) replace(panel.querySelector('[data-today]'), todayHtml(day, id, state.ev));
+    if (last) replace(panel.querySelector('[data-latest]'), latestHtml(last, id, state, from));
+  };
 }

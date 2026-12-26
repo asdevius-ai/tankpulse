@@ -1,8 +1,8 @@
 // «Оскарження» of the panel (Phase 11.4), for administrators: what waits for an answer, the oldest first.
-import { STATE, askHtml, initials, liftWords, note, personName, sanctionText } from './moderation-decision.js?v=my4d1ng4';
-import { day, ruleLink, stepWord } from './moderation-terms.js?v=my4d1ng4';
-import { failure, loading, moveRows } from './friends.js?v=my4d1ng4';
-import { appear, emptyHtml, esc, play } from './ui.js?v=my4d1ng4';
+import { STATE, askHtml, initials, liftWords, note, personName, sanctionText } from './moderation-decision.js?v=my4dsgtw';
+import { day, ruleLink, stepWord } from './moderation-terms.js?v=my4dsgtw';
+import { failure, loading, moveRows } from './friends.js?v=my4dsgtw';
+import { appear, emptyHtml, esc, play } from './ui.js?v=my4dsgtw';
 
 const number = (items, more) => (items.length ? `${items.length}${more ? '+' : ''}` : 0);
 

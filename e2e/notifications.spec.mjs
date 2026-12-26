@@ -257,10 +257,8 @@ test('the numbers go with a sign-out in another tab and never reach another pers
   await second.getByRole('button', { name: 'Вийти', exact: true }).click();
   await expect(bellNumber(a.page)).toBeHidden();
   await a.page.unroute('**/api/auth/session');
-  // A public page does not check the session on a return (as before this phase), only the counters.
-  await answered(a.page, '**/api/me/social/summary', () => refocus(a.page));
-  await expect(bellNumber(a.page)).toBeHidden();
-  await a.page.reload();
+  // The check is made again when the person returns, and the menu learns of the end of the session.
+  await answered(a.page, '**/api/auth/session', () => refocus(a.page));
   await expectSignedOut(a.page);
   await expect(bell(a.page)).toHaveCount(0);
   await expect(bell(second)).toHaveCount(0);

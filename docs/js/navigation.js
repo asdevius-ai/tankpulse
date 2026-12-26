@@ -1,6 +1,6 @@
 // The menu of the site (ADR-034): which address opens which tab, the five tabs, the row of sections under
 // the header and the menu of the avatar. Nothing here asks the server; the numbers come from auth.js.
-import { esc, icon, placeIndicator } from './ui.js?v=my4d1ng4';
+import { esc, icon, placeIndicator } from './ui.js?v=my4dsgtw';
 
 // key, title, short title, icon, address
 const TABS = [
@@ -25,10 +25,10 @@ const CLOSED = ['settings', 'games', 'security', 'notifications', 'moderation'];
 
 // Where an address leads: { view, tab, section, page, arg }, or { to } for an address with a new home.
 // `page` is a page of Player Center (profile.js). `auth`: the server has a sign-in at all, `guest`: it has
-// one and nobody is signed in.
-export function place(hash, { auth, guest }) {
+// one and nobody is signed in. Neither `guest` nor `signedIn`: the check of the session has failed.
+export function place(hash, { guest, signedIn }) {
   const [a = '', b = '', c = ''] = hash.replace(/^#?\/?/, '').split('/');
-  const open = guest || !auth;
+  const open = !signedIn;
   if (a === 'ratings') return { view: 'open', tab: 'ratings', section: 'open', home: open };
   if (a === 'player' && b) return { view: 'player', tab: 'ratings', arg: b };
   if (a === 'overall') return b ? { view: 'overall', tab: 'ratings', arg: b } : { to: '#/', find: true };
@@ -82,7 +82,7 @@ export function markTab(nav, { tab }, { auth, guest }) {
 // pressed keeps the focus. `recorded`: the battles of the player on screen are recorded here.
 export function drawSections(box, { view, tab, section, page, arg }, { auth, guest, recorded }) {
   const player = view === 'player' || view === 'overall';
-  const list = player ? (recorded ? [['overall', 'За весь час', `#/overall/${arg}`], ['player', 'Записані бої', `#/player/${arg}`]] : null)
+  const list = player ? (recorded || view === 'player' ? [['overall', 'За весь час', `#/overall/${arg}`], ['player', 'Записані бої', `#/player/${arg}`]] : null)
     : view === 'battle' || page === 'moderation' || (tab !== 'tanks' && (guest || !auth)) ? null : SECTIONS[tab];
   if (!list) return box.replaceChildren();
   // The game chosen in the address goes along to the other sections of the profile.
@@ -160,7 +160,7 @@ export function bindAccount(box, signOut) {
   box.addEventListener('click', (event) => {
     if (event.target.closest('.nv-me')) return set(box.querySelector('.nv-menu').hidden);
     if (!event.target.closest('.nv-menu :is(a, button)')) return;
-    set(false);
+    set(false, true);
     if (event.target.closest('[data-sign-out]')) void signOut();
   });
   document.addEventListener('pointerdown', (event) => { if (!box.contains(event.target)) set(false); });

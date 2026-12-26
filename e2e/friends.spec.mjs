@@ -801,7 +801,7 @@ test('an answered request leaves without holding the next action', async ({ seed
   await expect(page.locator('.friends-person')).toHaveCount(1);
   await expect(page.locator('.friends-person')).toBeFocused();
   await expect(friendsTab(page, 'requests')).toContainText('1');
-  await expect(friendsTab(page, 'requests')).toBeEnabled();
+  await expect(action(page, 'Відхилити', stays)).toBeEnabled();
   expect(await fits(page)).toBe(true);
   // An immediate refresh neither brings the person back nor takes the focus.
   await backgroundRefresh(page, '/api/me/friend-requests');
@@ -839,7 +839,7 @@ test('a double click answers one person only', async ({ seed, open }) => {
   expect(next).toEqual(box);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
-  await expect(friendsTab(page, 'requests')).toBeEnabled();
+  await expect(first.getByRole('button', { name: /^Прийняти/ })).toBeEnabled();
   expect((await apiGet(page, '/api/me/friend-requests?direction=incoming')).body.requests).toHaveLength(1);
   await page.mouse.down();
   await page.mouse.up();

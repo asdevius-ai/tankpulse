@@ -57,7 +57,8 @@ main:focus { outline: none; }
 .nv-sections nav a { flex: 0 0 auto; }
 .nv-sections :focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 /* The page of a person is hidden while nobody looks, and so is all that the menu knows of them (auth.js). */
-.nv-away :is(#sections, .nv-ava .ava, .nv-dot, .nv-menu, .top-me b, .nv-count) { visibility: hidden; }
+.nv-away :is(.top-bell b, .nv-count, .me-incoming-count, .nv-find .sugg) { visibility: hidden; }
+.nv-away .nv-find input { color: transparent; }
 
 
 /* Pieces of the screens. */
@@ -81,6 +82,8 @@ main:focus { outline: none; }
   .nv-finding :is(.top-me, .brand) { visibility: hidden; }
   .nv-finding #find .sugg { margin-left: -58px; }
 }
+/* The filters of the open rating have nothing to choose from while it is empty. */
+.toolbar[hidden] { display: none; }
 /* With very wide letters the name gives way, the buttons do not. */
 .top-in .brand, .top-in .brand > span { min-width: 0; }
 .top-in .brand > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

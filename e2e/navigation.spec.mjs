@@ -134,13 +134,13 @@ test('while nobody looks the menu hides the person, and after a change of the ac
   const { page: other } = await open(birch);
   expect((await apiSend(other, 'POST', '/api/me/friend-requests', { to: aster.publicId })).status).toBe(201);
   const { page } = await open(aster);
-  const personal = () => page.evaluate(() => ['#sections', '.nv-ava .ava', '#bell b', '.tabs [data-incoming-requests]']
+  const personal = () => page.evaluate(() => ['.nv-ava .ava', '#bell b', '.tabs [data-incoming-requests]']
     .filter((selector) => { const el = document.querySelector(selector); return el && el.getClientRects().length && getComputedStyle(el).visibility === 'visible'; }));
   for (const address of ['/#/me/friends', '/#/marks']) {
     await page.goto(address);
     await expect(bellNumber(page)).toHaveText('1');
     await expect(friendsNumber(page)).toHaveText('1');
-    await expect.poll(async () => (await personal()).length).toBe(4);
+    await expect.poll(async () => (await personal()).length).toBe(3);
     let release;
     const held = new Promise((resolve) => { release = resolve; });
     // Whatever asks for the session or the numbers waits: nothing may be shown before an answer.
@@ -151,7 +151,7 @@ test('while nobody looks the menu hides the person, and after a change of the ac
     await settle(page);
     expect(await personal(), address).toEqual([]);
     release();
-    await expect.poll(async () => (await personal()).length, address).toBe(4);
+    await expect.poll(async () => (await personal()).length, address).toBe(3);
     await page.unrouteAll({ behavior: 'wait' });
   }
   // Another person signs in in another tab while this one is hidden.
@@ -282,6 +282,8 @@ test('a guest finds a recorded player from the first page', async ({ app, open }
   const { nickname, account_id: id } = app.db.prepare('SELECT nickname, account_id FROM players WHERE active = 1').get();
   const { page } = await open();
   await page.goto('/');
+  // The field of the header is there first and goes when the page has its own (the next test).
+  await expect(page.locator('[data-find-here] input')).toBeVisible();
   await field(page).fill(nickname.slice(0, 3));
   await expect(found(page).first()).toContainText(nickname);
   await found(page).first().click();

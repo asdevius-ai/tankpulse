@@ -1,10 +1,10 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my4d1ng4';
-import { avatar as portrait } from './avatar.js?v=my4d1ng4';
-import { accountHtml, bindAccount, paintAccount } from './navigation.js?v=my4d1ng4';
-import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my4d1ng4';
+import { CONFIG } from './config.js?v=my4dsgtw';
+import { avatar as portrait } from './avatar.js?v=my4dsgtw';
+import { accountHtml, bindAccount, paintAccount } from './navigation.js?v=my4dsgtw';
+import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my4dsgtw';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -27,14 +27,15 @@ const accountChanges = new BroadcastChannel('tankpulse-account-change');
 
 let accountChanged = () => {};
 let sessionShown = () => {};
-// Called whenever the header has passed to another session or to none.
+// Called whenever the header has passed to another session or to none. `left`: somebody was signed in.
 export const onSession = (listener) => { sessionShown = listener; };
 
 export function onAccountChange(listener) {
   accountChanged = listener;
   accountChanges.addEventListener('message', async () => {
-    // The numbers go at once: the check of the session may be refused and leave the old ones.
+    // The numbers and the name go at once: the check of the session may be refused and leave the old ones.
     forgetCounts();
+    setAway(true);
     paintSocialIndicators();
     await refreshState();
     listener();
@@ -95,6 +96,7 @@ export async function call(path, { method = 'GET', body, withCsrf = false, token
   const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
   if (!res.ok) {
     const error = new Error(data.error || (res.status === 401 ? 'login_required' : 'unavailable'));
+    error.status = res.status;
     if (error.message === 'not_pending') error.relation = data.relation;
     // Until when: a sanction holds reports, the name, the description or new requests.
     if (['reports_off', 'name_locked', 'bio_locked', 'social_restricted'].includes(error.message)) error.until = data.until;
@@ -172,7 +174,7 @@ function paintBell() {
   const bell = document.getElementById('bell');
   if (!bell) return;
   const fresh = unread + sanctions;
-  bell.setAttribute('aria-label', fresh ? `Сповіщення, нових: ${fresh}` : 'Сповіщення');
+  bell.setAttribute('aria-label', fresh && !away ? `Сповіщення, нових: ${fresh}` : 'Сповіщення');
   if (/^#\/me\/notifications(\/|$)/.test(location.hash)) bell.setAttribute('aria-current', 'page');
   else bell.removeAttribute('aria-current');
   const number = bell.querySelector('b');
@@ -182,12 +184,29 @@ function paintBell() {
 }
 
 // While nobody looks at the window, nothing in the menu tells whose it is. It is shown again after an answer
-// of the server about the session: somebody else may have signed in meanwhile.
-export const setAway = (away) => document.documentElement.classList.toggle('nv-away', away);
+// of the server about the session: somebody else may have signed in meanwhile. A check that fails is made
+// again while the window is looked at, and nobody waits for one without a session.
+let away = false;
+let awayTimer;
+export function setAway(value) {
+  away = value && signedIn;
+  document.documentElement.classList.toggle('nv-away', away);
+  paintBell();
+  paintMenu();
+  clearTimeout(awayTimer);
+  if (away) checkLater(4000);
+}
+function checkLater(wait) {
+  awayTimer = setTimeout(async () => {
+    if (!document.hidden) await syncSession();
+    if (away) checkLater(document.hidden ? 4000 : Math.min(wait * 2, 60_000));
+  }, wait);
+}
+export const isAway = () => away;
 
 function paintMenu() {
   const box = document.querySelector('.top-me');
-  if (box) paintAccount(box, { person: person && { name: person.name, avatar: portrait(person, 'sm') }, cases, hash: location.hash });
+  if (box) paintAccount(box, { person: person && !away ? { name: person.name, avatar: portrait(person, 'sm') } : null, cases: away ? null : cases, hash: location.hash });
 }
 
 export function paintSocialIndicators(root = document) {
@@ -210,14 +229,16 @@ function takeCounts(value) {
 }
 
 // The name and the avatar for the header. The pages of the profile have read them anyway, the other pages
-// ask once per session.
+// ask once per session, and after a failure not on every page.
+let personAsked = {};
 export function showPerson(profile) {
   person = profile;
   paintMenu();
 }
 export async function readPerson() {
-  if (!signedIn || person) return;
+  if (!signedIn || person || (personAsked.csrf === csrf && Date.now() - personAsked.at < 30_000)) return;
   const asked = csrf;
+  personAsked = { csrf, at: Date.now() };
   const answer = await call('/api/me/profile').catch(() => null);
   if (answer && asked === csrf && !person) showPerson(answer.profile);
 }
@@ -388,6 +409,7 @@ async function refreshState({ keep = false } = {}) {
 // the page of the previous account is no longer shown: its forms must not act for the new one.
 export function adoptSession(token) {
   const other = token !== csrf;
+  const left = signedIn && other;
   if (signedIn && token === null) {
     dropInvite();
     dropModDraft();
@@ -408,7 +430,7 @@ export function adoptSession(token) {
   // Notices of one person do not stay for the next one.
   if (other) document.getElementById('toasts')?.replaceChildren();
   paintSocialIndicators();
-  if (other) sessionShown();
+  if (other) sessionShown({ left });
   if (!document.hidden) setAway(false);
 }
 
@@ -460,16 +482,19 @@ async function signOut() {
     if (error.message !== 'login_required') return toast(esc(message(error.message)));
   }
   accountChanges.postMessage(null);
-  await refreshState();
+  // The server has answered: no other check may leave this state unknown.
+  adoptSession(null);
   location.hash = '#/';
 }
 
+// true: the sign-in works, false: the server has none, null: no answer.
 export async function initAuth() {
   try {
     config = await call('/api/auth/config');
-  } catch {
+  } catch (error) {
     config = null;
-    return false;
+    // The site before profiles are switched on answers 404. Anything else is no answer.
+    return error.status === 404 ? false : null;
   }
   const top = document.querySelector('.top-in');
   if (top && !top.querySelector('.top-me')) {

@@ -314,7 +314,10 @@ const BOARDS = { friends: 'Друзі', all: 'Усі гравці' };
 export const signInLink = (page) => page.locator('#auth-link');
 export const accountButton = (page) => page.locator('#account');
 export const accountMenu = (page) => page.locator('#account-menu');
-export const expectSignedIn = (page) => expect(accountButton(page)).toBeVisible();
+export const expectSignedIn = async (page) => {
+  await expect(accountButton(page)).toBeVisible();
+  await expect(accountButton(page)).toHaveAccessibleName(/^Ваш акаунт/);
+};
 export const expectSignedOut = (page) => expect(signInLink(page)).toHaveText('Увійти');
 export async function openAccountMenu(page) {
   await accountButton(page).click();

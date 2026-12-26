@@ -1,10 +1,10 @@
 // «Скарги» of the panel of moderation (Phase 11.3): the queue, a case and its decision. What may be done
 // comes from rules.js only; the server checks it again. No answer here ever names a reporter.
-import { MODERATOR_SUSPENSION } from './rules.js?v=my4d1ng4';
-import { STATE, askHtml, decisionForm, effects, initials, note, personName, readDraft, sanctionText, saveDraft, until } from './moderation-decision.js?v=my4d1ng4';
-import { ruleName, stepWord } from './moderation-terms.js?v=my4d1ng4';
-import { failure, loading, moveRows } from './friends.js?v=my4d1ng4';
-import { appear, emptyHtml, esc, fmtDate, fmtTime, icon, play } from './ui.js?v=my4d1ng4';
+import { MODERATOR_SUSPENSION } from './rules.js?v=my4dsgtw';
+import { STATE, askHtml, decisionForm, effects, initials, note, personName, readDraft, sanctionText, saveDraft, until } from './moderation-decision.js?v=my4dsgtw';
+import { ruleName, stepWord } from './moderation-terms.js?v=my4dsgtw';
+import { failure, loading, moveRows } from './friends.js?v=my4dsgtw';
+import { appear, emptyHtml, esc, fmtDate, fmtTime, icon, play } from './ui.js?v=my4dsgtw';
 
 export const casesSection = {
   key: 'cases', title: 'Скарги', admin: false, paths: ['', 'cases', 'case'], bare: ['case'],

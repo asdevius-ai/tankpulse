@@ -3,11 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { place, titleOf } from '../docs/js/navigation.js';
-import { codeLike, findTanks, nickLike } from '../docs/js/search.js';
+import { codeLike, codeStart, findTanks, nickLike } from '../docs/js/search.js';
 
-const PERSON = { auth: true, guest: false };
+const PERSON = { auth: true, guest: false, signedIn: true };
 const GUEST = { auth: true, guest: true };
 const NO_SIGN_IN = { auth: false, guest: false }; // the site before profiles are switched on
+const UNKNOWN = { auth: true, guest: false, signedIn: false }; // the check of the session has failed
 const FRIEND = '4b1c3f0a-7d52-4e5e-9a55-0c5d2f6a1b7e';
 // view, tab, section, page — or the new address
 const told = (hash, who) => {
@@ -16,7 +17,7 @@ const told = (hash, who) => {
 };
 
 test('the same for everybody: open pages, sign-in, letters', () => {
-  for (const who of [PERSON, GUEST, NO_SIGN_IN]) {
+  for (const who of [PERSON, GUEST, NO_SIGN_IN, UNKNOWN]) {
     for (const [hash, expected] of [
       ['#/player/501', 'player ratings - -'], ['#/overall/501', 'overall ratings - -'], ['#/overall', '#/'], ['#/battle/501/77', 'battle ratings - -'],
       ['#/ratings', 'open ratings open -'], ['#/services', '#/marks'], ['#/marks', 'marks tanks marks -'], ['#/mastery', 'mastery tanks mastery -'],
@@ -55,13 +56,18 @@ test('a guest gets the open rating, an explanation, or the sign-in', () => {
   for (const page of ['settings', 'games', 'security', 'notifications', 'moderation']) assert.equal(told('#/me/' + page, GUEST), '#/auth/login', page);
 });
 
+test('a session that could not be checked opens nothing personal by itself, and keeps the address of a page', () => {
+  assert.equal(told('#/', UNKNOWN), 'open ratings open -');
+  assert.equal(told('#/me/moderation/case/1', UNKNOWN), 'me account moderation moderation');
+});
+
 test('without a sign-in on the server the first page is the open rating', () => {
   assert.equal(told('#/', NO_SIGN_IN), 'open ratings open -');
   assert.equal(place('#/', NO_SIGN_IN).home, true);
 });
 
 test('every new home of an address is final', () => {
-  for (const who of [PERSON, GUEST, NO_SIGN_IN]) {
+  for (const who of [PERSON, GUEST, NO_SIGN_IN, UNKNOWN]) {
     for (const hash of ['#/', '#/overall', '#/services', '#/account', '#/me/settings', '#/me/notifications']) {
       let next = place(hash, who), steps = 0;
       while (next.to && steps++ < 5) next = place(next.to, who);
@@ -85,6 +91,9 @@ test('Wargaming gets only what can be a nick, never a friend code', () => {
   for (const nick of ['abc', 'Tank_ist_1', 'DEADBEEFCAFE', 'x'.repeat(24)]) assert.ok(nickLike(nick), nick);
   for (const no of ['ab', 'x'.repeat(25), 'два слова', 'a b c', 'Північ', '1a2b-3c4d-5e6f', '1a2b 3c4d 5e6f', '1a2b3c4d5e6f', '1A2B–3C4D–5E6F']) assert.ok(!nickLike(no), no);
   assert.ok(codeLike('1a2b-3c4d-5e6f'));
+  // Letter by letter a code is a nick for a while.
+  for (let n = 1; n < 12; n++) assert.ok(codeStart('1a2b3c4d5e6f'.slice(0, n)));
+  for (const nick of ['Aster', 'tank_1', 'S11']) assert.ok(!codeStart(nick));
   assert.ok(!codeLike('T-34-85'));
 });
 

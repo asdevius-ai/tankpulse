@@ -184,7 +184,7 @@ try {
       ['battles', (g) => `/api/me/battles?game=${g}&limit=8`],
       progress],
     after: [...frame,
-      ['stats today', (g) => `/api/me/stats?game=${g}&from=${midnight}&to=${T + 1}`],
+      ['stats today', (g) => `/api/me/stats?game=${g}&from=${midnight}`],
       ['battles', (g) => `/api/me/battles?game=${g}&limit=7`],
       progress,
       ['ratings/friends', () => '/api/me/ratings/friends']],

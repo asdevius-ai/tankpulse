@@ -2,12 +2,12 @@
 // GET /api/me/ratings/global, joining and leaving. Places and order come from the server. The rows lead
 // nowhere and carry nothing that tells who a person is to the viewer. The answer lives in this closure
 // only; another period or order drops it, so nobody who has left comes back from an earlier one.
-import { laterNotice } from './auth.js?v=my4d1ng4';
-import { apiFor, errorMessage, failure, loading } from './friends.js?v=my4d1ng4';
-import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my4d1ng4';
-import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my4d1ng4';
-import { openReport, reportsOn } from './report.js?v=my4d1ng4';
-import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my4d1ng4';
+import { laterNotice } from './auth.js?v=my4dsgtw';
+import { apiFor, errorMessage, failure, loading } from './friends.js?v=my4dsgtw';
+import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my4dsgtw';
+import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my4dsgtw';
+import { openReport, reportsOn } from './report.js?v=my4dsgtw';
+import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my4dsgtw';
 
 const settings = (text) => `<a href="#/me/settings">${text}</a>`;
 const LEAVING = `Вийти можна будь-коли, це діє одразу. Статистика для друзів лишиться відкритою, закрити її можна в ${settings('налаштуваннях')}.`;
