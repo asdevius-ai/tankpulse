@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeD1, migrations } from './d1-sqlite.mjs';
-import { cleanup } from './moderation-statements.mjs';
+import { cleanupModeration } from '../worker/src/auth/guard.js';
 
 const mutated = process.env.MODERATION_SQL;
 const up = readFileSync(mutated ?? new URL('../worker/migrations/0011_moderation.sql', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -532,6 +532,7 @@ test('terms end and old texts, cases, ties and log rows go', async () => {
     oldCase(4, 'x', 400);
     oldCase(5, 'b', 95);
     oldCase(6, 'r2', 370, true);
+    raw.exec("UPDATE moderation_cases SET note='old open' WHERE id=6");
     sanction(1, 'a', 'suspension', 1, 95, 1, null);
     sanction(2, 'x', 'social', 4, 400, 380, 380);
     sanction(3, 'b', 'name', 5, 95, null, null);
@@ -541,19 +542,21 @@ test('terms end and old texts, cases, ties and log rows go', async () => {
   });
   raw.exec(`INSERT INTO staff_ties VALUES('boss','a',${T - 91 * DAY}),('boss','b',${T - 89 * DAY})`);
   raw.exec("UPDATE users SET status='suspended' WHERE id IN ('a','c')"); // c not by a sanction of this kind
-  await cleanup(DB, T);
-  await cleanup(DB, T);
+  await cleanupModeration({ DB });
+  await cleanupModeration({ DB });
   const column = (sql, name) => rows(raw, sql).map((r) => r[name]);
   assert.deepEqual(column("SELECT status FROM users WHERE id IN ('a','c') ORDER BY id", 'status'), ['active', 'suspended']);
   assert.deepEqual(rows(raw, 'SELECT id, outcome FROM sanctions ORDER BY id'), [{ id: 1, outcome: 'expired' }, { id: 3, outcome: null }, { id: 4, outcome: null }]);
   assert.deepEqual(rows(raw, 'SELECT case_id, text FROM reports ORDER BY case_id').map((r) => [r.case_id, r.text]), [[1, null], [2, 'text'], [3, 'text'], [5, 'text'], [6, null]]);
-  assert.deepEqual(rows(raw, 'SELECT id, note FROM moderation_cases ORDER BY id').map((r) => [r.id, r.note]), [[1, null], [2, 'quote'], [3, null], [5, null], [6, null]]);
+  assert.deepEqual(rows(raw, 'SELECT id, note FROM moderation_cases ORDER BY id').map((r) => [r.id, r.note]), [[1, null], [2, 'quote'], [3, null], [5, 'quote'], [6, null]], 'an appeal about case 5 waits');
+  assert.deepEqual(column('SELECT version FROM moderation_cases WHERE id IN (1, 6) ORDER BY id', 'version'), [1, 2], 'only the open one is another case');
   assert.deepEqual(column('SELECT user_id FROM staff_ties', 'user_id'), ['b']);
   assert.deepEqual(column("SELECT action FROM moderation_log WHERE action IN ('old','newer')", 'action'), ['newer']);
   refused(/log_fixed/, () => raw.exec("DELETE FROM moderation_log WHERE action='newer'"));
   raw.exec(`UPDATE appeals SET decided_at=${T},decided_by='boss',outcome='kept'`);
-  await cleanup(DB, T);
+  await cleanupModeration({ DB });
   assert.equal(one(raw, 'SELECT text FROM reports WHERE case_id=5').text, null);
+  assert.equal(one(raw, 'SELECT note FROM moderation_cases WHERE id=5').note, null);
   assert.match(rows(raw, 'EXPLAIN QUERY PLAN SELECT id FROM sanctions WHERE closed_at IS NULL AND ends_at IS NOT NULL AND ends_at <= 1').map((r) => r.detail).join(),
     /^SEARCH sanctions USING .*sanction_due/);
 });
@@ -1027,6 +1030,29 @@ test('texts, notes, ties and appealed sanctions do not go too early', () => {
     decide(raw, 'x', 'boss');
     run(raw, 'UPDATE moderation_cases SET note = NULL');
     for (const column of ['text', 'name_seen', 'bio_seen']) run(raw, `UPDATE reports SET ${column} = NULL`);
+  });
+  sandbox(raw, () => { // the note of a case that nobody has decided for a year
+    unguarded(raw, ['case_insert'], () => run(raw, "INSERT INTO moderation_cases(user_id,opened_at) VALUES ('x',?)", now() - YEAR - 60));
+    run(raw, "INSERT INTO reports(case_id,reporter_id,n,rule,relation,created_at) VALUES (?,'r1',1,4,'none',?)", caseOf(raw, 'x').id, now());
+    escalate(raw, 'x', 'mod');
+    run(raw, "UPDATE moderation_cases SET note = 'why', version = version + 1");
+    refused(/case_fixed/, sql(raw, 'UPDATE moderation_cases SET note = NULL'));
+    run(raw, 'UPDATE moderation_cases SET note = NULL, version = version + 1');
+  });
+  sandbox(raw, () => { // an appeal against the suspension of a passed on case makes it another one
+    open(raw, 'x');
+    const c = escalate(raw, 'x', 'mod');
+    const id = punish(raw, { by: 'mod', kind: 'suspension', seconds: DAY, c });
+    const before = caseOf(raw, 'x').version;
+    appeal(raw, id);
+    assert.equal(caseOf(raw, 'x').version, before + 1);
+  });
+  sandbox(raw, () => { // a decided case stays as it is
+    open(raw, 'x');
+    const id = punish(raw, { by: 'mod', kind: 'social', seconds: DAY, c: decide(raw, 'x', 'mod') });
+    const before = caseOf(raw, 'x').version;
+    appeal(raw, id);
+    assert.equal(caseOf(raw, 'x').version, before);
   });
   sandbox(raw, () => { // a year without a decision
     report(now() - YEAR - 60);

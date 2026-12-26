@@ -8,6 +8,7 @@ import * as s from './moderation-statements.mjs';
 import worker from '../worker/src/index.js';
 import { hashPassword } from '../worker/src/auth/password.js';
 import { userStore } from '../worker/src/users.js';
+import { cleanupModeration } from '../worker/src/auth/guard.js';
 import { issueSession } from '../worker/src/sessions.js';
 
 // Most rows read / written, a modest reserve above what was measured (PHASE11_PLAN.md, section 12).
@@ -23,8 +24,12 @@ const LIMITS = {
   'role of a person without one': [0, 0],
   'unseen sanctions of a person': [0, 0],
   'sanctions and appeals of a person without any': [0, 0],
-  'cleanup, nothing due': [32, 0],
+  'cleanup every minute, nothing due': [9, 0],
+  'cleanup with the terms, nothing due': [40, 0],
 };
+// The real cleanupModeration with 10 000 reports of undecided cases that are older than 90 days, whose texts may
+// not go yet: most rows read by the part of every minute and by the part of every hour.
+const OLD_REPORTS = { minute: [9, 0], hour: [21_000, 0] };
 // The routes of Phase 11.4 on the same database, with the session, the limits and the audit of the
 // request: most rows read / written and statements sent to D1. A large read adds, by chance, one
 // statement and two rows for the budget of the day, which the limits leave room for.
@@ -164,7 +169,8 @@ try {
   await rows('role of a person without one', () => s.role(DB, 'p700'));
   await rows('unseen sanctions of a person', () => s.unseen(DB, 'p700'));
   await rows('sanctions and appeals of a person without any', () => s.mine(DB, 'p20'));
-  await rows('cleanup, nothing due', () => s.cleanup(DB, T));
+  await rows('cleanup every minute, nothing due', () => cleanupModeration({ DB }, false));
+  await rows('cleanup with the terms, nothing due', () => cleanupModeration({ DB }));
 
   // --- the routes of Phase 11.4: 50 waiting appeals among the cases above, and a second administrator
   const env = { ...envs.NEW, MODERATION: 'enabled' };
@@ -223,8 +229,9 @@ try {
   const found = await route('search: name, 1500 people', 200, () => request(admin, 'POST', '/api/staff/people/search', { q: 'held person' }));
   assert.equal(found.json.items.length, 1);
   await route('search: friend code', 200, () => request(admin, 'POST', '/api/staff/people/search', { q: friendCode }));
-  await route('punish', 200, () => request(admin, 'POST', '/api/staff/people/p100/sanctions'.replace('p100', target.publicId), { rule: 1, measures: [{ kind: 'social', days: 7 }] }));
-  await route('replace', 200, () => request(admin, 'POST', `/api/staff/people/${target.publicId}/sanctions`, { rule: 1, measures: [{ kind: 'social', days: 30 }], replace: true }));
+  const newest = async () => (await raw.prepare("SELECT code FROM sanctions WHERE user_id = ? AND outcome IS NOT 'replaced' ORDER BY id DESC LIMIT 1").bind(held).first())?.code ?? null;
+  await route('punish', 200, async () => request(admin, 'POST', '/api/staff/people/p100/sanctions'.replace('p100', target.publicId), { rule: 1, measures: [{ kind: 'social', days: 7 }], seen: await newest() }));
+  await route('replace', 200, async () => request(admin, 'POST', `/api/staff/people/${target.publicId}/sanctions`, { rule: 1, measures: [{ kind: 'social', days: 30 }], seen: await newest(), replace: true }));
   const open = (await raw.prepare("SELECT code FROM sanctions WHERE user_id = ? AND kind = 'social' AND closed_at IS NULL").bind(held).first()).code;
   await route('lift', 200, () => request(admin, 'POST', `/api/staff/sanctions/${open}/lift`, {}));
   await route('log of an administrator, first page', 200, () => request(admin, 'GET', '/api/staff/log'));
@@ -249,6 +256,22 @@ try {
   console.log([...scans].join('\n'));
   assert.deepEqual([...scans].filter((line) => !SCANS.some((allowed) => allowed.test(line))), [], 'statements that walk a whole table');
 
+  // --- a queue nobody works on: 1000 more cases with 10 reports each, made 120 days old
+  const guards = (await raw.prepare("SELECT name, sql FROM sqlite_schema WHERE name IN ('case_insert','report_insert','report_added')").all()).results;
+  await raw.batch([...guards.map((g) => raw.prepare(`DROP TRIGGER ${g.name}`)),
+    raw.prepare(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+      INSERT INTO users(id,public_id,status,created_at,updated_at) SELECT 'old' || i, 'old' || i, 'active', 1, 1 FROM n`),
+    raw.prepare("INSERT INTO moderation_cases(user_id, opened_at) SELECT id, unixepoch() - 10368000 FROM users WHERE id LIKE 'old%'"),
+    raw.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
+      INSERT INTO reports(case_id, reporter_id, n, rule, relation, text, name_seen, created_at)
+      SELECT c.id, 'p' || (600 + n.i), n.i, 1, 'none', 'text', 'name', unixepoch() - 10368000 FROM moderation_cases c CROSS JOIN n
+      WHERE c.user_id LIKE 'old%'`),
+    ...guards.map((g) => raw.prepare(g.sql))]);
+  const neglected = {};
+  for (const [label, terms] of [['minute', false], ['hour', true]]) neglected[label] = (await measure(DB, () => cleanupModeration({ DB }, terms)))[1];
+  assert.equal((await raw.prepare("SELECT count(*) n FROM reports WHERE text IS NOT NULL AND created_at < unixepoch() - 7776000").first()).n, 10000);
+  console.log('cleanup with 10 000 old undecided reports, rows read / written:', JSON.stringify(neglected));
+
   console.table(Object.fromEntries(Object.entries(routes).map(([k, [read, written, statements]]) => [k, { read, written, statements, 'at most': ROUTES[k]?.join(' / ') }])));
   console.table(Object.fromEntries(Object.entries(measured).map(([k, [read, written]]) => [k, { read, written, 'most read': LIMITS[k]?.[0], 'most written': LIMITS[k]?.[1] }])));
   console.table(Object.fromEntries(Object.entries(older).map(([k, { OLD, NEW }]) => [k, { 'read before': OLD[0], 'written before': OLD[1], 'read after': NEW[0], 'written after': NEW[1] }])));
@@ -266,6 +289,9 @@ try {
   assert.deepEqual(Object.keys(routes), Object.keys(ROUTES));
   for (const [label, got] of Object.entries(routes)) {
     if (got.some((n, i) => n > ROUTES[label][i])) over.push(`${label}: ${got.join(' / ')}, at most ${ROUTES[label].join(' / ')}`);
+  }
+  for (const [label, got] of Object.entries(neglected)) {
+    if (got.some((n, i) => n > OLD_REPORTS[label][i])) over.push(`cleanup of a neglected queue, ${label}: ${got.join(' / ')}, at most ${OLD_REPORTS[label].join(' / ')}`);
   }
   assert.deepEqual(over, [], 'rows above their limits');
   console.log('All thresholds hold.');

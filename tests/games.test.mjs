@@ -343,7 +343,8 @@ test('WG errors and rate limits: retried, reported without account ids on legacy
   assert.equal(failed.stats.errors.length, 1);
   assert.equal(count(t, 'SELECT count(*) n FROM records'), 2);
   const status = await (await worker.fetch(new Request(origin + '/api/status'), { DB: t.env.DB, USER_CORE: 'enabled' }, {})).text();
-  assert.ok(!status.includes(String(A)), status);
+  // As a number of its own: the times of the status hold these digits by chance.
+  assert.doesNotMatch(status, new RegExp(`(?<!\\d)${A}(?!\\d)`), status);
 });
 
 test('game routes need Origin, CSRF and a session, and are rate limited', async () => {

@@ -212,7 +212,7 @@ test('what an administrator decided is final for the pass as for a session', asy
   const w = await world(ctx);
   const target = await withEmail(w, await person(w, 'Target'));
   answered(await call(w, w.admin, 'POST', `/api/staff/people/${target.publicId}/sanctions`,
-    { rule: 4, measures: [{ kind: 'suspension', days: null }] }), 200);
+    { rule: 4, measures: [{ kind: 'suspension', days: null }], seen: null }), 200);
   const { pass } = await signIn(w, target);
   const { sanction } = (await view(w, pass)).json;
   assert.deepEqual([sanction.final, sanction.can_appeal, sanction.ends_at, sanction.state], [true, false, null, 'active']);

@@ -5,7 +5,7 @@
 import { enabled, moderation, readSession } from '../sessions.js';
 import { AuthError, now, reply } from './common.js';
 import { limit } from './guard.js';
-import { withinBurst } from './quota.js';
+import { readsLeft, withinBurst } from './quota.js';
 import { body } from './request.js';
 import { PUBLIC_ID } from './social.js';
 import { caseClear, caseDecision, caseEscalate, caseQueue, caseView } from './cases.js';
@@ -159,6 +159,8 @@ export async function staffRoute(req, env, url) {
     if (!changes && ['cross-site', 'same-site'].includes(req.headers.get('Sec-Fetch-Site'))) return reply(403, { error: 'forbidden' });
     if (changes && req.headers.get('X-CSRF-Token') !== s.csrf) return reply(403, { error: 'forbidden' });
     if (s.staffAt === null || (found.confirm === 'fresh' && s.staffAt < now() - FRESH_AGE)) fail('staff_confirm', 401);
+    // Reads stop with the budget of the day, as those under /api/me/ do.
+    if (!changes && !(await readsLeft(env, req))) fail('rate_limited', 429);
     await limit(env, req, [[changes ? 'staff_write:user' : 'staff:user', s.userId]]);
     return await found.handler(req, env, s, url, found.match.exec(path).slice(1), role);
   } catch (e) {

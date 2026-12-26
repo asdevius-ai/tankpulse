@@ -85,19 +85,3 @@ export const role = (DB, me) => DB.prepare('SELECT role FROM staff WHERE user_id
 export const unseen = (DB, me) => DB.prepare('SELECT count(*) n FROM sanctions WHERE user_id = ? AND seen_at IS NULL').bind(me).all();
 export const mine = (DB, me) => DB.prepare(`SELECT s.code, s.kind, s.rule, s.created_at, s.ends_at, s.outcome, s.seen_at, a.created_at asked, a.outcome answer
   FROM sanctions s LEFT JOIN appeals a ON a.sanction_id = s.id WHERE s.user_id = ? ORDER BY s.id DESC LIMIT 20`).bind(me).all();
-
-export const cleanup = (DB, at) => DB.batch([
-  DB.prepare(`UPDATE sanctions SET closed_at = ends_at, outcome = 'expired' WHERE id IN (SELECT id FROM sanctions WHERE closed_at IS NULL AND ends_at IS NOT NULL AND ends_at <= min(?, unixepoch()) LIMIT 20)`).bind(at),
-  DB.prepare(`UPDATE reports SET text = NULL, name_seen = NULL, bio_seen = NULL WHERE (case_id, reporter_id) IN (SELECT r.case_id, r.reporter_id
-    FROM reports r CROSS JOIN moderation_cases c ON c.id = r.case_id WHERE (r.text IS NOT NULL OR r.name_seen IS NOT NULL OR r.bio_seen IS NOT NULL)
-    AND r.created_at < ?1 AND (c.decided_at < ?1 OR (c.decided_at IS NULL AND r.created_at < ?2)) AND NOT EXISTS (SELECT 1 FROM sanctions s JOIN appeals a ON a.sanction_id = s.id
-      WHERE s.case_id = c.id AND a.decided_at IS NULL) LIMIT 50)`).bind(at - 90 * DAY, at - YEAR),
-  DB.prepare(`UPDATE moderation_cases SET note = NULL WHERE id IN (SELECT id FROM moderation_cases WHERE note IS NOT NULL AND decided_at < ? LIMIT 20)`).bind(at - 90 * DAY),
-  DB.prepare(`DELETE FROM staff_ties WHERE (staff_id, user_id) IN (SELECT staff_id, user_id FROM staff_ties WHERE ended_at < ? LIMIT 20)`).bind(at - 90 * DAY),
-  DB.prepare(`UPDATE appeals SET text = NULL WHERE sanction_id IN (SELECT sanction_id FROM appeals WHERE text IS NOT NULL AND decided_at < ? LIMIT 20)`).bind(at - 90 * DAY),
-  DB.prepare(`DELETE FROM sanctions WHERE id IN (SELECT id FROM sanctions WHERE closed_at IS NOT NULL AND closed_at < ? LIMIT 20)`).bind(at - 366 * DAY),
-  DB.prepare(`DELETE FROM moderation_cases WHERE id IN (SELECT id FROM moderation_cases c WHERE decided_at IS NOT NULL AND decided_at < ?
-    AND NOT EXISTS (SELECT 1 FROM sanctions WHERE case_id = c.id) LIMIT 20)`).bind(at - 366 * DAY),
-  DB.prepare(`DELETE FROM moderation_log WHERE id IN (SELECT id FROM moderation_log WHERE at < ? LIMIT 50)`).bind(at - 731 * DAY),
-  DB.prepare(`DELETE FROM suspended_visits WHERE id_hash IN (SELECT id_hash FROM suspended_visits WHERE expires_at < ? LIMIT 50)`).bind(at),
-]);

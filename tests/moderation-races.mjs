@@ -205,6 +205,8 @@ try {
     return who;
   };
   const admins = [await administrator(), await administrator()];
+  // What the search shows as the newest sanction of a person.
+  const newest = async (who) => (await first("SELECT code FROM sanctions WHERE user_id = ? AND outcome IS NOT 'replaced' ORDER BY id DESC LIMIT 1", who.userId))?.code ?? null;
   const openSessions = async (who) => (await first('SELECT count(*) n FROM sessions WHERE user_id = ? AND revoked_at IS NULL', who.userId)).n;
 
   // A sign-in when the term is over against a new suspension.
@@ -222,7 +224,8 @@ try {
   for (const [i, who] of late.entries()) {
     const [signed, again] = await Promise.all([
       soon(20, () => request({ ip: who.ip }, 'POST', '/api/auth/login', { email: who.email, key: who.key })),
-      soon(20, () => request(admins[0], 'POST', `/api/staff/people/${who.publicId}/sanctions`, { rule: 6, measures: [{ kind: 'suspension', days: 3 }] }))]);
+      soon(20, async () => request(admins[0], 'POST', `/api/staff/people/${who.publicId}/sanctions`,
+        { rule: 6, measures: [{ kind: 'suspension', days: 3 }], seen: await newest(who) }))]);
     assert.equal(again.status, 200, JSON.stringify(again.json));
     assert.ok([200, 403].includes(signed.status), JSON.stringify(signed));
     assert.equal((await first('SELECT status FROM users WHERE id = ?', who.userId)).status, 'suspended', String(i));
@@ -261,7 +264,7 @@ try {
       note(asked.status === 200 ? 'route: appeal before the lift' : 'route: lift before the appeal');
     } else {
       const [replaced, lifted] = await Promise.all([
-        soon(10, () => request(admins[1], 'POST', `/api/staff/people/${who.publicId}/sanctions`, { rule: 4, measures: [{ kind: 'social', days: 20 }], replace: true })),
+        soon(10, () => request(admins[1], 'POST', `/api/staff/people/${who.publicId}/sanctions`, { rule: 4, measures: [{ kind: 'social', days: 20 }], seen: code, replace: true })),
         soon(10, lift)]);
       // Both may succeed: the replacement then finds nothing to replace and adds beside a lifted one.
       assert.ok([200, 409].includes(replaced.status) && [200, 404].includes(lifted.status), JSON.stringify([replaced, lifted]));
@@ -269,6 +272,42 @@ try {
       assert.equal(rows.find((r) => r.id === id).outcome, lifted.status === 200 ? 'lifted' : 'replaced');
       assert.equal(rows.filter((r) => r.closed_at === null).length, replaced.status === 200 ? 1 : 0);
       note(`replace ${replaced.status}, lift ${lifted.status}`);
+    }
+  }
+
+  // The same punishment twice at once: a warning, which nothing else would stop from being given twice.
+  for (let i = 0; i < 20; i++) {
+    const who = await member();
+    const body = { rule: i % 2 ? 3 : 4, measures: [{ kind: 'warning', days: 0 }], seen: null };
+    const got = await Promise.all([0, 1].map((k) => soon(4, () => request(admins[i % 4 < 2 ? 0 : k], 'POST', `/api/staff/people/${who.publicId}/sanctions`, body))));
+    assert.deepEqual(got.map((x) => x.status).sort(), [200, 409], JSON.stringify(got));
+    assert.equal(got.find((x) => x.status === 409).json.error, 'sanction_step');
+    assert.equal((await first('SELECT count(*) n FROM sanctions WHERE user_id = ?', who.userId)).n, 1);
+    note('two equal punishments');
+  }
+
+  // An appeal against the decision on the case the suspension was passed on with, made from the page before it.
+  await hire('p7');
+  await query('DELETE FROM auth_limits').run(); // the writes of an administrator are limited by the hour
+  for (let i = 0; i < 20; i++) {
+    const to = `p${340 + i}`, c = await open(to);
+    await s.escalate(DB, { me: 'p7', id: c.id, version: c.version, sanctions: [['suspension', 6, 7]], at: now() });
+    const { id } = await first('SELECT id FROM sanctions WHERE user_id = ?', to);
+    const read = await caseOf(to);
+    const [asked, decided] = await Promise.all([
+      soon(60, () => settle(s.appeal(DB, { id, at: now() }))),
+      soon(5, () => request(admins[0], 'POST', `/api/staff/cases/${read.code}/decision`, { version: read.version, outcome: 'dismissed' }))]);
+    const state = await first(`SELECT c.decided_at IS NOT NULL AS decided, a.outcome, a.sanction_id IS NOT NULL AS appealed
+      FROM moderation_cases c JOIN sanctions s ON s.case_id = c.id LEFT JOIN appeals a ON a.sanction_id = s.id WHERE c.id = ?`, c.id);
+    if (asked === 'ok') {
+      assert.deepEqual([decided.status, decided.json.error], [409, 'stale_case'], JSON.stringify(decided));
+      assert.deepEqual(state, { decided: 0, outcome: null, appealed: 1 });
+      note('appeal before the decision');
+    } else {
+      assert.match(asked, /appeal_closed/);
+      assert.equal(decided.status, 200, JSON.stringify(decided));
+      assert.deepEqual(state, { decided: 1, outcome: null, appealed: 0 });
+      note('decision before the appeal');
     }
   }
 

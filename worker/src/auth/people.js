@@ -111,19 +111,25 @@ function steps(rows, counted, replaced, rule) {
 }
 
 export async function personSanctions(req, env, s, _url, [publicId]) {
-  const input = await json(req, ['rule', 'measures', 'replace']);
-  const { rule, replace = false } = input;
-  if (!Number.isInteger(rule) || rule < 1 || rule > 7 || typeof replace !== 'boolean') fail('bad_request');
+  const input = await json(req, ['rule', 'measures', 'seen', 'replace']);
+  const { rule, seen, replace = false } = input;
+  if (!Number.isInteger(rule) || rule < 1 || rule > 7 || typeof replace !== 'boolean'
+    || (seen !== null && !(typeof seen === 'string' && CODE.test(seen)))) fail('bad_request');
   const measures = parseMeasures(input.measures);
   if (!PUBLIC_ID.test(publicId)) fail('not_found', 404);
   const time = now();
   const since = time - FRESH_AGE;
   // ?1 the caller, ?2 the person, ?3 the session, ?4 now - FRESH_AGE.
   const guard = `${IS_ADMIN(1)} AND ${FRESHLY(3, 4)}`;
+  // Whether `seen` is still the newest sanction the search shows of the person. A request that is sent
+  // again, or made from an old page, then punishes nobody.
+  const unchanged = (user, value) => `(SELECT code FROM sanctions WHERE user_id = ${user} AND outcome IS NOT 'replaced'
+    ORDER BY id DESC LIMIT 1) IS ${value}`;
   const statement = (sql, ...more) => env.DB.prepare(sql).bind(s.userId, publicId, s.hash, since, ...more);
   const [person, open, counted] = await env.DB.batch([
-    statement(`SELECT u.id, EXISTS (SELECT 1 FROM staff WHERE user_id = u.id AND revoked_at IS NULL) AS staff
-      FROM users u WHERE u.public_id = ?2 AND u.id <> ?1 AND u.status IN ('active','suspended') AND ${guard}`),
+    statement(`SELECT u.id, EXISTS (SELECT 1 FROM staff WHERE user_id = u.id AND revoked_at IS NULL) AS staff,
+        ${unchanged('u.id', '?5')} AS unchanged
+      FROM users u WHERE u.public_id = ?2 AND u.id <> ?1 AND u.status IN ('active','suspended') AND ${guard}`, seen),
     statement(`SELECT x.id, x.kind, x.offence, x.case_id,
         EXISTS (SELECT 1 FROM appeals a WHERE a.sanction_id = x.id AND a.decided_at IS NULL) AS waiting,
         EXISTS (SELECT 1 FROM moderation_cases c WHERE c.id = x.case_id AND c.decided_at IS NULL) AS undecided
@@ -139,6 +145,7 @@ export async function personSanctions(req, env, s, _url, [publicId]) {
     fail('not_found', 404);
   }
   if (target.staff) fail('sanction_target', 409);
+  if (!target.unchanged) fail('sanction_step', 409);
   const taken = open.results.filter((r) => measures.some((m) => m.kind === r.kind));
   if (taken.length && !replace) fail('sanction_exists', 409);
   if (taken.some((r) => r.waiting)) fail('appeal_open', 409);
@@ -152,13 +159,15 @@ export async function personSanctions(req, env, s, _url, [publicId]) {
     return { ...m, offence, caseId };
   }), counted.results, new Set(taken.map((r) => r.id)), rule);
 
-  const statements = taken.length ? [
+  // The check again, in the transaction of the write: of two equal requests only one finds it so.
+  const statements = [env.DB.prepare(`SELECT json(iif(${unchanged('?1', '?2')}, '1', 'unchanged'))`).bind(target.id, seen)];
+  if (taken.length) statements.push(
     env.DB.prepare(`UPDATE sanctions SET closed_at = max(?1, created_at), closed_by = ?2, outcome = 'replaced'
       WHERE id IN (SELECT value FROM json_each(?3)) AND closed_at IS NULL AND ${IS_ADMIN(2)} AND ${FRESHLY(4, 5)}`)
       .bind(time, s.userId, JSON.stringify(taken.map((r) => r.id)), s.hash, since),
     // Fails the whole batch when another request has closed one of them meanwhile.
     env.DB.prepare(`SELECT json(iif(changes() = ${taken.length}, '1', 'unchanged'))`),
-  ] : [];
+  );
   const first = statements.length;
   statements.push(...rows.map((row) => env.DB.prepare(`INSERT INTO sanctions(user_id, kind, rule, offence, step, by_role,
       case_id, created_by, created_at, ends_at, closed_at, outcome)

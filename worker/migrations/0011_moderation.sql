@@ -243,7 +243,8 @@ CREATE TRIGGER case_insert BEFORE INSERT ON moderation_cases BEGIN
     OR NEW.escalated_at IS NOT NULL OR NEW.decided_at IS NOT NULL OR NEW.note IS NOT NULL
     OR NEW.id > 1 + (SELECT coalesce(max(id), 0) FROM moderation_cases);
 END;
--- A decided case never changes again, only its note goes with the other texts, and not before.
+-- A decided case never changes again, only its note goes with the other texts, and not before. The note of a
+-- case that nobody has decided may go once the case is a year old.
 CREATE TRIGGER case_update BEFORE UPDATE ON moderation_cases
 WHEN OLD.decided_at IS NULL OR NEW.note IS NOT NULL OR (NEW.id, NEW.code, NEW.user_id, NEW.level, NEW.version, NEW.opened_at,
     NEW.escalated_at, NEW.escalated_by, NEW.decided_at, NEW.decided_by, NEW.outcome)
@@ -254,8 +255,8 @@ WHEN OLD.decided_at IS NULL OR NEW.note IS NOT NULL OR (NEW.id, NEW.code, NEW.us
     OR (NEW.level <> OLD.level AND NEW.escalated_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM staff WHERE user_id = OLD.user_id AND revoked_at IS NULL))
     OR NEW.version IS NOT OLD.version + 1 OR (OLD.level = 'admin' AND NEW.level IS NOT 'admin')
-    -- A note goes only after the decision.
-    OR (OLD.note IS NOT NULL AND NEW.note IS NULL)
+    -- A note goes only after the decision, or once the case is a year old.
+    OR (OLD.note IS NOT NULL AND NEW.note IS NULL AND OLD.opened_at > unixepoch() - 31536000)
     OR (OLD.escalated_at IS NOT NULL AND (NEW.escalated_at, NEW.escalated_by) IS NOT (OLD.escalated_at, OLD.escalated_by));
 END;
 -- Who may decide a case or pass it on: a live role, never about oneself; a moderator neither in a case of the
@@ -485,6 +486,12 @@ WHEN EXISTS (SELECT 1 FROM appeals WHERE sanction_id = NEW.sanction_id) OR NEW.d
       AND a.by_role = 'admin' AND coalesce(a.outcome <> 'lifted', 1)
       AND (sanctions.closed_at IS NOT NULL OR coalesce(sanctions.ends_at <= unixepoch(), 0) OR a.kind = sanctions.kind)))
 BEGIN SELECT RAISE(ABORT, 'appeal_closed'); END;
+-- A case that was passed on is another one once its suspension is appealed: nobody decides it on a page without
+-- the appeal.
+CREATE TRIGGER appeal_filed AFTER INSERT ON appeals BEGIN
+  UPDATE moderation_cases SET version = version + 1
+    WHERE decided_at IS NULL AND id = (SELECT case_id FROM sanctions WHERE id = NEW.sanction_id);
+END;
 -- An administrator answers, once and finally.
 CREATE TRIGGER appeal_update BEFORE UPDATE ON appeals BEGIN
   SELECT RAISE(ABORT, 'appeal_fixed') WHERE NEW.sanction_id <> OLD.sanction_id OR NEW.created_at <> OLD.created_at

@@ -17,6 +17,20 @@ export async function session(req, env, { csrf = true, recent = false, capped = 
   return s;
 }
 
+// Control characters but the line feed and the tab, and what turns the direction of the text around.
+const HIDDEN = /[^\P{Cc}\n\t]|[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+
+// What a person wrote, without those and the spaces around it; null when nothing of it can be seen. The
+// other format characters stay, an emoji may be joined with them. SQLite counts code points and stops at a
+// NUL, and a lone surrogate is no text.
+export function words(value, max) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || /[\0\p{Cs}]/u.test(value)) throw new AuthError('bad_request');
+  const text = value.replace(HIDDEN, '').trim();
+  if (Array.from(text).length > max) throw new AuthError('bad_request');
+  return /[^\p{Cf}\s]/u.test(text) ? text : null;
+}
+
 export async function body(req, max) {
   const value = await readJson(req, max);
   if (!value) throw new AuthError('bad_request');

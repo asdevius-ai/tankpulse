@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cleanupModeration } from '../worker/src/auth/guard.js';
+import { cleanupModeration, counter, markSpent } from '../worker/src/auth/guard.js';
 import {
   DAY, answered, bytes, call, caseOf, confirm, fill, friendship, login, now, person, profileOf,
   ranked, report, sanctionsOf, statusOf, world,
@@ -365,7 +365,7 @@ test('the administrator puts another term in the place of the interim one, and i
   const seen = (await view(w, w.admin, c.code)).json;
   assert.deepEqual([seen.interim.kind, seen.interim.state, seen.past], ['suspension', 'active', []]);
   const shape = ['code', 'kind', 'rule', 'step', 'created_at', 'ends_at', 'state'];
-  assert.deepEqual(Object.keys(seen.interim), shape);
+  assert.deepEqual(Object.keys(seen.interim), [...shape, 'appeal']);
   answered(await decide(w, w.admin, c, actioned(5, ['suspension', null])), 200, OK);
   assert.deepEqual(rows(w, target), [['suspension', 1, 'moderator', 'replaced'], ['suspension', 1, 'admin', null]]);
   assert.equal(answer(w).outcome, 'kept');
@@ -637,4 +637,99 @@ test('a clock behind the rows does not write a time before them', async (ctx) =>
     assert.equal(w.t.db.prepare('SELECT closed_at - created_at AS d FROM sanctions').get().d, 0);
     if (appealed) assert.equal(w.t.db.prepare('SELECT decided_at - created_at AS d FROM appeals').get().d, 0);
   }
+});
+
+test('an appeal filed after the page was read makes the case another one', async (ctx) => {
+  const { w, target, c } = await stopped(ctx);
+  const before = (await view(w, w.admin, c.code)).json;
+  assert.equal(before.interim.appeal, null);
+  const [{ code }] = sanctionsOf(w, target);
+  w.t.db.prepare("INSERT INTO appeals(sanction_id, text, created_at) SELECT id, 'please', ?2 FROM sanctions WHERE code = ?1").run(code, now());
+  answered(await decide(w, w.admin, before, actioned(5, ['suspension', null])), 409, { error: 'stale_case' });
+  assert.equal(answer(w).outcome, null, 'still waits');
+  const after = (await view(w, w.admin, c.code)).json;
+  assert.equal(after.version, before.version + 1);
+  assert.deepEqual(after.interim.appeal, { text: 'please', asked_at: now() });
+  answered(await decide(w, w.admin, after, actioned(5, ['suspension', null])), 200, OK);
+  assert.equal(answer(w).outcome, 'kept');
+});
+
+test('the note of a case nobody decides goes after a year, and the case is another one', async (ctx) => {
+  const w = await world(ctx);
+  const c = await opened(w, await person(w, 'Target'), { rule: 5 });
+  answered(await escalate(w, w.mod, c, { note: 'about the person' }), 200);
+  const state = () => ({ ...w.t.db.prepare('SELECT note, version FROM moderation_cases').get() });
+  const { version } = state();
+  w.time.pass(364 * DAY);
+  await clean(w);
+  assert.deepEqual(state(), { note: 'about the person', version });
+  w.time.pass(2 * DAY);
+  await clean(w);
+  assert.deepEqual(state(), { note: null, version: version + 1 });
+  await clean(w);
+  assert.equal(state().version, version + 1);
+});
+
+test('signing in runs the terms counted in days once an hour, what is over every minute', async (ctx) => {
+  const w = await world(ctx);
+  const target = await person(w, 'Target');
+  answered(await decide(w, w.admin, await opened(w, target), actioned(1, ['suspension', 1])), 200);
+  let ip = 1;
+  const register = () => call(w, null, 'POST', '/api/auth/email/register', { email: 'owner@example.test' }, { 'CF-Connecting-IP': `192.0.2.${ip++}` });
+  const open = () => w.t.db.prepare('SELECT count(*) n FROM sanctions WHERE closed_at IS NULL').get().n;
+  // A tie that is old enough to go.
+  const tie = () => w.t.db.prepare('INSERT OR REPLACE INTO staff_ties VALUES (?,?,?)').run(w.mod.userId, target.userId, now() - 91 * DAY);
+  const ties = () => w.t.db.prepare('SELECT count(*) n FROM staff_ties').get().n;
+  w.time.pass(2 * DAY);
+  tie();
+  answered(await register(), 202);
+  assert.deepEqual([open(), ties()], [0, 0]);
+  await later(w, 0);
+  answered(await decide(w, w.admin, await opened(w, target), actioned(1, ['social', 1])), 200);
+  tie();
+  w.time.pass(DAY);
+  answered(await register(), 202);
+  assert.deepEqual([open(), ties()], [0, 0], 'a day later both run');
+  await later(w, 0);
+  answered(await decide(w, w.admin, await opened(w, await person(w, 'Other')), actioned(1, ['suspension', 1])), 200);
+  w.time.pass(DAY);
+  answered(await register(), 202); // the hour starts here
+  tie();
+  w.t.db.prepare('UPDATE sanctions SET seen_at = NULL').run();
+  w.time.pass(3599);
+  answered(await register(), 202);
+  assert.equal(ties(), 1, 'not within the hour');
+  w.time.pass(61);
+  answered(await register(), 202);
+  assert.equal(ties(), 0);
+});
+
+test('reading the panel stops with the budget of the day, changes do not, and no page is beyond 199', async (ctx) => {
+  const w = await world(ctx);
+  const c = await opened(w, await person(w, 'Target'));
+  const paged = ['/api/staff/cases', '/api/staff/cases?state=decided', '/api/staff/appeals', '/api/staff/log'];
+  for (const path of paged) {
+    const join = path.includes('?') ? '&' : '?';
+    const last = answered(await call(w, w.admin, 'GET', `${path}${join}page=199`), 200);
+    assert.equal(last.json.more, false, path);
+    for (const page of [200, 9999]) answered(await call(w, w.admin, 'GET', `${path}${join}page=${page}`), 400);
+  }
+  const reads = [...paged, `/api/staff/cases/${c.code}`, '/api/staff/team'];
+  markSpent(w.t.env, await counter(w.t.env, 'reads:user', w.admin.userId));
+  for (const path of reads) answered(await call(w, w.admin, 'GET', path), 429, { error: 'rate_limited' });
+  answered(await call(w, w.mod, 'GET', '/api/staff/cases'), 200); // a budget of their own
+  answered(await decide(w, w.admin, c, { outcome: 'dismissed' }), 200, OK);
+});
+
+test('a note and an appeal lose what cannot be seen', async (ctx) => {
+  const w = await world(ctx);
+  const target = await person(w, 'Target');
+  const c = await opened(w, target);
+  answered(await decide(w, w.mod, c, { ...actioned(1, ['warning', 0]), note: 'a\u202Eb\u0007c\td\ne\u061C' }), 200);
+  assert.equal(w.t.db.prepare('SELECT note FROM moderation_cases').get().note, 'abc\td\ne');
+  await login(w, target);
+  const [{ code }] = (await own(w, target)).json.items;
+  for (const text of ['\u200B\u200B', ' \u2066\u2069 ', '\u200D\u2060\uFEFF', '\u001B']) answered(await appeal(w, target, code, text), 400);
+  answered(await appeal(w, target, code, '\u200Fwhy \u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u001B'), 200);
+  assert.equal(w.t.db.prepare('SELECT text FROM appeals').get().text, 'why \u{1F468}\u200D\u{1F469}\u200D\u{1F467}');
 });

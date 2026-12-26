@@ -7,21 +7,25 @@ import { CODE, SHAPE, refusal, shape } from './sanctions.js';
 import { FRESHLY, FRESH_AGE, IS_ADMIN, IS_STAFF, rights } from './staff.js';
 
 export const PAGE = 25;
+export const LAST_PAGE = 199; // a page costs as many rows as all before it
 const fail = (code, status = 400) => { throw new AuthError(code, status); };
 
 export function pageOf(url) {
   const page = url.searchParams.get('page') ?? '0';
-  if (!/^\d{1,4}$/.test(page)) fail('bad_request');
+  if (!/^\d{1,3}$/.test(page) || Number(page) > LAST_PAGE) fail('bad_request');
   return PAGE * Number(page);
 }
 
+const hasMore = (rows, offset) => rows.length > PAGE && offset < PAGE * LAST_PAGE;
+
 export async function appealQueue(req, env, s, url) {
+  const offset = pageOf(url);
   const { results } = await env.DB.prepare(`SELECT ${SHAPE(2)}, p.display_name, p.avatar_kind, p.avatar_id,
       b.display_name AS author, a.text, a.created_at AS asked_at
     FROM appeals a CROSS JOIN sanctions s ON s.id = a.sanction_id
     LEFT JOIN user_profiles p ON p.user_id = s.user_id LEFT JOIN user_profiles b ON b.user_id = s.created_by
     WHERE a.decided_at IS NULL AND s.user_id <> ?1 AND ${IS_ADMIN(1)}
-    ORDER BY a.created_at, a.sanction_id LIMIT ${PAGE + 1} OFFSET ?3`).bind(s.userId, now(), pageOf(url)).all();
+    ORDER BY a.created_at, a.sanction_id LIMIT ${PAGE + 1} OFFSET ?3`).bind(s.userId, now(), offset).all();
   return reply(200, {
     items: results.slice(0, PAGE).map((r) => ({
       ...shape(r),
@@ -31,7 +35,7 @@ export async function appealQueue(req, env, s, url) {
       text: r.text,
       asked_at: r.asked_at,
     })),
-    more: results.length > PAGE,
+    more: hasMore(results, offset),
   });
 }
 
@@ -62,13 +66,16 @@ const all = () => `${IS_ADMIN(1)} AND m.subject_id IS NOT ?1
     WHERE x.subject_id = ?1 AND x.ref = m.ref AND x.action IN ('case_decided','case_escalated')))`;
 
 export async function logView(req, env, s, url, _params, role) {
-  const { results } = await env.DB.prepare(`SELECT l.at, a.display_name AS actor, b.display_name AS subject, l.action, l.detail
+  const offset = pageOf(url);
+  // Somebody without a name is not nobody: null only for a row without an actor or a subject.
+  const { results } = await env.DB.prepare(`SELECT l.at, iif(l.actor_id IS NULL, NULL, coalesce(a.display_name, '')) AS actor,
+      iif(l.subject_id IS NULL, NULL, coalesce(b.display_name, '')) AS subject, l.action, l.detail
     FROM (SELECT m.id, m.at, m.actor_id, m.subject_id, m.action, m.detail FROM moderation_log m
       WHERE ${role === 'admin' ? all() : own()} ORDER BY m.id DESC LIMIT ${PAGE + 1} OFFSET ?2) l
     LEFT JOIN user_profiles a ON a.user_id = l.actor_id LEFT JOIN user_profiles b ON b.user_id = l.subject_id
-    ORDER BY l.id DESC`).bind(s.userId, pageOf(url)).all();
+    ORDER BY l.id DESC`).bind(s.userId, offset).all();
   return reply(200, {
     items: results.slice(0, PAGE).map((r) => ({ at: r.at, actor: r.actor, subject: r.subject, action: r.action, detail: r.detail })),
-    more: results.length > PAGE,
+    more: hasMore(results, offset),
   });
 }

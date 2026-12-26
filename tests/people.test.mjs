@@ -11,8 +11,12 @@ import { userStore } from '../worker/src/users.js';
 const OK = { ok: true };
 const mail = async (w, who, email) => w.t.env.DB.batch(userStore(w.t.env).addIdentity(who.userId,
   { provider: 'email', email, passwordHash: 'x' }));
-const punish = (w, who, about, rule, measures, replace) => call(w, who, 'POST', `/api/staff/people/${about.publicId ?? about}/sanctions`,
-  { rule, measures: measures.map(([kind, days]) => ({ kind, days })), ...(replace !== undefined && { replace }) });
+// The newest sanction the search would show of the person, as a page that has just been loaded sends it.
+const newest = (w, about) => w.t.db.prepare("SELECT code FROM sanctions WHERE user_id = ? AND outcome IS NOT 'replaced' ORDER BY id DESC LIMIT 1")
+  .get(about.userId ?? '')?.code ?? null;
+const punish = (w, who, about, rule, measures, replace, seen = newest(w, about)) => call(w, who, 'POST',
+  `/api/staff/people/${about.publicId ?? about}/sanctions`,
+  { rule, measures: measures.map(([kind, days]) => ({ kind, days })), seen, ...(replace !== undefined && { replace }) });
 const lift = (w, who, code) => call(w, who, 'POST', `/api/staff/sanctions/${code}/lift`, {});
 const answer = (w, who, code, outcome) => call(w, who, 'POST', `/api/staff/appeals/${code}/decision`, { outcome });
 const appeals = (w, who, query = '') => call(w, who, 'GET', '/api/staff/appeals' + query);
@@ -197,7 +201,7 @@ test('an administrator punishes outside the table, and a replacement counts once
 test('punishing refuses what it must, and writes nothing then', async (ctx) => {
   const w = await world(ctx);
   const target = await person(w, 'Target');
-  const post = (body, about = target.publicId) => call(w, w.admin, 'POST', `/api/staff/people/${about}/sanctions`, body);
+  const post = (body, about = target.publicId) => call(w, w.admin, 'POST', `/api/staff/people/${about}/sanctions`, { seen: null, ...body });
   const one = [{ kind: 'warning', days: 0 }];
   for (const body of [{}, { measures: one }, { rule: 0, measures: one }, { rule: 8, measures: one }, { rule: '1', measures: one },
     { rule: 1, measures: [] }, { rule: 1, measures: [{ kind: 'warning', days: 1 }] }, { rule: 1, measures: [...one, ...one] },
@@ -245,6 +249,42 @@ test('punishing refuses what it must, and writes nothing then', async (ctx) => {
   answered(await punish(w, w.admin, fourth, 1, [['social', 30], ['warning', 0]], true), 409, { error: 'sanction_step' });
   assert.ok(gone());
   assert.equal(sanctionsOf(w, fourth).length, 1);
+});
+
+test('a punishment names the newest one that was seen, so that a repeated request punishes nobody again', async (ctx) => {
+  const w = await world(ctx);
+  const target = await person(w, 'Target');
+  const warn = (seen, rule = 1) => punish(w, w.admin, target, rule, [['warning', 0]], undefined, seen);
+  const stale = { error: 'sanction_step' };
+  const post = (body) => call(w, w.admin, 'POST', `/api/staff/people/${target.publicId}/sanctions`, body);
+  for (const seen of [undefined, 5, '', 'x', ['0123456789']]) {
+    answered(await post({ rule: 1, measures: [{ kind: 'warning', days: 0 }], seen }), 400, { error: 'bad_request' });
+  }
+  answered(await warn(null), 200, OK);
+  answered(await warn(null), 409, stale); // the same request once more
+  const first = newest(w, target);
+  answered(await warn(first), 200, OK);
+  answered(await warn(first), 409, stale);
+  // The warning for requests does not move the step, yet it is a new row all the same.
+  const second = newest(w, target);
+  answered(await warn(second, 3), 200);
+  answered(await warn(second, 3), 409, stale);
+  assert.equal(sanctionsOf(w, target).length, 3);
+  // An old page is told so before anything about what holds now.
+  answered(await punish(w, w.admin, target, 1, [['social', 7]]), 200);
+  answered(await punish(w, w.admin, target, 1, [['social', 7]], undefined, second), 409, stale);
+  // Another row written between the look and the write, of another rule: only the guard of the batch sees it.
+  const seen = newest(w, target);
+  const undo = between(w, 'INSERT INTO sanctions', () => w.t.db.prepare(`INSERT INTO sanctions(user_id,kind,rule,offence,step,by_role,created_by,created_at,closed_at,outcome)
+    VALUES (?1,'warning',6,'dddddddddd',1,'admin',?2,?3,?3,'done')`).run(target.userId, w.admin.userId, now()));
+  answered(await warn(seen), 409, stale);
+  assert.ok(undo());
+  assert.equal(sanctionsOf(w, target).length, 5);
+  // A replaced one is not shown by the search and so not the one that was seen.
+  answered(await punish(w, w.admin, target, 1, [['social', 30]], true), 200);
+  const shown = (await search(w, w.admin, target.publicId)).json.items[0].sanctions[0].code;
+  assert.equal(shown, newest(w, target));
+  answered(await warn(shown), 200);
 });
 
 test('lifting ends a sanction and its count, also one that is over, and friends are as before', async (ctx) => {
@@ -393,4 +433,16 @@ test('a moderator reads the own actions only, and no line leads to a reporter', 
   answered(await log(w, w.admin, '?page=a'), 400);
   answered(await log(w, target), 404);
   assert.equal(bytes(await log(w, target)), bytes(await log(w, null)));
+});
+
+test('the log tells somebody without a name from nobody', async (ctx) => {
+  const w = await world(ctx);
+  const target = await person(w, 'Target');
+  w.t.db.prepare('UPDATE user_profiles SET display_name = NULL WHERE user_id IN (?, ?)').run(target.userId, w.admin.userId);
+  answered(await punish(w, w.admin, target, 1, [['warning', 0]]), 200);
+  appoint(w, target); // as from the console: nobody of the site did it
+  const { items } = answered(await log(w, w.admin), 200).json;
+  const line = (action) => items.filter((i) => i.action === action).map((i) => [i.actor, i.subject]);
+  assert.deepEqual(line('sanction_warning'), [['', '']]);
+  assert.deepEqual(line('role_granted')[0], [null, '']);
 });

@@ -4,11 +4,12 @@
 // The answers name their fields one by one: nothing that leads to a reporter may get into them.
 import { MODERATOR_SUSPENSION, moderatorMay } from '../../../docs/js/rules.js';
 import { AuthError, now, reply } from './common.js';
-import { body } from './request.js';
+import { body, words } from './request.js';
 import {
   CODE, OFFENCES, PEOPLE30, SHAPE, WARNED3, insertSanction, openTo, parseMeasures, readyFor, refusal,
   refusedBy, shape, stepsOf,
 } from './sanctions.js';
+import { LAST_PAGE } from './appeals.js';
 import { FRESHLY, FRESH_AGE, IS_ADMIN } from './staff.js';
 
 const PAGE = 30;
@@ -28,7 +29,7 @@ const readable = (role, me) => `${openTo(role, me)}${role === 'admin' ? '' : ' A
 export async function caseQueue(req, env, s, url, _params, role) {
   const state = url.searchParams.get('state') ?? 'open';
   const page = url.searchParams.get('page') ?? '0';
-  if (!['open', 'decided'].includes(state) || !/^\d{1,4}$/.test(page)) fail('bad_request');
+  if (!['open', 'decided'].includes(state) || !/^\d{1,3}$/.test(page) || Number(page) > LAST_PAGE) fail('bad_request');
   if (state === 'decided' && role !== 'admin') return notFound();
   const { results } = await env.DB.prepare(`SELECT c.code, c.level, c.opened_at, c.escalated_at, c.outcome, c.decided_at,
       p.display_name, p.avatar_kind, p.avatar_id, d.display_name AS decided_by,
@@ -53,7 +54,7 @@ export async function caseQueue(req, env, s, url, _params, role) {
       decided_at: r.decided_at,
       decided_by: r.decided_by,
     })),
-    more: results.length > PAGE,
+    more: results.length > PAGE && Number(page) < LAST_PAGE,
   });
 }
 
@@ -115,8 +116,11 @@ export async function caseView(req, env, s, _url, [code], role) {
         max(r.bio_seen IS NOT NULL AND r.bio_seen IS NOT p.bio) AS bio_changed
       FROM seen c JOIN reports r ON r.case_id = c.id LEFT JOIN user_profiles p ON p.user_id = c.user_id`),
     // What the person has had before. The suspension an open case was handed over with is apart.
-    statement(`SELECT ${SHAPE(3)}, coalesce(s.case_id = c.id AND s.kind = 'suspension' AND c.decided_at IS NULL, 0) AS interim
-      FROM seen c JOIN sanctions s ON s.user_id = c.user_id WHERE s.outcome IS NOT 'replaced' ORDER BY s.id DESC LIMIT 20`),
+    // With the appeal of it that waits.
+    statement(`SELECT ${SHAPE(3)}, coalesce(s.case_id = c.id AND s.kind = 'suspension' AND c.decided_at IS NULL, 0) AS interim,
+        a.text AS appeal_text, a.created_at AS asked_at
+      FROM seen c JOIN sanctions s ON s.user_id = c.user_id LEFT JOIN appeals a ON a.sanction_id = s.id AND a.decided_at IS NULL
+      WHERE s.outcome IS NOT 'replaced' ORDER BY s.id DESC LIMIT 20`),
     env.DB.prepare(VIEWED(role)).bind(s.userId, code),
   ]);
   const c = found.results[0];
@@ -158,7 +162,8 @@ export async function caseView(req, env, s, _url, [code], role) {
     })),
     hidden_reports: Math.max(counts.total - SHOWN, 0),
     past: past.results.filter((r) => !r.interim).map(shape),
-    interim: interim ? shape(interim) : null,
+    interim: interim ? { ...shape(interim),
+      appeal: interim.asked_at === null ? null : { text: interim.appeal_text, asked_at: interim.asked_at } } : null,
   });
 }
 
@@ -169,14 +174,6 @@ async function json(req, keys) {
   if (Object.keys(input).some((key) => !keys.includes(key))) fail('bad_request');
   if (!Number.isSafeInteger(input.version) || input.version < 1) fail('bad_request');
   return input;
-}
-
-function note(value) {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string' || /[\0\p{Cs}]/u.test(value)) fail('bad_request');
-  const text = value.trim();
-  if (Array.from(text).length > NOTE_MAX) fail('bad_request');
-  return text || null;
 }
 
 // The case as it is now, for the checks of the route; a refusal tells what has become of it.
@@ -219,7 +216,7 @@ export async function caseDecision(req, env, s, _url, [code], role) {
   const input = await json(req, ['version', 'outcome', 'rule', 'measures', 'note', 'false_reports']);
   const { version, outcome, rule } = input;
   if (outcome !== 'dismissed' && outcome !== 'actioned') fail('bad_request');
-  const text = note(input.note);
+  const text = words(input.note, NOTE_MAX);
   const marked = input.false_reports ?? [];
   if (!Array.isArray(marked) || marked.length > SHOWN || !marked.every((n) => Number.isSafeInteger(n) && n > 0)
     || (outcome !== 'dismissed' && marked.length)) fail('bad_request');
@@ -270,7 +267,7 @@ export async function caseDecision(req, env, s, _url, [code], role) {
 export async function caseEscalate(req, env, s, _url, [code], role) {
   const input = await json(req, ['version', 'note', 'rule', 'days']);
   const { version, rule, days } = input;
-  const text = note(input.note);
+  const text = words(input.note, NOTE_MAX);
   const stop = rule !== undefined || days !== undefined;
   if (stop && (!Number.isInteger(rule) || rule < 1 || rule > 7
     || !Number.isInteger(days) || days < 1 || days > MODERATOR_SUSPENSION)) fail('bad_request');

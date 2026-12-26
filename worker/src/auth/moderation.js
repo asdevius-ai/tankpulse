@@ -6,7 +6,7 @@ import { AuthError, now, reply } from './common.js';
 import { boardRows, isBoard } from './compare.js';
 import { counter, limit } from './guard.js';
 import { readsLeft } from './quota.js';
-import { body } from './request.js';
+import { body, words } from './request.js';
 import { CODE, DAY, DECIDED_AGAIN, MONTH, SHAPE, YEAR, refusal, refusedBy, shape } from './sanctions.js';
 import { PUBLIC_ID } from './social.js';
 
@@ -21,43 +21,39 @@ async function json(req, keys, max) {
   return input;
 }
 
-// What a person wrote, unchanged but for the spaces around it. SQLite counts code points and stops at
-// a NUL, and a lone surrogate is no text.
-function words(value, max) {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string' || /[\0\p{Cs}]/u.test(value)) fail('bad_request');
-  const text = value.trim();
-  if (Array.from(text).length > max) fail('bad_request');
-  return text || null;
-}
-
 // --- reports ---------------------------------------------------------------------------------
 
 // Every statement of the batch takes the same nine parameters: ?1 users.id of the reporter, ?2 public id
 // of the person, ?3 now, ?4 rule, ?5 text, ?6 ?7 ?8 the counters of the site (all, strangers, young
 // profiles), ?9 the start of their day.
 const FRIENDSHIP = 'friendships WHERE user_lo = min(?1, p.id) AND user_hi = max(?1, p.id)';
-// A friend, or somebody whose request the reporter has received. Everybody else is a stranger.
-const CLOSE = `EXISTS (SELECT 1 FROM ${FRIENDSHIP} AND (status = 'accepted' OR requested_by = p.id))`;
+const tie = (condition) => `EXISTS (SELECT 1 FROM person p WHERE EXISTS (SELECT 1 FROM ${FRIENDSHIP} AND ${condition}))`;
+// A friend, or somebody whose request the reporter has received. Everybody else is a stranger, also an
+// unknown or suspended profile. A friend of more than 3 days, counted from the acceptance.
+const CLOSE = tie(`(status = 'accepted' OR requested_by = p.id)`);
+const OLD_FRIEND = tie(`status = 'accepted' AND accepted_at < ?3 - ${NEW_REPORTER}`);
 const YOUNG = `(SELECT created_at FROM users WHERE id = ?1) > ?3 - ${NEW_REPORTER}`;
 const used = (bucket) => `coalesce((SELECT hits FROM auth_limits WHERE bucket = ?${bucket} AND window_start >= ?9), 0)`;
 const cap = (name) => ({ site: [6, 200], strangers: [7, 100], young: [8, 40] })[name];
-const reached = (name) => `${used(cap(name)[0])} >= ${cap(name)[1]}`;
+const reached = (name, kept = 0) => `${used(cap(name)[0])} >= ${cap(name)[1] - kept}`;
+const FRIENDS_ONLY = 40; // the last of the site, for those who have been friends for longer
 
 // `person`: who can be reported at all. `fresh`: and has no report of this reporter in the open case or
-// within a day. A duplicate, like an unknown profile, counts as a stranger.
+// within a day. Whether the site is full never depends on `fresh`: a repeat is answered like a new report.
 const CONTEXT = `WITH person AS (
     SELECT u.id FROM users u WHERE u.public_id = ?2 AND u.status = 'active' AND u.id <> ?1
       AND EXISTS (SELECT 1 FROM users m WHERE m.id = ?1 AND m.status = 'active')
   ), fresh AS (
-    SELECT p.id, ${CLOSE} AS close FROM person p
+    SELECT p.id FROM person p
     WHERE NOT EXISTS (SELECT 1 FROM moderation_cases c JOIN reports r ON r.case_id = c.id AND r.reporter_id = ?1
         WHERE c.user_id = p.id AND c.decided_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM reports r CROSS JOIN moderation_cases c ON c.id = r.case_id
         WHERE r.reporter_id = ?1 AND r.created_at > ?3 - ${DAY} AND c.user_id = p.id)
   ), verdict AS (
-    SELECT ${reached('site')} OR (NOT coalesce((SELECT close FROM fresh), 0)
-      AND (${reached('strangers')} OR (coalesce(${YOUNG}, 0) AND ${reached('young')}))) AS full
+    SELECT ${reached('site')}
+      OR (${reached('site', FRIENDS_ONLY)} AND NOT ${OLD_FRIEND})
+      OR (coalesce(${YOUNG}, 0) AND ${reached('young')})
+      OR (NOT ${CLOSE} AND ${reached('strangers')}) AS full
   ), accepted AS (
     SELECT id FROM fresh WHERE NOT (SELECT full FROM verdict)
   )`;
@@ -79,13 +75,14 @@ const ADD_REPORT = `INSERT INTO reports(case_id, reporter_id, n, rule, relation,
       WHERE n.user_id = p.id AND EXISTS (SELECT 1 FROM ${FRIENDSHIP} AND status = 'accepted')), ?3
   FROM accepted p JOIN moderation_cases c ON c.user_id = p.id AND c.decided_at IS NULL`;
 
-// Right after the report: changes() is 1 only when one was added, so nothing else uses up the site.
+// Every attempt that is not refused, whether or not it added a report: what the counters say must not
+// depend on who it was about.
 const COUNT = `INSERT INTO auth_limits(bucket, window_start, hits)
   SELECT bucket, ?9, 1 FROM (
-    SELECT ?6 AS bucket WHERE changes() > 0
-    UNION ALL SELECT ?7 FROM person p WHERE changes() > 0 AND NOT ${CLOSE}
-    UNION ALL SELECT ?8 FROM person p WHERE changes() > 0 AND NOT ${CLOSE} AND ${YOUNG}
-  ) WHERE true
+    SELECT ?6 AS bucket
+    UNION ALL SELECT ?7 WHERE NOT ${CLOSE}
+    UNION ALL SELECT ?8 WHERE ${YOUNG}
+  ) WHERE NOT (SELECT full FROM verdict)
   ON CONFLICT(bucket) DO UPDATE SET
     hits = CASE WHEN window_start >= excluded.window_start THEN hits + 1 ELSE 1 END,
     window_start = max(window_start, excluded.window_start)`;

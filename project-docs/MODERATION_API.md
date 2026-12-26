@@ -28,7 +28,7 @@
 
 ## Команда
 
-Без ролі — 404, як для невідомого маршруту. `401 staff_confirm` — потрібне підтвердження Google (`POST /api/auth/reauth/google/start` з `identity_id`). «15 хв» означає свіже підтвердження, решта — підтвердження в цій сесії.
+Без ролі — 404, як для невідомого маршруту. `401 staff_confirm` — потрібне підтвердження Google (`POST /api/auth/reauth/google/start` з `identity_id`). «15 хв» означає свіже підтвердження, решта — підтвердження в цій сесії. `page` — від 0 до 199, на останній `more` завжди `false`. Коли денний бюджет читань вичерпано, читання команди теж дають `429 rate_limited`.
 
 | Маршрут | Хто | Запит | Відповідь |
 |---|---|---|---|
@@ -40,21 +40,21 @@
 | `GET /api/staff/appeals?page=0` | адміністратор | — | `{ items: [S + { name, avatar, by, text, asked_at }], more }`, лише без відповіді |
 | `POST /api/staff/appeals/:code/decision`, 15 хв | адміністратор | `{ outcome }` — `kept` або `lifted` | `{ ok: true }` |
 | `POST /api/staff/people/search`, 15 хв | адміністратор | `{ q }` — точне ім'я, `public_id` або код друга | `{ items: [{ id, name, avatar, role, suspended, steps, ready, case, sanctions: [S + { by, final, appeal_open }] }] }`, до 10 |
-| `POST /api/staff/people/:id/sanctions`, 15 хв | адміністратор | `{ rule, measures, replace }`. Без `replace: true` чинне покарання того самого виду дає `409 sanction_exists` | `{ ok: true }` |
+| `POST /api/staff/people/:id/sanctions`, 15 хв | адміністратор | `{ rule, measures, seen, replace }`. `seen` — код найновішого покарання людини з відповіді пошуку або `null`, коли їх немає. Якщо відтоді з'явилось нове — `409 sanction_step`, тому повторений запит не карає вдруге. Без `replace: true` чинне покарання того самого виду дає `409 sanction_exists` | `{ ok: true }` |
 | `POST /api/staff/sanctions/:code/lift`, 15 хв | адміністратор | `{}` | `{ ok: true }` |
-| `GET /api/staff/log?page=0` | модератор (свої дії), адміністратор | — | `{ items: [{ at, actor, subject, action, detail }], more }`. `actor: null` — сайт або власник командою |
+| `GET /api/staff/log?page=0` | модератор (свої дії), адміністратор | — | `{ items: [{ at, actor, subject, action, detail }], more }`. `actor: null` — сайт або власник командою, порожній рядок в `actor` чи `subject` — людина без імені, `subject: null` — запис без людини |
 | `GET /api/staff/team`, 15 хв | адміністратор | — | `{ items: [{ id, name, avatar, role, granted_at, granted_by }] }` |
 | `POST /api/staff/team`, 15 хв | адміністратор | `{ id }` — `public_id` | `{ ok: true }` |
 | `DELETE /api/staff/team/:id`, 15 хв | адміністратор | — | `{ ok: true }` |
 
-Справа: `{ code, version, level, state, opened_at, escalated_at, escalated_by, decided_at, decided_by, outcome, note, person: { name, avatar, suspended, name_changed, bio_changed }, people30, ready, steps, reports: [{ n, rule, relation, text, name_seen, bio_seen, created_at, trust, false }], hidden_reports, past: [S], interim: S | null }`.
+Справа: `{ code, version, level, state, opened_at, escalated_at, escalated_by, decided_at, decided_by, outcome, note, person: { name, avatar, suspended, name_changed, bio_changed }, people30, ready, steps, reports: [{ n, rule, relation, text, name_seen, bio_seen, created_at, trust, false }], hidden_reports, past: [S], interim: S + { appeal } | null }`.
 
 - `steps` — об'єкт від `"1"` до `"7"`: вкотре було б порушено це правило, якщо покарати зараз.
 - `people30` — скільки різних людей за 30 днів поскаржились за правилом 3. Лише число.
 - `ready` — чи дозволяє правило 3 обмеження, а не лише попередження.
 - `trust` — `good`, `bad` або `few`. `hidden_reports` — скільки скарг не вмістилося в 50 показаних.
-- `interim` — блокування модератора, з яким справу передано.
+- `interim` — блокування модератора, з яким справу передано, `S + { appeal }`. `appeal` — `null` або `{ text, asked_at }`, коли людина його оскаржила й чекає. Рішення у справі відповідає й на це оскарження: нове блокування лишає його без задоволення, без блокування — задовольняє. Подане оскарження збільшує `version`.
 
 Відмови: `409 stale_case` — з'явились нові скарги, `409 case_decided` — вирішив інший, `409 over_scale` — суворіше за таблицю, `409 sanction_step` — минулі покарання змінились або те, що замінюють, уже закрито, `409 sanction_exists`, `409 sanction_target` — людина має роль або вже недоступна, `409 appeal_open` — спершу оскарження, `409 appeal_lifted`, `409 appeal_closed` — на оскарження вже відповіли, `409 case_open` — це блокування передано разом зі справою, його замінює рішення у справі, `409 staff_target` — не підходить для ролі, `409 staff_identity`, `409 last_admin`, `429 staff_daily_limit`.
 
-Пошук спершу перевіряє `public_id` і код друга, а ім'я — лише коли за ними нікого немає. Знайдену людину журнал записує (`person_searched`) не частіше разу на годину, пошук без результату — ні. `by` та `actor` — відображуване ім'я, може бути `null`. Одна людина має до трьох чинних перепусток. Перепустки зникають після відновлення пароля.
+Пошук спершу перевіряє `public_id` і код друга, а ім'я — лише коли за ними нікого немає. Знайдену людину журнал записує (`person_searched`) не частіше разу на годину, пошук без результату — ні. `by` — відображуване ім'я, може бути `null`. Одна людина має до трьох чинних перепусток. Перепустки зникають після відновлення пароля.
