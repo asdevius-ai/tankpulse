@@ -1,9 +1,9 @@
 // The card «Від модерації» on #/me/notifications (Phase 11.3): the person's own sanctions, their appeals
 // and the date until which reports are off. See GET /api/me/moderation in project-docs/MODERATION_API.md.
-import { send } from './auth.js?v=my3t23py';
-import { failure } from './friends.js?v=my3t23py';
-import { APPEAL_LOST, appealFormHtml, appealHtml, appealOver, appealProblem, countAppeal, day, ruleLink, stepWord } from './moderation-terms.js?v=my3t23py';
-import { appear, esc, icon, play } from './ui.js?v=my3t23py';
+import { send } from './auth.js?v=my3u5p0i';
+import { failure } from './friends.js?v=my3u5p0i';
+import { APPEAL_LOST, appealFormHtml, appealHtml, appealOver, appealProblem, countAppeal, day, ruleLink, stepWord } from './moderation-terms.js?v=my3u5p0i';
+import { appear, esc, icon, play } from './ui.js?v=my3u5p0i';
 
 const TITLE = { warning: 'Попередження', name: 'Ім’я прибрано', bio: 'Опис прибрано', social: 'Запити в друзі обмежено', suspension: 'Профіль був заблокований' };
 const GLYPH = { warning: 'alert', name: 'user', bio: 'list', social: 'users', suspension: 'lock' };

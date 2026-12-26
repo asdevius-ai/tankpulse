@@ -1,11 +1,12 @@
 // Words about a sanction and its appeal, the same for the person («Від модерації» and #/suspended) and for
 // the team. `s` is a sanction of project-docs/MODERATION_API.md.
-import { RULES } from './rules.js?v=my3t23py';
-import { esc, fmtDate, fmtTime } from './ui.js?v=my3t23py';
+import { RULES } from './rules.js?v=my3u5p0i';
+import { esc, fmtDate, fmtTime } from './ui.js?v=my3u5p0i';
 
 export const APPEAL_MAX = 1000;
 const STEPS = ['Уперше', 'Удруге', 'Утретє'];
-export const stepWord = (n) => STEPS[n - 1] ?? `Уже ${n}-й раз`;
+// Its answers go into markup: nothing but a number gets there.
+export const stepWord = (n) => STEPS[n - 1] ?? `Уже ${Number(n)}-й раз`;
 export const ruleName = (n) => RULES.find((r) => r.n === n)?.name ?? 'Інше';
 export const day = (at) => esc(fmtDate(at).replaceAll(' ', '\u00a0'));
 export const ruleLink = (s) => `<a class="link-b mod-rule" href="#/rules/${Number(s.rule)}">Правило ${Number(s.rule)}. ${esc(ruleName(s.rule))}</a>`;

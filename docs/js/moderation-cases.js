@@ -1,10 +1,10 @@
 // «Скарги» of the panel of moderation (Phase 11.3): the queue, a case and its decision. What may be done
 // comes from rules.js only; the server checks it again. No answer here ever names a reporter.
-import { MODERATOR_SUSPENSION } from './rules.js?v=my3t23py';
-import { STATE, askHtml, decisionForm, effects, initials, note, personName, readDraft, sanctionText, saveDraft, until } from './moderation-decision.js?v=my3t23py';
-import { ruleName, stepWord } from './moderation-terms.js?v=my3t23py';
-import { failure, loading, moveRows } from './friends.js?v=my3t23py';
-import { appear, emptyHtml, esc, fmtDate, fmtTime, icon, play } from './ui.js?v=my3t23py';
+import { MODERATOR_SUSPENSION } from './rules.js?v=my3u5p0i';
+import { STATE, askHtml, decisionForm, effects, initials, note, personName, readDraft, sanctionText, saveDraft, until } from './moderation-decision.js?v=my3u5p0i';
+import { ruleName, stepWord } from './moderation-terms.js?v=my3u5p0i';
+import { failure, loading, moveRows } from './friends.js?v=my3u5p0i';
+import { appear, emptyHtml, esc, fmtDate, fmtTime, icon, play } from './ui.js?v=my3u5p0i';
 
 export const casesSection = {
   key: 'cases', title: 'Скарги', admin: false, paths: ['', 'cases', 'case'], bare: ['case'],
@@ -131,7 +131,7 @@ const looks = (text) => Array.from(text.normalize('NFKC').replace(/\p{Default_Ig
   (c) => LOOKALIKE[c] ?? c).join('');
 
 const PROBLEMS = {
-  stale_case: 'Справа змінилася: з’явились нові скарги, оскарження чи рішення. Перегляньте її і підтвердьте ще раз.',
+  stale_case: 'Справа змінилася: є нова скарга, оскарження, рішення, нове ім’я чи опис. Перегляньте її і підтвердьте ще раз.',
   over_scale: 'Таблиця не дозволяє модератору такого суворого покарання. Виберіть м’якше або передайте адміністратору.',
   sanction_step: 'Минулі покарання людини змінились. Перевірте, що пропонує таблиця, і підтвердьте ще раз.',
   sanction_exists: 'Таке покарання вже чинне. Спершу зніміть його.',
@@ -150,6 +150,7 @@ function openCase(view, ctx) {
   let version = 0;
   let busy = false;
   let confirming = ''; // apply, dismiss, pass or stop: what waits for a yes
+  let clearing = 0; // the report whose mark waits for a yes
   // What the person has typed and chosen: it outlives a redraw, a newer case and the way through Google.
   const form = { rule: null, which: '', picks: {}, note: '', marks: new Set() };
   const punish = decisionForm(() => ({ admin, steps: data.steps, ready: data.ready, passed: data.escalated_at !== null }), form);
@@ -176,11 +177,12 @@ function openCase(view, ctx) {
   function reportHtml(r) {
     const marked = form.marks.has(r.n);
     const acts = data.state === 'open' ? `<button class="btn sm" type="button" data-false="${r.n}" aria-pressed="${marked}" aria-label="Неправда — Скаржник ${r.n}">Неправда</button>`
-      : r.false ? `<span class="tag bad">Неправда</span>${admin ? `<button class="btn sm" type="button" data-mod-clear="${r.n}">Зняти позначку</button>` : ''}` : '';
+      : r.false ? `<span class="tag bad">Неправда</span>${admin && clearing !== r.n ? `<button class="btn sm" type="button" data-mod-clear="${r.n}">Зняти позначку</button>` : ''}` : '';
     return `<li class="friends-person" data-friends-row="${r.n}" tabindex="-1"><span class="r-ico" aria-hidden="true">${icon('user')}</span><div class="me-who"><b>${esc(ruleName(r.rule))}</b>
       <p class="muted small">Скаржник ${r.n} · ${esc(RELATION[r.relation] ?? '')} · ${esc(fmtTime(r.created_at))}</p>
       ${r.text ? `<blockquote class="md-quote">${esc(r.text)}</blockquote>` : ''}
-      <p class="muted small">Минулі скарги: ${TRUST[r.trust] ?? TRUST.few}</p></div>${acts ? `<div class="me-acts">${acts}</div>` : ''}</li>`;
+      <p class="muted small">Минулі скарги: ${TRUST[r.trust] ?? TRUST.few}</p></div>${acts ? `<div class="me-acts">${acts}</div>` : ''}${clearing === r.n
+    ? askHtml('Підтвердження зняття позначки', ['Позначку «Неправда» буде знято, повернути її не можна.']) : ''}</li>`;
   }
 
   // What the reporters saw, once for every different picture.
@@ -332,6 +334,7 @@ function openCase(view, ctx) {
       else {
         refit();
         confirming = '';
+        clearing = 0;
       }
       draw(first);
       return true;
@@ -413,20 +416,32 @@ function openCase(view, ctx) {
     view.querySelector('[data-mod-do]')?.focus();
   }
 
-  async function clearMark(button) {
-    const n = Number(button.dataset.modClear);
-    button.disabled = true;
+  const reportRow = (n) => view.querySelector(`[data-friends-row="${n}"]`);
+  // Puts the question away; the focus goes back to the button that asked.
+  function keepMark() {
+    const n = clearing;
+    clearing = 0;
+    draw();
+    view.querySelector(`[data-mod-clear="${n}"]`)?.focus();
+  }
+
+  async function clearMark() {
+    const n = clearing;
+    busy = true;
+    reportRow(n).querySelectorAll('button').forEach((el) => { el.disabled = true; });
     fail('');
     try {
       await api(`cases/${encodeURIComponent(code)}/reports/${n}/clear`, 'POST', {}, 'Не вдалося підтвердити зняття позначки.');
       if (!live()) return;
       say('Позначку знято');
-      await load({ quiet: true });
+      if (await load({ quiet: true })) reportRow(n)?.focus();
     } catch (error) {
       if (!live() || error.message === 'gone') return;
       if (error.message === 'staff_confirm') return gate();
       fail('Не вдалося зняти позначку. Спробуйте ще раз.');
-      button.disabled = false;
+      keepMark();
+    } finally {
+      busy = false;
     }
   }
 
@@ -436,7 +451,18 @@ function openCase(view, ctx) {
     if (button.dataset.friendsRetry) return void load();
     // The second click of a double click may land on what has just taken the place of the first target.
     if (event.detail > 1) return;
-    if (button.dataset.modClear) return void clearMark(button);
+    if (button.dataset.modClear) {
+      clearing = Number(button.dataset.modClear);
+      draw();
+      play(view.querySelector('[data-mod-confirm]'), appear, 200);
+      return view.querySelector('[data-mod-yes]').focus();
+    }
+    // A decided case has no other question.
+    if (clearing) {
+      if ('modYes' in button.dataset) void clearMark();
+      else if ('modNo' in button.dataset) keepMark();
+      return;
+    }
     if (button.dataset.false) {
       const n = Number(button.dataset.false);
       if (!form.marks.delete(n)) form.marks.add(n);
@@ -492,6 +518,7 @@ function openCase(view, ctx) {
   });
   view.addEventListener('submit', (event) => event.preventDefault());
   view.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && clearing && !busy) return keepMark();
     if (event.key === 'Escape' && confirming && !busy) {
       const action = confirming;
       confirming = '';
@@ -502,5 +529,5 @@ function openCase(view, ctx) {
 
   void load();
   // A background refresh never takes a question away and leaves a busy form alone.
-  return { refresh: () => (busy || confirming || !data ? undefined : load({ quiet: true })) };
+  return { refresh: () => (busy || confirming || clearing || !data ? undefined : load({ quiet: true })) };
 }

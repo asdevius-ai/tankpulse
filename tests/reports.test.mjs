@@ -33,7 +33,6 @@ test('a report opens one case per person, with the relation and the snapshots ma
   const c = caseOf(w, target);
   assert.deepEqual([c.level, c.version, c.decided_at], ['moderator', 7, null]);
   assert.equal(w.t.db.prepare('SELECT count(*) n FROM moderation_cases').get().n, 1);
-  assert.equal(await hits(w, 'report:site'), 6);
   assert.equal(await hits(w, 'report:strangers'), 3); // outgoing, blocked and none
 });
 
@@ -154,24 +153,23 @@ test('after the own limit, with reports switched off and with the strangers used
   assert.equal(await hits(w, 'report:strangers'), 100);
 });
 
-const counted = async (w) => [await hits(w, 'report:site'), await hits(w, 'report:strangers'), await hits(w, 'report:young')];
+const counted = async (w) => [await hits(w, 'report:strangers'), await hits(w, 'report:young')];
 
-test('every attempt that is not refused counts, whether or not it adds a report', async (ctx) => {
+test('every attempt about a stranger that is not refused counts, whether or not it adds a report', async (ctx) => {
   const w = await world(ctx);
   const a = await person(w, 'A');
   const b = await person(w, 'B');
   answered(await report(w, a, b), 202);
   for (const about of [{ publicId: crypto.randomUUID() }, b, a]) answered(await report(w, a, about), 202);
-  assert.deepEqual(await counted(w), [4, 4, 0]);
+  assert.deepEqual(await counted(w), [4, 0]);
   assert.equal(await hits(w, 'report:user', a.userId), 4);
   answered(await report(w, a, b), 202);
   answered(await report(w, a, b), 429, { error: 'rate_limited' });
-  assert.deepEqual(await counted(w), [5, 5, 0]);
+  assert.deepEqual(await counted(w), [5, 0]);
 });
 
-// What the site has taken before, one short of each limit unless said otherwise.
-async function used(w, site, strangers = 0, young = 0) {
-  await fill(w, 'report:site', 'all', site);
+// What the site has taken before from strangers, and of that from young profiles.
+async function used(w, strangers, young = 0) {
   await fill(w, 'report:strangers', 'all', strangers);
   await fill(w, 'report:young', 'all', young);
 }
@@ -182,59 +180,69 @@ function friends(w, a, b, age) {
     .run(now() - age, a.userId, b.userId);
 }
 
-test('the last forty of the site are for friends of more than three days', async (ctx) => {
+const full = { error: 'reports_full' };
+
+test('the counters of the site neither stop nor count a report about somebody close', async (ctx) => {
   const w = await world(ctx);
-  const [me, old, fresh, asking, stranger] = await Promise.all(['Me', 'Old', 'Fresh', 'Asking', 'Stranger'].map((n) => person(w, n)));
-  friends(w, me, old, 3 * DAY + 1);
-  friends(w, me, fresh, 3 * DAY - 60);
+  const [me, old, recent, asking, asked, stranger] = await Promise.all(
+    ['Me', 'Old', 'Recent', 'Asking', 'Asked', 'Stranger'].map((n) => person(w, n, { age: DAY })));
+  friends(w, me, old, 10 * DAY);
+  friends(w, me, recent, 60);
   friendship(w, asking, me, 'pending');
-  await used(w, 159);
-  answered(await report(w, me, stranger), 202); // the hundred and sixtieth
-  await login(w, me);
-  for (const about of [asking, fresh, { publicId: crypto.randomUUID() }, stranger]) {
-    answered(await report(w, me, about), 429, { error: 'reports_full' });
-  }
-  assert.equal(await hits(w, 'report:site'), 160);
+  friendship(w, me, asked, 'pending'); // the own request does not make a person close
+  await used(w, 100, 40);
+  for (const about of [{ publicId: crypto.randomUUID() }, stranger, asked]) answered(await report(w, me, about), 429, full);
   await fill(w, 'report:user', me.userId, 0);
-  answered(await report(w, me, old), 202);
-  assert.equal(await hits(w, 'report:site'), 161);
-  await used(w, 200);
-  answered(await report(w, me, old), 429, { error: 'reports_full' });
+  for (const about of [old, recent, asking]) {
+    answered(await report(w, me, about), 202, OK);
+    assert.equal(reportsOf(w, about).length, 1);
+  }
+  answered(await report(w, me, old), 202, OK); // a repeat is answered like the first
+  assert.equal(reportsOf(w, old).length, 1);
+  assert.deepEqual(await counted(w), [100, 40]);
+  answered(await report(w, me, old), 202, OK);
+  answered(await report(w, me, old), 429, { error: 'rate_limited' }); // five a day hold for everybody
 });
 
-test('new profiles use forty of the site at most, whoever they are to the person', async (ctx) => {
+test('accounts that report each other use up nothing of the site', async (ctx) => {
+  const w = await world(ctx);
+  const bad = [];
+  for (let i = 0; i < 40; i++) bad.push(await person(w, 'Bad' + i, { age: i < 20 ? 0 : 4 * DAY }));
+  for (let i = 0; i < 40; i += 2) (i % 4 ? friends(w, bad[i], bad[i + 1], 60) : friendship(w, bad[i], bad[i + 1], 'pending'));
+  for (let i = 0; i < 40; i++) {
+    for (let k = 0; k < 5; k++) await report(w, bad[i], bad[i % 2 ? i - 1 : i + 1]);
+  }
+  // Only the ten that report somebody they have asked themselves count, half of them young.
+  assert.deepEqual(await counted(w), [50, 25]);
+  const [reporter, stranger] = [await person(w, 'Reporter', { age: DAY }), await person(w, 'Stranger')];
+  answered(await report(w, reporter, stranger), 202, OK);
+});
+
+test('new profiles that use up their forty do not stop another from reporting the sender of a request', async (ctx) => {
+  const w = await world(ctx);
+  for (let i = 0; i < 8; i++) {
+    const young = await person(w, 'Young' + i, { age: 0 });
+    for (let k = 0; k < 5; k++) answered(await report(w, young, { publicId: crypto.randomUUID() }), 202);
+  }
+  const [newcomer, pest] = [await person(w, 'Newcomer', { age: DAY }), await person(w, 'Pest')];
+  friendship(w, pest, newcomer, 'pending');
+  answered(await report(w, newcomer, { publicId: crypto.randomUUID() }), 429, full);
+  answered(await report(w, newcomer, pest, { rule: 3 }), 202, OK);
+  assert.deepEqual(await counted(w), [40, 40]);
+});
+
+test('new profiles use forty of the site at most about strangers', async (ctx) => {
   const w = await world(ctx);
   const young = await person(w, 'Young', { age: 3 * DAY - 60 });
-  const [friend, asking, stranger, old] = await Promise.all(['Friend', 'Asking', 'Stranger', 'Old'].map((n) => person(w, n)));
-  friends(w, young, friend, 10 * DAY);
-  friendship(w, asking, young, 'pending');
-  await used(w, 159, 99, 39);
-  answered(await report(w, young, stranger), 202); // one short of all three: all three rise
-  assert.deepEqual(await counted(w), [160, 100, 40]);
-  await used(w, 100, 0, 40);
-  for (const about of [friend, asking, stranger]) answered(await report(w, young, about), 429, { error: 'reports_full' });
-  assert.deepEqual(await counted(w), [100, 0, 40]);
+  const [stranger, other, old] = await Promise.all(['Stranger', 'Other', 'Old'].map((n) => person(w, n)));
+  await used(w, 99, 39);
+  answered(await report(w, young, stranger), 202); // one short of both: both rise
+  assert.deepEqual(await counted(w), [100, 40]);
+  await used(w, 60, 40);
+  answered(await report(w, young, other), 429, full);
+  assert.deepEqual(await counted(w), [60, 40]);
   // Others are not stopped by them.
   answered(await report(w, old, stranger), 202);
-});
-
-test('forty new profiles that send each other requests leave the site to everybody else', async (ctx) => {
-  const w = await world(ctx);
-  const young = [];
-  for (let i = 0; i < 12; i++) young.push(await person(w, 'New' + i, { age: 0 }));
-  let accepted = 0;
-  for (const [i, who] of young.entries()) {
-    for (let k = 1; k <= 5; k++) {
-      const about = young[(i + k) % young.length];
-      friendship(w, about, who, 'pending');
-      if ((await report(w, who, about)).status === 202) accepted++;
-    }
-  }
-  assert.equal(accepted, 40);
-  const [a, b, c] = await Promise.all(['A', 'B', 'C'].map((n) => person(w, n)));
-  friends(w, a, b, 10 * DAY);
-  answered(await report(w, a, b), 202);
-  answered(await report(w, a, c), 202);
 });
 
 test('with the strangers used up a repeat about somebody close is answered like the first report', async (ctx) => {

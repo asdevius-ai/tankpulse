@@ -27,10 +27,9 @@ export const LIMITS = {
   'social:user': [60, 900],
   'staff:user': [300, 900],
   'staff_write:user': [100, 3600],
-  // Phase 11. Every attempt of a report counts, also one about an unknown profile. The three of the site
-  // count the attempts that were not refused: all, those about strangers, and those from young profiles.
+  // Phase 11. Every attempt of a report counts, also one about an unknown profile. The two of the site
+  // count the attempts about strangers that were not refused: all, and those from young profiles.
   'report:user': [5, DAY],
-  'report:site': [200, DAY],
   'report:strangers': [100, DAY],
   'report:young': [40, DAY],
   'appeal:user': [10, DAY],

@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my3t23py';
-import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my3t23py';
+import { CONFIG } from './config.js?v=my3u5p0i';
+import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my3u5p0i';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -133,6 +133,16 @@ export async function deriveKey(email, password) {
 
 const counted = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 
+// What the team has typed and chosen waits here while they confirm with Google (moderation-decision.js).
+export const MOD_DRAFT = 'tankpulse-mod-draft';
+// It stays in the tab only for `user`, who has a role: without one it is removed.
+function dropModDraft(user) {
+  try {
+    if (user && JSON.parse(sessionStorage.getItem(MOD_DRAFT))?.user === user) return;
+    sessionStorage.removeItem(MOD_DRAFT);
+  } catch { /* a blocked storage holds nothing */ }
+}
+
 function forgetCounts() {
   unread = 0;
   waiting = 0;
@@ -209,6 +219,7 @@ export function refreshSocialSummary({ afterMutation = false } = {}) {
   // Who asked for a reading that a newer one has overtaken gets the newer answer.
   const request = (afterMutation ? read().catch(read) : read()).then((summary) => {
     if (socialRequest !== request) return socialRequest ?? null;
+    if (!('cases' in summary)) dropModDraft(); // the server names them only for a role
     takeCounts(summary);
     return summary;
   }).catch((error) => {
@@ -346,6 +357,7 @@ async function refreshState({ keep = false } = {}) {
   try {
     token = (await call('/api/auth/session')).csrf;
   } catch (error) {
+    if (error.message === 'login_required') dropModDraft();
     // A refused check says nothing about the session. Otherwise (signed out, unreachable) show the signed-out state.
     if (signedIn && (error.message === 'rate_limited' || (keep && error.message === 'unavailable'))) return;
   }
@@ -357,7 +369,10 @@ async function refreshState({ keep = false } = {}) {
 // the page of the previous account is no longer shown: its forms must not act for the new one.
 export function adoptSession(token) {
   const other = token !== csrf;
-  if (signedIn && token === null) dropInvite();
+  if (signedIn && token === null) {
+    dropInvite();
+    dropModDraft();
+  }
   csrf = token;
   signedIn = token !== null;
   const link = document.getElementById('auth-link');
@@ -739,6 +754,8 @@ export async function viewAccount(app, section, freshToken = null) {
     return;
   }
   if (!app.isConnected) return;
+  // Somebody else may have signed in here, or the role may be gone.
+  dropModDraft(me.staff && me.user.public_id);
   const hasEmail = me.identities.some((i) => i.provider === 'email');
   const hasPassword = hasEmail;
   const GLYPH = { email: icon('mail'), wg: icon('tank'), google: '<b class="g-letter">G</b>' };

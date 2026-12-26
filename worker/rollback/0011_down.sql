@@ -3,6 +3,7 @@
 -- decisions and the log are lost, so export the database before that. Suspended people stay suspended,
 -- and nothing of the older Worker lifts that: end the suspensions first if they should not stay.
 DROP INDEX staff_search;
+DROP TRIGGER case_renamed;
 DROP TRIGGER staff_status;
 DROP TRIGGER staff_identity_insert;
 DROP TRIGGER staff_identity_delete;

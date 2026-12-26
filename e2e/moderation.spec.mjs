@@ -173,6 +173,51 @@ test('Google is asked first, and what was typed survives the way back', async ({
   expect(sanctions(app, target).map((s) => s.kind)).toEqual(['name', 'warning']);
 });
 
+test('what the team typed leaves the tab with the sign-out, the role or the account', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  const target = await person(app, seed, 'Birch');
+  await report(open, await person(app, seed, SECRETS[0]), target, 1);
+  const draft = (page) => page.evaluate(() => sessionStorage.getItem('tankpulse-mod-draft'));
+  // A decision that waits for Google: the note is in the tab.
+  const waiting = async (who) => {
+    const { page } = await openCase(open, who, app, target);
+    await decision(page).getByLabel('Нотатка').fill('лише для команди');
+    confirm(app, who, at() - 3600);
+    await act(page, 'Відхилити скарги').click();
+    await yes(page).click();
+    await expect(page.locator('[data-mod-gate]')).toBeVisible();
+    expect(await draft(page)).toContain('лише для команди');
+    return page;
+  };
+
+  // It stays while the same person with the role reads other pages.
+  let page = await waiting(mod);
+  await page.goto('/#/me/security');
+  await expect(page.getByRole('button', { name: 'Вийти', exact: true })).toBeVisible();
+  expect(await draft(page)).toContain('лише для команди');
+  await page.getByRole('button', { name: 'Вийти', exact: true }).click();
+  await expect(page).toHaveURL(/#\/auth\/login/);
+  expect(await draft(page)).toBeNull();
+
+  page = await waiting(admin);
+  await page.evaluate(() => sessionStorage.setItem('tankpulse-mod-draft', JSON.stringify({ user: 'somebody-else', note: 'чуже' })));
+  await page.goto('/#/me/security');
+  await expect(page.getByRole('button', { name: 'Вийти', exact: true })).toBeVisible();
+  expect(await draft(page)).toBeNull();
+
+  // Also when the next one has a role and opens the panel itself.
+  await page.evaluate(() => sessionStorage.setItem('tankpulse-mod-draft', JSON.stringify({ user: 'somebody-else', code: 'people', note: 'чуже' })));
+  await page.goto('/#/me/moderation/people');
+  await expect(panel(page).locator('#mod-find')).toBeVisible();
+  expect(await draft(page)).toBeNull();
+
+  const other = appoint(app, await person(app, seed, 'Друга Модераторка'), admin);
+  page = await waiting(other);
+  app.db.prepare('UPDATE staff SET revoked_by = ?, revoked_at = ? WHERE user_id = ?').run(admin.userId, at(), other.userId);
+  await page.goto('/#/me/friends');
+  await expect.poll(() => draft(page)).toBeNull();
+});
+
 test('a session without any confirmation shows the gate at once', async ({ app, seed, open }) => {
   const { mod } = await team(app, seed, { confirmed: false });
   const { page } = await visit(open, mod, '/#/me/moderation');
@@ -419,8 +464,24 @@ test('the administrator dismisses with a mark, sees the decided case and takes t
   await decided.getByRole('link', { name: /Birch/ }).click();
   await expect(panel(page)).toContainText('Скарги відхилено');
   await expect(panel(page).locator('form')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Зняти позначку' }).click();
+  // Nothing is taken back without a yes; «Назад» and Escape leave the mark and return to the button.
+  const clear = page.getByRole('button', { name: 'Зняти позначку' });
+  const question = panel(page).locator('[data-mod-confirm]');
+  await clear.click();
+  await expect(question).toContainText('Позначку «Неправда» буде знято, повернути її не можна.');
+  await expect(yes(page)).toHaveCount(0);
+  await expect(question.getByRole('button', { name: 'Підтвердити' })).toBeFocused();
+  await question.getByRole('button', { name: 'Назад' }).click();
+  await expect(clear).toBeFocused();
+  await clear.click();
+  await page.keyboard.press('Escape');
+  await expect(question).toHaveCount(0);
+  await expect(clear).toBeFocused();
+  expect(count(app, 'SELECT count(*) n FROM reports WHERE false_at IS NOT NULL')).toBe(1);
+  await clear.click();
+  await question.getByRole('button', { name: 'Підтвердити' }).click();
   await expect(feedback(page)).toHaveText('Позначку знято');
+  await expect(panel(page).locator('[data-friends-row="1"]')).toBeFocused();
   expect(count(app, 'SELECT count(*) n FROM reports WHERE false_at IS NOT NULL')).toBe(0);
 });
 
@@ -746,7 +807,7 @@ test('people: found by POST, punished by the table, the name removed and still o
   await yes(page).click();
   await expect(feedback(page)).toHaveText('Покарання записано');
   expect(posts.find((p) => p.url.endsWith('/sanctions')).body).toEqual({
-    rule: 1, measures: [{ kind: 'warning', days: 0 }, { kind: 'name', days: 0 }], seen: null, replace: false,
+    rule: 1, measures: [{ kind: 'warning', days: 0 }, { kind: 'name', days: 0 }], seen: null, replace: [],
   });
   // The name is gone, so the card was read again by the id.
   await expect(card.locator('h2')).toHaveText('Профіль без імені');
@@ -784,7 +845,7 @@ test('people: an active punishment is replaced only after an explicit yes; a los
   expect(posts.filter((p) => p.url.endsWith('/sanctions'))).toEqual([]);
   await decision(page).getByRole('button', { name: 'Так, замінити' }).click();
   await expect(feedback(page)).toHaveText('Покарання записано');
-  expect(posts.find((p) => p.url.endsWith('/sanctions')).body.replace).toBe(true);
+  expect(posts.find((p) => p.url.endsWith('/sanctions')).body.replace).toEqual([expect.stringMatching(/^[0-9a-f]{10}$/)]);
   expect(count(app, "SELECT count(*) n FROM sanctions WHERE closed_at IS NULL AND kind = 'suspension'")).toBe(1);
 
   // Written, but the answer never arrives.

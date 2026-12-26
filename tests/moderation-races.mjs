@@ -61,6 +61,23 @@ try {
     assert.equal((await first("SELECT count(*) n FROM moderation_log WHERE action = 'case_decided' AND subject_id = ?", `p${i}`)).n, 1);
   }
 
+  // --- a new name against a decision made on the page that showed the old one
+  for (let i = 500; i < 530; i++) {
+    const c = await open(`p${i}`);
+    const [done] = await Promise.all([
+      soon(5, () => s.decide(DB, { me: i % 2 ? 'p1' : 'p2', id: c.id, version: c.version, outcome: 'actioned', sanctions: [['warning', 4, 0]], at: now() })
+        .then((r) => r[0].meta.changes > 0, (e) => String(e.message))),
+      // Later than the decision as often as before it.
+      soon(i < 515 ? 5 : 60, () => query("UPDATE user_profiles SET display_name = 'Clean ' || user_id WHERE user_id = ?", `p${i}`).run())]);
+    const after = await caseOf(`p${i}`);
+    const punished = (await first('SELECT count(*) n FROM sanctions WHERE user_id = ?', `p${i}`)).n;
+    assert.equal(punished, done === true ? 1 : 0, String(done));
+    assert.equal(after.decided_at === null, done !== true);
+    // Either the decision came first and the case stayed as it left it, or the new name made it stale.
+    assert.equal(after.version, c.version + 1);
+    note(done === true ? 'decision before the new name' : 'new name before the decision');
+  }
+
   // --- nine people report one person at once, and a tenth ten times
   for (let i = 0; i < 15; i++) {
     const to = `p${410 + i}`;
@@ -264,10 +281,10 @@ try {
       note(asked.status === 200 ? 'route: appeal before the lift' : 'route: lift before the appeal');
     } else {
       const [replaced, lifted] = await Promise.all([
-        soon(10, () => request(admins[1], 'POST', `/api/staff/people/${who.publicId}/sanctions`, { rule: 4, measures: [{ kind: 'social', days: 20 }], seen: code, replace: true })),
-        soon(10, lift)]);
-      // Both may succeed: the replacement then finds nothing to replace and adds beside a lifted one.
-      assert.ok([200, 409].includes(replaced.status) && [200, 404].includes(lifted.status), JSON.stringify([replaced, lifted]));
+        soon(10, () => request(admins[1], 'POST', `/api/staff/people/${who.publicId}/sanctions`, { rule: 4, measures: [{ kind: 'social', days: 20 }], seen: code, replace: [code] })),
+        soon(i < 15 ? 10 : 80, lift)]);
+      // One of the two: what has been lifted is not replaced, and what has been replaced is not lifted.
+      assert.ok(['200,404', '409,200'].includes(`${replaced.status},${lifted.status}`), JSON.stringify([replaced, lifted]));
       const rows = await all('SELECT id, outcome, closed_at FROM sanctions WHERE user_id = ? ORDER BY id', who.userId);
       assert.equal(rows.find((r) => r.id === id).outcome, lifted.status === 200 ? 'lifted' : 'replaced');
       assert.equal(rows.filter((r) => r.closed_at === null).length, replaced.status === 200 ? 1 : 0);

@@ -1,9 +1,9 @@
 // «Журнал» of the panel (Phase 11.4): every action the triggers of migration 0011 and the server write,
 // in words. An administrator reads all but what is about themself, a moderator only the own actions.
-import { KIND, daysWord, note, personName } from './moderation-decision.js?v=my3t23py';
-import { stepWord } from './moderation-terms.js?v=my3t23py';
-import { failure, loading } from './friends.js?v=my3t23py';
-import { appear, emptyHtml, esc, fmtClock, fmtDate, play } from './ui.js?v=my3t23py';
+import { KIND, daysWord, note, personName } from './moderation-decision.js?v=my3u5p0i';
+import { stepWord } from './moderation-terms.js?v=my3u5p0i';
+import { failure, loading } from './friends.js?v=my3u5p0i';
+import { appear, emptyHtml, esc, fmtClock, fmtDate, play } from './ui.js?v=my3u5p0i';
 
 export const logSection = { key: 'log', title: 'Журнал', admin: false, paths: ['log'], open };
 

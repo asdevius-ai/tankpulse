@@ -57,7 +57,9 @@ test('the queue and a case name their fields and never the reporter', async (ctx
   w.t.db.prepare("UPDATE user_profiles SET display_name = 'Renamed' WHERE user_id = ?").run(target.userId);
   assert.equal((await view(w, w.mod, c.code)).json.person.name_changed, true);
 
-  answered(await decide(w, w.mod, c, { outcome: 'dismissed', note: 'n', false_reports: [2] }), 200, OK);
+  // The page from before the new name decides nothing.
+  answered(await decide(w, w.mod, c, { outcome: 'dismissed' }), 409, { error: 'stale_case' });
+  answered(await decide(w, w.mod, caseOf(w, target), { outcome: 'dismissed', note: 'n', false_reports: [2] }), 200, OK);
   const all = [list, seen, await view(w, w.admin, c.code), await call(w, w.admin, 'GET', '/api/staff/cases?state=decided'),
     await call(w, w.mod, 'GET', '/api/staff/cases'), await call(w, w.admin, 'GET', '/api/staff/cases')];
   for (const res of all) {
@@ -69,6 +71,31 @@ test('the queue and a case name their fields and never the reporter', async (ctx
   const done = all[2].json;
   assert.deepEqual([done.state, done.outcome, done.decided_by, done.note, done.reports[1].false], ['decided', 'dismissed', 'Moderator', 'n', true]);
   assert.equal(all[3].json.items[0].decided_by, 'Moderator');
+});
+
+test('a new name or description makes an open case stale, a save that changes neither does not', async (ctx) => {
+  const w = await world(ctx);
+  const target = await person(w, 'BadName');
+  const c = await opened(w, target);
+  const patch = async (body) => answered(await call(w, target, 'PATCH', '/api/me/profile', body), 200);
+  const version = () => caseOf(w, target).version;
+  const before = version();
+  await patch({ display_name: 'BadName', bio: '' });
+  await patch({ avatar: { kind: 'builtin', id: 2 } });
+  assert.equal(version(), before);
+  await patch({ display_name: 'CleanName' });
+  assert.equal(version(), before + 1);
+  await patch({ bio: 'words' });
+  assert.equal(version(), before + 2);
+  answered(await decide(w, w.mod, { ...c, version: before }, { outcome: 'actioned', rule: 4, measures: [{ kind: 'name', days: 0 }] }), 409, { error: 'stale_case' });
+  assert.equal(sanctionsOf(w, target).length, 0);
+  assert.equal((await view(w, w.mod, c.code)).json.person.name, 'CleanName');
+
+  // The decision that takes the name away closes the case first, and a later name leaves it alone.
+  answered(await decide(w, w.mod, caseOf(w, target), { outcome: 'actioned', rule: 4, measures: [{ kind: 'name', days: 0 }] }), 200, OK);
+  const decided = version();
+  await patch({ display_name: 'Third' });
+  assert.equal(version(), decided);
 });
 
 test('looking at a case is logged once an hour for the same person', async (ctx) => {

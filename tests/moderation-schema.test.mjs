@@ -889,6 +889,48 @@ test('a row of an offence the administrator has decided again takes no appeal', 
   });
 });
 
+test('a new name or description makes the open case of the person stale, and nothing else does', () => {
+  const raw = world();
+  const save = (set, ...a) => run(raw, `UPDATE user_profiles SET ${set} WHERE user_id = 'x'`, ...a);
+  const version = () => caseOf(raw, 'x').version;
+  run(raw, "INSERT INTO user_profiles(user_id,display_name,created_at,updated_at) VALUES ('x','Before',1,1) ON CONFLICT(user_id) DO UPDATE SET display_name='Before'");
+  sandbox(raw, () => {
+    open(raw, 'x');
+    open(raw, 'y');
+    const [before, other] = [version(), caseOf(raw, 'y').version];
+    save("display_name = display_name, bio = bio, updated_at = 2");
+    save("avatar_kind = 'builtin', avatar_id = 1");
+    assert.equal(version(), before);
+    save("display_name = 'After'");
+    assert.equal(version(), before + 1);
+    save("bio = 'words'");
+    assert.equal(version(), before + 2);
+    save('display_name = NULL');
+    assert.equal(version(), before + 3);
+    assert.equal(caseOf(raw, 'y').version, other);
+  });
+  // A decided case stays as it is, and whoever has one can still be renamed.
+  sandbox(raw, () => {
+    open(raw, 'x');
+    const done = decide(raw, 'x', 'mod');
+    save("display_name = 'After', bio = 'words'");
+    assert.equal(version(), done.version);
+    assert.equal(one(raw, "SELECT display_name n FROM user_profiles WHERE user_id = 'x'").n, 'After');
+  });
+  // A name that a sanction holds does not change, and neither does the case.
+  sandbox(raw, () => {
+    punish(raw, { kind: 'name', seconds: DAY });
+    open(raw, 'x');
+    const before = version();
+    save("display_name = 'Again'");
+    assert.equal(version(), before);
+    // Taking the description away from beside the case changes what a decision would be about.
+    save("bio = 'words'");
+    punish(raw, { kind: 'bio', once: true });
+    assert.equal(version(), before + 2);
+  });
+});
+
 test('no table takes an id of zero or less, which would block it', () => {
   const raw = world();
   const at = now();

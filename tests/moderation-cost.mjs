@@ -221,8 +221,9 @@ try {
   };
   const signed = await route('sign-in of a suspended person', 403, () => request({ ip: '203.0.113.60' }, 'POST', '/api/auth/login', { email: 'held@example.test', key }));
   const pass = { ip: '203.0.113.60', cookie: signed.cookies.find((c) => c.includes('suspended=') && !c.includes('Max-Age=0')).split(';')[0] };
-  pass.csrf = (await route('GET /api/suspended', 200, () => request(pass, 'GET', '/api/suspended'))).json.csrf;
-  await route('appeal with the pass', 200, () => request(pass, 'POST', '/api/suspended/appeal', { text: 'why' }));
+  const shown = (await route('GET /api/suspended', 200, () => request(pass, 'GET', '/api/suspended'))).json;
+  pass.csrf = shown.csrf;
+  await route('appeal with the pass', 200, () => request(pass, 'POST', '/api/suspended/appeal', { code: shown.sanction.code, text: 'why' }));
   const listed = await route('appeals, 26 of 50', 200, () => request(admin, 'GET', '/api/staff/appeals'));
   assert.equal(listed.json.items.length, 25);
   await route('answer an appeal', 200, () => request(admin, 'POST', `/api/staff/appeals/${listed.json.items[0].code}/decision`, { outcome: 'lifted' }));
@@ -231,7 +232,7 @@ try {
   await route('search: friend code', 200, () => request(admin, 'POST', '/api/staff/people/search', { q: friendCode }));
   const newest = async () => (await raw.prepare("SELECT code FROM sanctions WHERE user_id = ? AND outcome IS NOT 'replaced' ORDER BY id DESC LIMIT 1").bind(held).first())?.code ?? null;
   await route('punish', 200, async () => request(admin, 'POST', '/api/staff/people/p100/sanctions'.replace('p100', target.publicId), { rule: 1, measures: [{ kind: 'social', days: 7 }], seen: await newest() }));
-  await route('replace', 200, async () => request(admin, 'POST', `/api/staff/people/${target.publicId}/sanctions`, { rule: 1, measures: [{ kind: 'social', days: 30 }], seen: await newest(), replace: true }));
+  await route('replace', 200, async () => request(admin, 'POST', `/api/staff/people/${target.publicId}/sanctions`, { rule: 1, measures: [{ kind: 'social', days: 30 }], seen: await newest(), replace: [await newest()] }));
   const open = (await raw.prepare("SELECT code FROM sanctions WHERE user_id = ? AND kind = 'social' AND closed_at IS NULL").bind(held).first()).code;
   await route('lift', 200, () => request(admin, 'POST', `/api/staff/sanctions/${open}/lift`, {}));
   await route('log of an administrator, first page', 200, () => request(admin, 'GET', '/api/staff/log'));

@@ -25,7 +25,8 @@ CREATE TABLE staff (
 CREATE UNIQUE INDEX staff_live ON staff(user_id) WHERE revoked_at IS NULL;
 
 -- --- cases and reports -------------------------------------------------------------------------
--- One open case per person. `version` grows with every report, so nobody decides on a stale page.
+-- One open case per person. `version` grows with every report and with a new name or description, so
+-- nobody decides on a stale page.
 CREATE TABLE moderation_cases (
   id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
   -- What staff see. The row number would show how many cases are hidden from them.
@@ -331,6 +332,12 @@ CREATE TRIGGER report_insert BEFORE INSERT ON reports BEGIN
 END;
 CREATE TRIGGER report_added AFTER INSERT ON reports BEGIN
   UPDATE moderation_cases SET version = version + 1 WHERE id = NEW.case_id;
+END;
+-- A decision is about the name and the description that were on the page. A save that changes neither
+-- leaves the case as it is.
+CREATE TRIGGER case_renamed AFTER UPDATE OF display_name, bio ON user_profiles
+WHEN NEW.display_name IS NOT OLD.display_name OR NEW.bio IS NOT OLD.bio BEGIN
+  UPDATE moderation_cases SET version = version + 1 WHERE user_id = NEW.user_id AND decided_at IS NULL;
 END;
 -- Only the texts may go, and only to NULL, after the decision or after a year without one. Only the batch that dismisses the case may call a report false, and
 -- only an administrator may take that back.

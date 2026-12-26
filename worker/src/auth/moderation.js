@@ -23,20 +23,19 @@ async function json(req, keys, max) {
 
 // --- reports ---------------------------------------------------------------------------------
 
-// Every statement of the batch takes the same nine parameters: ?1 users.id of the reporter, ?2 public id
-// of the person, ?3 now, ?4 rule, ?5 text, ?6 ?7 ?8 the counters of the site (all, strangers, young
-// profiles), ?9 the start of their day.
+// Every statement of the batch takes the same eight parameters: ?1 users.id of the reporter, ?2 public id
+// of the person, ?3 now, ?4 rule, ?5 text, ?6 ?7 the counters of the site (all
+// strangers, those of young profiles), ?8 the start of their day.
 const FRIENDSHIP = 'friendships WHERE user_lo = min(?1, p.id) AND user_hi = max(?1, p.id)';
-const tie = (condition) => `EXISTS (SELECT 1 FROM person p WHERE EXISTS (SELECT 1 FROM ${FRIENDSHIP} AND ${condition}))`;
 // A friend, or somebody whose request the reporter has received. Everybody else is a stranger, also an
-// unknown or suspended profile. A friend of more than 3 days, counted from the acceptance.
-const CLOSE = tie(`(status = 'accepted' OR requested_by = p.id)`);
-const OLD_FRIEND = tie(`status = 'accepted' AND accepted_at < ?3 - ${NEW_REPORTER}`);
+// unknown or suspended profile. Only reports about strangers count for the site: many accounts that
+// report each other must not use up what somebody else needs. The limit per person holds for all.
+const CLOSE = `EXISTS (SELECT 1 FROM person p WHERE EXISTS (SELECT 1 FROM ${FRIENDSHIP}
+  AND (status = 'accepted' OR requested_by = p.id)))`;
 const YOUNG = `(SELECT created_at FROM users WHERE id = ?1) > ?3 - ${NEW_REPORTER}`;
-const used = (bucket) => `coalesce((SELECT hits FROM auth_limits WHERE bucket = ?${bucket} AND window_start >= ?9), 0)`;
-const cap = (name) => ({ site: [6, 200], strangers: [7, 100], young: [8, 40] })[name];
-const reached = (name, kept = 0) => `${used(cap(name)[0])} >= ${cap(name)[1] - kept}`;
-const FRIENDS_ONLY = 40; // the last of the site, for those who have been friends for longer
+const used = (bucket) => `coalesce((SELECT hits FROM auth_limits WHERE bucket = ?${bucket} AND window_start >= ?8), 0)`;
+const STRANGERS = 100;
+const YOUNG_ONES = 40;
 
 // `person`: who can be reported at all. `fresh`: and has no report of this reporter in the open case or
 // within a day. Whether the site is full never depends on `fresh`: a repeat is answered like a new report.
@@ -50,10 +49,8 @@ const CONTEXT = `WITH person AS (
       AND NOT EXISTS (SELECT 1 FROM reports r CROSS JOIN moderation_cases c ON c.id = r.case_id
         WHERE r.reporter_id = ?1 AND r.created_at > ?3 - ${DAY} AND c.user_id = p.id)
   ), verdict AS (
-    SELECT ${reached('site')}
-      OR (${reached('site', FRIENDS_ONLY)} AND NOT ${OLD_FRIEND})
-      OR (coalesce(${YOUNG}, 0) AND ${reached('young')})
-      OR (NOT ${CLOSE} AND ${reached('strangers')}) AS full
+    SELECT NOT ${CLOSE} AND (${used(6)} >= ${STRANGERS}
+      OR (coalesce(${YOUNG}, 0) AND ${used(7)} >= ${YOUNG_ONES})) AS full
   ), accepted AS (
     SELECT id FROM fresh WHERE NOT (SELECT full FROM verdict)
   )`;
@@ -75,14 +72,13 @@ const ADD_REPORT = `INSERT INTO reports(case_id, reporter_id, n, rule, relation,
       WHERE n.user_id = p.id AND EXISTS (SELECT 1 FROM ${FRIENDSHIP} AND status = 'accepted')), ?3
   FROM accepted p JOIN moderation_cases c ON c.user_id = p.id AND c.decided_at IS NULL`;
 
-// Every attempt that is not refused, whether or not it added a report: what the counters say must not
-// depend on who it was about.
+// Every attempt about a stranger that is not refused, whether or not it added a report: what the counters
+// say must not depend on whether the profile exists.
 const COUNT = `INSERT INTO auth_limits(bucket, window_start, hits)
-  SELECT bucket, ?9, 1 FROM (
+  SELECT bucket, ?8, 1 FROM (
     SELECT ?6 AS bucket
-    UNION ALL SELECT ?7 WHERE NOT ${CLOSE}
-    UNION ALL SELECT ?8 WHERE ${YOUNG}
-  ) WHERE NOT (SELECT full FROM verdict)
+    UNION ALL SELECT ?7 WHERE ${YOUNG}
+  ) WHERE NOT ${CLOSE} AND NOT (SELECT full FROM verdict)
   ON CONFLICT(bucket) DO UPDATE SET
     hits = CASE WHEN window_start >= excluded.window_start THEN hits + 1 ELSE 1 END,
     window_start = max(window_start, excluded.window_start)`;
@@ -143,9 +139,9 @@ async function report(req, env, s) {
   // The table costs as many rows as its page, so it stops with the same budget of the day.
   if (board && !(await readsLeft(env, req))) fail('rate_limited', 429);
   const person = board ? await fromBoard(env, s.userId, board, time) : to;
-  const [site, strangers, young] = await Promise.all(['report:site', 'report:strangers', 'report:young']
+  const [strangers, young] = await Promise.all(['report:strangers', 'report:young']
     .map((name) => counter(env, name, 'all')));
-  const args = [s.userId, person, time, rule, text, site.bucket, strangers.bucket, young.bucket, site.start];
+  const args = [s.userId, person, time, rule, text, strangers.bucket, young.bucket, strangers.start];
   let full;
   try {
     full = await file(env, args);
@@ -202,15 +198,15 @@ async function seen(req, env, s, _url, code) {
 }
 
 // The body of an appeal and its filing, shared with the pass of a suspended person (suspended.js).
-export async function readAppeal(req) {
-  const input = await json(req, ['text'], 16384);
+export async function readAppeal(req, more = []) {
+  const input = await json(req, ['text', ...more], 16384);
   const text = words(input.text, APPEAL_TEXT);
   if (!text) fail('bad_request');
-  return text;
+  return { ...input, text };
 }
 
 async function appeal(req, env, s, _url, code) {
-  const text = await readAppeal(req);
+  const { text } = await readAppeal(req);
   if (!CODE.test(code)) fail('not_found', 404);
   return fileAppeal(env, req, s.userId, code, text);
 }

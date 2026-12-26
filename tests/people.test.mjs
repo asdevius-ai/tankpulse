@@ -14,9 +14,13 @@ const mail = async (w, who, email) => w.t.env.DB.batch(userStore(w.t.env).addIde
 // The newest sanction the search would show of the person, as a page that has just been loaded sends it.
 const newest = (w, about) => w.t.db.prepare("SELECT code FROM sanctions WHERE user_id = ? AND outcome IS NOT 'replaced' ORDER BY id DESC LIMIT 1")
   .get(about.userId ?? '')?.code ?? null;
+// What the page names as replaced: the open sanctions of the chosen kinds.
+const openCodes = (w, about, kinds) => sanctionsOf(w, about)
+  .filter((s) => s.closed_at === null && (s.ends_at === null || s.ends_at > now()) && kinds.includes(s.kind)).map((s) => s.code);
 const punish = (w, who, about, rule, measures, replace, seen = newest(w, about)) => call(w, who, 'POST',
   `/api/staff/people/${about.publicId ?? about}/sanctions`,
-  { rule, measures: measures.map(([kind, days]) => ({ kind, days })), seen, ...(replace !== undefined && { replace }) });
+  { rule, measures: measures.map(([kind, days]) => ({ kind, days })), seen,
+    ...(replace !== undefined && { replace: replace === true ? openCodes(w, about, measures.map(([kind]) => kind)) : replace }) });
 const lift = (w, who, code) => call(w, who, 'POST', `/api/staff/sanctions/${code}/lift`, {});
 const answer = (w, who, code, outcome) => call(w, who, 'POST', `/api/staff/appeals/${code}/decision`, { outcome });
 const appeals = (w, who, query = '') => call(w, who, 'GET', '/api/staff/appeals' + query);
@@ -186,7 +190,7 @@ test('an administrator punishes outside the table, and a replacement counts once
   assert.equal(first.offence, warning.offence);
   assert.equal(statusOf(w, target), 'suspended');
   answered(await punish(w, w.admin, target, 4, [['suspension', 30]]), 409, { error: 'sanction_exists' });
-  answered(await punish(w, w.admin, target, 4, [['suspension', 30]], false), 409, { error: 'sanction_exists' });
+  answered(await punish(w, w.admin, target, 4, [['suspension', 30]], []), 409, { error: 'sanction_exists' });
   answered(await punish(w, w.admin, target, 4, [['suspension', 30], ['name', 30]], true), 200, OK);
   assert.equal(statusOf(w, target), 'suspended');
   assert.deepEqual(rows(), [['suspension', 1, 'replaced', null], ['warning', 1, 'done', null], ['suspension', 1, null, null], ['name', 1, null, null]]);
@@ -205,7 +209,9 @@ test('punishing refuses what it must, and writes nothing then', async (ctx) => {
   const one = [{ kind: 'warning', days: 0 }];
   for (const body of [{}, { measures: one }, { rule: 0, measures: one }, { rule: 8, measures: one }, { rule: '1', measures: one },
     { rule: 1, measures: [] }, { rule: 1, measures: [{ kind: 'warning', days: 1 }] }, { rule: 1, measures: [...one, ...one] },
-    { rule: 1, measures: one, replace: 'yes' }, { rule: 1, measures: one, user_id: 'x' }, { rule: 1, measures: [{ kind: 'suspension', days: 3651 }] }]) {
+    { rule: 1, measures: one, replace: 'yes' }, { rule: 1, measures: one, replace: true },
+    { rule: 1, measures: one, replace: null }, { rule: 1, measures: one, replace: '0123456789' }, { rule: 1, measures: one, replace: ['x'] },
+    { rule: 1, measures: one, replace: Array(6).fill('0123456789') }, { rule: 1, measures: one, user_id: 'x' }, { rule: 1, measures: [{ kind: 'suspension', days: 3651 }] }]) {
     answered(await post(body), 400, { error: 'bad_request' });
   }
   for (const about of ['x', w.admin.publicId, '00000000-0000-4000-8000-000000000000']) {
@@ -249,6 +255,53 @@ test('punishing refuses what it must, and writes nothing then', async (ctx) => {
   answered(await punish(w, w.admin, fourth, 1, [['social', 30], ['warning', 0]], true), 409, { error: 'sanction_step' });
   assert.ok(gone());
   assert.equal(sanctionsOf(w, fourth).length, 1);
+});
+
+test('only exactly the sanctions that are open now are replaced', async (ctx) => {
+  const w = await world(ctx);
+  const changed = { error: 'sanction_step' };
+  // Nothing is written, whatever the page still shows.
+  const refused = async (about, measures, replace) => {
+    const before = JSON.stringify(sanctionsOf(w, about));
+    answered(await punish(w, w.admin, about, 4, measures, replace), 409, changed);
+    assert.equal(JSON.stringify(sanctionsOf(w, about)), before);
+  };
+  const social = [['social', 30]];
+
+  const expired = await person(w, 'Expired');
+  answered(await punish(w, w.admin, expired, 4, [['social', 1]]), 200);
+  const old = openCodes(w, expired, ['social']);
+  w.time.pass(DAY + 10);
+  await login(w, w.admin);
+  await refused(expired, social, old);
+
+  const lifted = await person(w, 'Lifted');
+  answered(await punish(w, w.admin, lifted, 4, [['social', 7]]), 200);
+  const gone = openCodes(w, lifted, ['social']);
+  answered(await lift(w, w.admin, gone[0]), 200);
+  await refused(lifted, social, gone);
+
+  // One of two has run out: the other alone is not what was confirmed.
+  const two = await person(w, 'Two');
+  answered(await punish(w, w.admin, two, 4, [['social', 1]]), 200);
+  answered(await punish(w, w.admin, two, 4, [['name', 30]]), 200);
+  const both = openCodes(w, two, ['social', 'name']);
+  w.time.pass(DAY + 10);
+  await login(w, w.admin);
+  await refused(two, [['social', 7], ['name', 60]], both);
+  const [name] = openCodes(w, two, ['name']);
+  for (const replace of [['0123456789'], [name, name], [name, '0123456789']]) await refused(two, [['name', 60]], replace);
+  answered(await punish(w, w.admin, two, 4, [['name', 60]], [name]), 200, OK);
+
+  // The term runs out between the read and the write.
+  const late = await person(w, 'Late');
+  answered(await punish(w, w.admin, late, 4, [['social', 1]]), 200);
+  w.time.pass(DAY - 100);
+  await login(w, w.admin);
+  const undo = between(w, "outcome = 'replaced'", () => w.time.pass(200));
+  answered(await punish(w, w.admin, late, 4, social, true), 409, changed);
+  assert.ok(undo());
+  assert.deepEqual(sanctionsOf(w, late).map((s) => s.outcome), [null]);
 });
 
 test('a punishment names the newest one that was seen, so that a repeated request punishes nobody again', async (ctx) => {

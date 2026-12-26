@@ -1,11 +1,11 @@
 // The suspended person (Phase 11.4, project-docs/MODERATION_API.md). Only after the password or a
 // provider has proved who they are, sign-in gives a pass instead of a session: half an hour, its own
-// cookie and table, and it opens the two routes of this file and nothing else.
+// cookie and table, and it opens the routes of this file and nothing else.
 import { enabled, moderation } from '../sessions.js';
 import { AuthError, cookieValue, now, randomToken, reply, setCookie, sha256hex } from './common.js';
 import { appealState, fileAppeal, readAppeal } from './moderation.js';
 import { softLimit, withinBurst } from './quota.js';
-import { DECIDED_AGAIN, SHAPE, shape } from './sanctions.js';
+import { CODE, DECIDED_AGAIN, SHAPE, shape } from './sanctions.js';
 
 export const PASS = '__Host-tankpulse-suspended';
 export const PASS_TTL = 1800;
@@ -53,9 +53,10 @@ export async function issuePass(env, userId) {
 async function readPass(req, env) {
   const token = cookieValue(req, PASS);
   if (!token || !TOKEN.test(token)) return null;
+  const hash = await sha256hex(token);
   const userId = await env.DB.prepare('SELECT user_id FROM suspended_visits WHERE id_hash = ? AND expires_at > ?')
-    .bind(await sha256hex(token), now()).first('user_id');
-  return userId ? { userId, csrf: await sha256hex('csrf:' + token) } : null;
+    .bind(hash, now()).first('user_id');
+  return userId ? { userId, hash, csrf: await sha256hex('csrf:' + token) } : null;
 }
 
 // The status of the holder and the suspension that holds them now, if one does.
@@ -76,15 +77,23 @@ async function view(req, env, pass) {
   return reply(200, { csrf: pass.csrf, sanction: { ...shape(row), ...appealState(row, time) } });
 }
 
+// `code` is that of the sanction the words were written under: the pass of the browser may meanwhile be
+// that of another person or of another sanction.
 async function appeal(req, env, pass) {
-  const text = await readAppeal(req);
+  const { text, code } = await readAppeal(req, ['code']);
+  if (typeof code !== 'string' || !CODE.test(code)) throw new AuthError('bad_request');
   const row = await current(env, pass.userId, now());
   if (!row) return reply(401, { error: 'login_required' });
-  if (row.user_status !== 'suspended' || !row.code) throw new AuthError('appeal_closed', 409);
-  return fileAppeal(env, req, pass.userId, row.code, text);
+  if (row.user_status !== 'suspended' || row.code !== code) throw new AuthError('appeal_closed', 409);
+  return fileAppeal(env, req, pass.userId, code, text);
 }
 
-const ROUTES = { '/api/suspended': ['GET', view], '/api/suspended/appeal': ['POST', appeal] };
+async function leave(req, env, pass) {
+  await env.DB.prepare('DELETE FROM suspended_visits WHERE id_hash = ?').bind(pass.hash).run();
+  return reply(200, { ok: true }, [clearPass]);
+}
+
+const ROUTES = { '/api/suspended': { GET: view, DELETE: leave }, '/api/suspended/appeal': { POST: appeal } };
 
 export const isSuspendedPath = (path) => path === '/api/suspended' || path.startsWith('/api/suspended/');
 
@@ -93,15 +102,16 @@ export async function suspendedRoute(req, env, url) {
   if (!found || !moderation(env) || !enabled(env) || url.protocol !== 'https:' || !env.APP_ORIGIN || url.origin !== env.APP_ORIGIN) {
     return reply(404, { error: 'not_found' });
   }
-  const [method, handler] = found;
-  if (req.method !== method) return reply(405, { error: 'method_not_allowed' });
+  if (!Object.hasOwn(found, req.method)) return reply(405, { error: 'method_not_allowed' });
+  const handler = found[req.method];
   try {
-    const changes = method !== 'GET';
+    const changes = req.method !== 'GET';
     if (changes && req.headers.get('Origin') !== env.APP_ORIGIN) return reply(403, { error: 'forbidden' });
     if (!changes && ['cross-site', 'same-site'].includes(req.headers.get('Sec-Fetch-Site'))) return reply(403, { error: 'forbidden' });
     if (!(await withinBurst(env, req))) return reply(429, { error: 'rate_limited' });
     const pass = await readPass(req, env);
-    if (!pass) return reply(401, { error: 'login_required' });
+    // Whoever leaves loses the cookie also when its pass is gone already.
+    if (!pass) return reply(401, { error: 'login_required' }, handler === leave ? [clearPass] : undefined);
     if (changes && req.headers.get('X-CSRF-Token') !== pass.csrf) return reply(403, { error: 'forbidden' });
     softLimit(env, pass.userId);
     return await handler(req, env, pass);

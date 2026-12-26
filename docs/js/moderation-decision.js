@@ -1,8 +1,9 @@
 // The form of a punishment, shared by a case and «Люди» of the panel: the rule, what the table proposes and
 // the measures the person may give. What may be done comes from rules.js only; the server checks it again.
-import { KINDS, MODERATOR_SUSPENSION, RULES, beyond, moderatorMay, rule as ruleOf, table } from './rules.js?v=my3t23py';
-import { stepWord } from './moderation-terms.js?v=my3t23py';
-import { esc, fmtDate, icon } from './ui.js?v=my3t23py';
+import { KINDS, MODERATOR_SUSPENSION, RULES, beyond, moderatorMay, rule as ruleOf, table } from './rules.js?v=my3u5p0i';
+import { MOD_DRAFT } from './auth.js?v=my3u5p0i';
+import { stepWord } from './moderation-terms.js?v=my3u5p0i';
+import { esc, fmtDate, icon } from './ui.js?v=my3u5p0i';
 
 export const KIND = { warning: 'Попередження', name: 'Ім’я прибрано', bio: 'Опис прибрано', social: 'Запити обмежено', suspension: 'Блокування' };
 export const STATE = { active: 'чинне', done: 'виконано', expired: 'строк минув', lifted: 'знято' };
@@ -143,17 +144,18 @@ export function decisionForm(about, form = { rule: null, which: '', picks: {} })
 }
 
 // What was typed waits here while the person confirms with Google. `page` is a case code or a section.
-const DRAFT = 'tankpulse-mod-draft';
 export function saveDraft(page, user, data) {
   try {
-    sessionStorage.setItem(DRAFT, JSON.stringify({ ...data, code: page, user }));
+    sessionStorage.setItem(MOD_DRAFT, JSON.stringify({ ...data, code: page, user }));
   } catch { /* a blocked storage: what was typed is lost */ }
 }
 export function readDraft(page, user) {
   try {
-    const draft = JSON.parse(sessionStorage.getItem(DRAFT));
+    const draft = JSON.parse(sessionStorage.getItem(MOD_DRAFT));
+    // What another person has typed goes; the own draft of another page waits for it.
+    if (draft && draft.user !== user) sessionStorage.removeItem(MOD_DRAFT);
     if (draft?.code !== page || draft.user !== user) return null;
-    sessionStorage.removeItem(DRAFT);
+    sessionStorage.removeItem(MOD_DRAFT);
     return draft;
   } catch {
     return null;

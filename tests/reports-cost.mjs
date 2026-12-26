@@ -200,8 +200,11 @@ try {
   assert.equal((await one("SELECT decided_at AS at FROM moderation_cases WHERE user_id = 'u1001'")).at, null);
 
   await run('DELETE FROM auth_limits');
-  assert.equal((await request(reporter, 'POST', '/api/me/reports', reportOf(20))).status, 202);
-  assert.equal((await one('SELECT sum(hits) AS n FROM auth_limits')).n >= 3, true); // own, daily and the site
+  // The own limit and the daily one; a report about a stranger counts for the site as well.
+  for (const [about, hits] of [[20, 2], [999999, 5]]) {
+    assert.equal((await request(reporter, 'POST', '/api/me/reports', reportOf(about))).status, 202);
+    assert.equal((await one('SELECT sum(hits) AS n FROM auth_limits')).n, hits);
+  }
 
   // What a sanction stops, with the refusals of D1: an ignored row changes nothing, a trigger keeps its name.
   const punished = await signedIn('u10');

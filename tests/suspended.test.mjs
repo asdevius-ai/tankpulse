@@ -42,8 +42,15 @@ const signIn = (w, who, options = {}) => send(w, '/api/auth/login',
   { method: 'POST', body: { email: who.email, key: options.key ?? who.key }, ...options });
 const view = (w, pass, options) => send(w, '/api/suspended', { cookie: pass, ...options });
 async function ask(w, pass, text = 'Not fair', options = {}) {
+  const seen = (await view(w, pass)).json;
+  const code = 'code' in options ? options.code : seen?.sanction?.code;
+  return send(w, '/api/suspended/appeal', { method: 'POST', cookie: pass, body: { code, text }, ...options,
+    headers: { 'X-CSRF-Token': seen?.csrf, ...options.headers } });
+}
+// Leaving the page, as its button does.
+async function leave(w, pass, options = {}) {
   const csrf = (await view(w, pass)).json?.csrf;
-  return send(w, '/api/suspended/appeal', { method: 'POST', cookie: pass, body: { text }, ...options,
+  return send(w, '/api/suspended', { method: 'DELETE', cookie: pass, ...options,
     headers: { 'X-CSRF-Token': csrf, ...options.headers } });
 }
 
@@ -135,7 +142,7 @@ test('the right password gives a pass and no session, and it opens the reason, t
   answered(await call(w, w.admin, 'POST', `/api/staff/appeals/${sanction.code}/decision`, { outcome: 'lifted' }), 200);
   assert.equal(statusOf(w, target), 'active');
   assert.deepEqual((await view(w, res.pass)).json.ended, true);
-  answered(await ask(w, res.pass), 409, { error: 'appeal_closed' });
+  answered(await ask(w, res.pass, 'why', { code: sanction.code }), 409, { error: 'appeal_closed' });
   assert.equal(sessionsOf(w, target), 0); // the pass never becomes a session
   const back = await signIn(w, target, { cookie: res.pass });
   answered(back, 200, { ok: true });
@@ -186,6 +193,51 @@ test('a pass opens nothing else, and a session opens nothing of the pass', async
   answered(await view(w, pass), 401, { error: 'login_required' });
   assert.equal(passes(w), 1);
   await cleanupModeration(w.t.env);
+  assert.equal(passes(w), 0);
+});
+
+test('an appeal names the sanction it was written under', async (ctx) => {
+  const w = await world(ctx);
+  const target = await withEmail(w, await person(w, 'Target'));
+  const other = await withEmail(w, await person(w, 'Other'));
+  const [mine, theirs] = [await blocked(w, target), await blocked(w, other)];
+  const { pass } = await signIn(w, target);
+  for (const code of [undefined, null, 5, '', 'x', [mine.code]]) answered(await ask(w, pass, 'why', { code }), 400, { error: 'bad_request' });
+  answered(await ask(w, pass, 'why', { code: theirs.code }), 409, { error: 'appeal_closed' });
+  assert.equal(w.t.db.prepare('SELECT count(*) n FROM appeals').get().n, 0);
+  assert.equal(await hits(w, 'appeal:user', target.userId), 0);
+  answered(await ask(w, pass, 'why', { code: mine.code }), 200, { ok: true });
+});
+
+test('leaving removes this pass only and clears its cookie', async (ctx) => {
+  const w = await world(ctx);
+  const target = await withEmail(w, await person(w, 'Target'));
+  await blocked(w, target);
+  const [first, second] = [(await signIn(w, target)).pass, (await signIn(w, target)).pass];
+  const cleared = (res) => assert.deepEqual(res.set.map((c) => c.replace(/=.*Max-Age/, '= Max-Age')), [`${PASS}= Max-Age=0`]);
+  for (const headers of [{ Origin: 'https://evil.test' }, { Origin: null }, { 'X-CSRF-Token': 'wrong' }, { 'X-CSRF-Token': null }]) {
+    const res = await leave(w, first, { headers });
+    answered(res, 403, { error: 'forbidden' });
+    assert.deepEqual(res.set, []);
+  }
+  assert.equal(passes(w), 2);
+  const left = await leave(w, first);
+  answered(left, 200, { ok: true });
+  cleared(left);
+  assert.equal(passes(w), 1);
+  answered(await view(w, first), 401);
+  answered(await view(w, second), 200);
+  // Also without a live pass the browser loses the cookie.
+  for (const cookie of [first, undefined]) {
+    const res = await send(w, '/api/suspended', { method: 'DELETE', cookie });
+    answered(res, 401, { error: 'login_required' });
+    cleared(res);
+  }
+  assert.deepEqual((await view(w, first)).set, []);
+  answered(await send(w, '/api/suspended/appeal', { method: 'DELETE', cookie: second }), 405);
+  // Staging hands the method on.
+  const env = { ...w.t.env, STAGE: 'phase02', STAGE_KEY: 's'.repeat(32) };
+  answered(await leave(w, second, { env, entry: stagingWorker, headers: { 'X-Stage-Key': env.STAGE_KEY } }), 200, { ok: true });
   assert.equal(passes(w), 0);
 });
 
@@ -254,12 +306,12 @@ test('a term that is over ends at sign-in, also twice at once and against a new 
 test('an expired suspension of somebody who stays away is closed by the cleanup, and the pass says it ended', async (ctx) => {
   const w = await world(ctx);
   const target = await withEmail(w, await person(w, 'Target'));
-  await blocked(w, target, 1);
+  const sanction = await blocked(w, target, 1);
   w.time.pass(DAY - 60);
   const { pass } = await signIn(w, target);
   w.time.pass(120);
   assert.equal((await view(w, pass)).json.ended, true);
-  answered(await ask(w, pass), 409, { error: 'appeal_closed' });
+  answered(await ask(w, pass, 'why', { code: sanction.code }), 409, { error: 'appeal_closed' });
   assert.equal(statusOf(w, target), 'suspended');
   await cleanupModeration(w.t.env);
   assert.deepEqual([statusOf(w, target), sanctionsOf(w, target).at(-1).outcome], ['active', 'expired']);

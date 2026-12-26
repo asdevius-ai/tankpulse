@@ -217,6 +217,77 @@ test('another pass meanwhile: its token is read again and nothing typed is lost'
   await expect(said(page)).toContainText('Оскарження надіслано');
 });
 
+test('two suspended people in one browser: nothing of one is sent in the name of the other', async ({ app, seed, open }) => {
+  const { mod } = await team(app, seed);
+  const first = await withEmail(app, await person(app, seed, 'Alpha'));
+  const other = await withEmail(app, await person(app, seed, 'Bravo'));
+  await blockedByModerator(open, app, seed, mod, first);
+  await blockedByModerator(open, app, seed, mod, other);
+  const codeOf = (who) => app.db.prepare("SELECT code FROM sanctions WHERE user_id = ? AND kind = 'suspension'").get(who.userId).code;
+  const form = (page) => view(page).locator('[data-appeal-form]');
+  const appeals = () => app.db.prepare('SELECT count(*) n FROM appeals').get().n;
+  const { page, context } = await open();
+  await signIn(page, first);
+  await words(page).fill('слова першого');
+  const second = await context.newPage();
+  await signIn(second, other);
+  await send(page).click();
+  await expect(said(page)).toContainText('Тут тепер інше блокування');
+  await expect(form(page)).toHaveAttribute('data-appeal-form', codeOf(other));
+  await expect(words(page)).toHaveValue('');
+  expect(appeals()).toBe(0);
+  // «Вийти» of a page that shows somebody else's sanction does not end this pass without a look.
+  await signIn(second, first);
+  await words(page).fill('слова другого');
+  await view(page).getByRole('button', { name: 'Вийти' }).click();
+  await expect(said(page)).toContainText('Тут тепер інше блокування');
+  await expect(form(page)).toHaveAttribute('data-appeal-form', codeOf(first));
+  await expect(words(page)).toHaveValue('');
+  expect(app.db.prepare('SELECT count(*) n FROM suspended_visits WHERE user_id = ?').get(first.userId).n).toBeGreaterThan(0);
+  await words(page).fill('тепер свої');
+  await send(page).click();
+  await expect(said(page)).toContainText('Оскарження надіслано');
+  expect({ ...app.db.prepare('SELECT s.user_id, a.text FROM appeals a JOIN sanctions s ON s.id = a.sanction_id').get() })
+    .toEqual({ user_id: first.userId, text: 'тепер свої' });
+});
+
+test('«Вийти» ends the pass of this browser; without a connection it says so and stays', async ({ app, seed, open }) => {
+  const { mod } = await team(app, seed);
+  const target = await withEmail(app, await person(app, seed, 'Threat'));
+  await blockedByModerator(open, app, seed, mod, target);
+  const passes = () => app.db.prepare('SELECT count(*) n FROM suspended_visits').get().n;
+  const out = (page) => view(page).getByRole('button', { name: 'Вийти' });
+  const { page, context } = await open();
+  await signIn(page, target);
+  await words(page).fill('мої слова');
+  await page.route('**/api/suspended', (route) => route.abort('connectionfailed'), { times: 1 });
+  await out(page).click();
+  await expect(said(page)).toHaveText('Не вдалося вийти. Спробуйте ще раз.');
+  await expect(out(page)).toBeFocused();
+  await expect(words(page)).toHaveValue('мої слова');
+  expect(passes()).toBe(1);
+
+  // Another tab has signed the same person in: the new token is read and the press is enough.
+  const second = await context.newPage();
+  await signIn(second, target);
+  await out(page).click();
+  await expect(page).toHaveURL(/#\/auth\/login/);
+  expect(passes()).toBe(1); // the pass of the first sign-in waits for its half hour, without a cookie
+  expect((await context.cookies()).filter((c) => c.name === '__Host-tankpulse-suspended')).toEqual([]);
+  await page.goto('/#/suspended');
+  await expect(title(page)).toHaveText('Увійдіть ще раз');
+  await expect(out(page)).toHaveCount(0);
+
+  // The words do not wait for the next person. A pass that has run out takes the button with it.
+  await signIn(page, target);
+  await expect(words(page)).toHaveValue('');
+  app.db.prepare('DELETE FROM suspended_visits').run();
+  await words(page).fill('пізно');
+  await send(page).click();
+  await expect(view(page).locator('[data-expired]')).toBeVisible();
+  await expect(out(page)).toHaveCount(0);
+});
+
 test('a forgotten password can be replaced, and then the page is reached', async ({ app, seed, open }) => {
   const { admin } = await team(app, seed);
   const target = await withEmail(app, await person(app, seed, 'Threat'));

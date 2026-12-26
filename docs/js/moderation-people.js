@@ -1,9 +1,9 @@
 // «Люди» of the panel (Phase 11.4), for administrators: find a person by exact name, public id or friend
 // code, punish or replace a punishment without a case, and lift one. What is typed is never in an address.
-import { STATE, askHtml, decisionForm, effects, initials, liftWords, note, personName, readDraft, sanctionText, saveDraft } from './moderation-decision.js?v=my3t23py';
-import { day, ruleLink, ruleName, stepWord } from './moderation-terms.js?v=my3t23py';
-import { failure, loading } from './friends.js?v=my3t23py';
-import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my3t23py';
+import { STATE, askHtml, decisionForm, effects, initials, liftWords, note, personName, readDraft, sanctionText, saveDraft } from './moderation-decision.js?v=my3u5p0i';
+import { day, ruleLink, ruleName, stepWord } from './moderation-terms.js?v=my3u5p0i';
+import { failure, loading } from './friends.js?v=my3u5p0i';
+import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my3u5p0i';
 
 export const peopleSection = { key: 'people', title: 'Люди', admin: true, paths: ['people'], open };
 
@@ -218,7 +218,7 @@ function open(view, { api, me, live, say, fail, gate, reveal, renderAvatar, onSo
 
   async function submit() {
     const { id, decision } = punishing;
-    const body = { rule: decision.form.rule, measures: decision.measures(), seen: target().sanctions[0]?.code ?? null, replace: replaced().length > 0 };
+    const body = { rule: decision.form.rule, measures: decision.measures(), seen: target().sanctions[0]?.code ?? null, replace: replaced().map((s) => s.code) };
     const problem = await change(`people/${encodeURIComponent(id)}/sanctions`, body, LOST);
     if (!live() || problem === 'gone') return;
     confirming = false;

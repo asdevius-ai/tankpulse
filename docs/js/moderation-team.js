@@ -1,9 +1,9 @@
 // «Команда» of the panel (Phase 11.4), for administrators: who has a role, and the role of a moderator
 // given to a public id or taken away. An administrator is appointed by the owner of the site only.
-import { askHtml, initials, note, personName, readDraft, saveDraft } from './moderation-decision.js?v=my3t23py';
-import { day } from './moderation-terms.js?v=my3t23py';
-import { failure, loading } from './friends.js?v=my3t23py';
-import { appear, esc, play } from './ui.js?v=my3t23py';
+import { askHtml, initials, note, personName, readDraft, saveDraft } from './moderation-decision.js?v=my3u5p0i';
+import { day } from './moderation-terms.js?v=my3u5p0i';
+import { failure, loading } from './friends.js?v=my3u5p0i';
+import { appear, esc, play } from './ui.js?v=my3u5p0i';
 
 export const teamSection = { key: 'team', title: 'Команда', admin: true, paths: ['team'], open };
 

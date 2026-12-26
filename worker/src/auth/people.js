@@ -112,9 +112,11 @@ function steps(rows, counted, replaced, rule) {
 
 export async function personSanctions(req, env, s, _url, [publicId]) {
   const input = await json(req, ['rule', 'measures', 'seen', 'replace']);
-  const { rule, seen, replace = false } = input;
-  if (!Number.isInteger(rule) || rule < 1 || rule > 7 || typeof replace !== 'boolean'
-    || (seen !== null && !(typeof seen === 'string' && CODE.test(seen)))) fail('bad_request');
+  const { rule, seen, replace = [] } = input;
+  const isCode = (value) => typeof value === 'string' && CODE.test(value);
+  if (!Number.isInteger(rule) || rule < 1 || rule > 7
+    || !Array.isArray(replace) || replace.length > 5 || !replace.every(isCode)
+    || (seen !== null && !isCode(seen))) fail('bad_request');
   const measures = parseMeasures(input.measures);
   if (!PUBLIC_ID.test(publicId)) fail('not_found', 404);
   const time = now();
@@ -130,7 +132,7 @@ export async function personSanctions(req, env, s, _url, [publicId]) {
     statement(`SELECT u.id, EXISTS (SELECT 1 FROM staff WHERE user_id = u.id AND revoked_at IS NULL) AS staff,
         ${unchanged('u.id', '?5')} AS unchanged
       FROM users u WHERE u.public_id = ?2 AND u.id <> ?1 AND u.status IN ('active','suspended') AND ${guard}`, seen),
-    statement(`SELECT x.id, x.kind, x.offence, x.case_id,
+    statement(`SELECT x.id, x.code, x.kind, x.offence, x.case_id,
         EXISTS (SELECT 1 FROM appeals a WHERE a.sanction_id = x.id AND a.decided_at IS NULL) AS waiting,
         EXISTS (SELECT 1 FROM moderation_cases c WHERE c.id = x.case_id AND c.decided_at IS NULL) AS undecided
       FROM users u CROSS JOIN sanctions x ON x.user_id = u.id AND x.closed_at IS NULL AND coalesce(x.ends_at > unixepoch(), 1)
@@ -147,7 +149,9 @@ export async function personSanctions(req, env, s, _url, [publicId]) {
   if (target.staff) fail('sanction_target', 409);
   if (!target.unchanged) fail('sanction_step', 409);
   const taken = open.results.filter((r) => measures.some((m) => m.kind === r.kind));
-  if (taken.length && !replace) fail('sanction_exists', 409);
+  if (taken.length && !replace.length) fail('sanction_exists', 409);
+  // Exactly what was confirmed: one that has meanwhile run out or been lifted is not replaced by a new offence.
+  if (replace.slice().sort().join() !== taken.map((r) => r.code).sort().join()) fail('sanction_step', 409);
   if (taken.some((r) => r.waiting)) fail('appeal_open', 409);
   // The suspension a case was passed on with is ended by the decision on that case.
   if (taken.some((r) => r.undecided)) fail('case_open', 409);
@@ -163,9 +167,10 @@ export async function personSanctions(req, env, s, _url, [publicId]) {
   const statements = [env.DB.prepare(`SELECT json(iif(${unchanged('?1', '?2')}, '1', 'unchanged'))`).bind(target.id, seen)];
   if (taken.length) statements.push(
     env.DB.prepare(`UPDATE sanctions SET closed_at = max(?1, created_at), closed_by = ?2, outcome = 'replaced'
-      WHERE id IN (SELECT value FROM json_each(?3)) AND closed_at IS NULL AND ${IS_ADMIN(2)} AND ${FRESHLY(4, 5)}`)
+      WHERE id IN (SELECT value FROM json_each(?3)) AND closed_at IS NULL AND coalesce(ends_at > unixepoch(), 1)
+        AND ${IS_ADMIN(2)} AND ${FRESHLY(4, 5)}`)
       .bind(time, s.userId, JSON.stringify(taken.map((r) => r.id)), s.hash, since),
-    // Fails the whole batch when another request has closed one of them meanwhile.
+    // Fails the whole batch when one of them was closed or has run out meanwhile.
     env.DB.prepare(`SELECT json(iif(changes() = ${taken.length}, '1', 'unchanged'))`),
   );
   const first = statements.length;
