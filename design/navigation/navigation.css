@@ -1,0 +1,127 @@
+/* Own styles of the new navigation. Everything else comes from docs/css. */
+
+/* The header and the row of sections stand still while tabs change. */
+html { scrollbar-gutter: stable; }
+.nv-skip { position: fixed; z-index: 60; top: 8px; left: 8px; padding: 12px 16px; border-radius: 10px; background: var(--surface-solid); transform: translateY(-200%); }
+.nv-skip:focus { transform: none; }
+main:focus { outline: none; }
+.nv-page h1:focus, .me-view h1:focus { outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+
+/* Header: the number at «Друзі», the avatar with its menu, one search. */
+.top-in { flex-wrap: nowrap; }
+.tabs a { min-height: 36px; white-space: nowrap; }
+.nv-count { min-width: 18px; padding: 0 5px; border-radius: 99px; background: rgba(242, 194, 94, .16); color: var(--gold); font-size: 11.5px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.nv-count[hidden] { display: none; }
+.top-me { position: relative; flex: none; }
+.top-me .auth-link, .nv-open-find { min-height: 44px; min-width: 44px; justify-content: center; }
+.nv-me { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px 5px 6px; font: inherit; cursor: pointer; }
+.nv-me .ava.sm { width: 32px; height: 32px; border-radius: 50%; font-size: 12px; }
+.nv-me > .ico { width: 14px; height: 14px; color: var(--muted); transform: rotate(90deg); transition: transform .25s var(--ease); }
+.nv-me[aria-expanded="true"] > .ico { transform: rotate(-90deg); }
+.nv-me.on, .nv-me[aria-expanded="true"] { border-color: var(--gold); }
+.nv-dot { position: absolute; top: 3px; left: 30px; width: 10px; height: 10px; border: 2px solid var(--bg); border-radius: 50%; background: var(--gold); }
+.nv-dot[hidden] { display: none; }
+.top-me .nv-in { display: inline-flex; align-items: center; padding-inline: 18px; color: #1d1405; font-size: 14px; }
+/* .me-menu of profile.css, which lives only inside .me-view. */
+.nv-menu { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; width: 248px; max-height: calc(100dvh - 90px); overflow-y: auto; display: grid; padding: 6px; border: 1px solid var(--line2); border-radius: 14px; background: var(--surface-solid); box-shadow: 0 24px 50px -16px rgba(0, 0, 0, .9); animation: drop .2s var(--ease) backwards; }
+.nv-menu[hidden] { display: none; }
+.nv-menu p { margin: 0; padding: 8px 11px 10px; overflow-wrap: anywhere; }
+.nv-menu hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--line); }
+.nv-menu .btn { min-height: 46px; justify-content: flex-start; background: transparent; border-color: transparent; text-align: left; }
+.nv-menu .btn:hover, .nv-menu .btn[aria-current] { background: var(--surface3); }
+.nv-menu .btn[aria-current] .ico { color: var(--gold); }
+.nv-menu .count { margin-left: auto; padding: 1px 8px; border-radius: 99px; background: var(--surface3); color: var(--gold); font-size: 12px; }
+
+.nv-find { flex: 1 1 200px; min-width: 170px; max-width: 320px; margin-left: auto; }
+.nv-find input { min-width: 0; padding: 10px 6px; font-size: 15px; }
+.nv-find .field { min-height: 44px; }
+.nv-find .sugg { min-width: min(320px, 100%); max-height: min(460px, calc(100dvh - 90px)); overflow-y: auto; overscroll-behavior: contain; }
+.nv-find .sugg [role=option] { min-height: 44px; }
+.nv-find .sugg [role=option] > span:not(.tag, .ava, .r-ico) { min-width: 0; overflow-wrap: anywhere; }
+.nv-group { margin: 0; padding: 8px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 650; }
+.nv-msg { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13.5px; }
+.nv-find .sugg .btn { width: auto; min-height: 44px; margin: 0 10px 8px; }
+.nv-open-find { display: none; align-items: center; margin-left: auto; font: inherit; cursor: pointer; }
+.nv-open-find .ico { width: 18px; height: 18px; }
+.nv-open-find + .top-me { margin-left: 0; }
+.nv-find + .nv-open-find + .top-me { margin-left: 0; }
+.nv-guest-home :is(#find, .nv-open-find) { display: none !important; }
+.nv-guest-home .top-me { margin-left: auto !important; }
+.nv-hero { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: end; gap: 20px 32px; }
+.nv-hero [data-find-here] { max-width: none; margin: 8px 0 0; }
+.nv-hero p { margin: 0; }
+@media (max-width: 980px) { .nv-hero { grid-template-columns: minmax(0, 1fr); } }
+
+/* One row of sections under the header, the same place in every tab. */
+.nv-sections nav { flex-wrap: nowrap; }
+.nv-sections nav a { flex: 0 0 auto; }
+
+/* Pieces of the screens. */
+.nv-h { font-size: 24px; }
+.nv-min { min-width: 0; }
+.nv-gap { margin-top: 18px; }
+.nv-lead { margin: 8px 0 18px; max-width: 620px; }
+.nv-chips { margin: 0; }
+.nv-chips .chip:not(:has(.ava)) { padding-left: 12px; }
+.nv-page .link-b { display: inline-flex; align-items: center; gap: 6px; }
+.nv-start { display: flex; flex-wrap: wrap; gap: 10px; }
+.nv-start .btn { min-height: 44px; }
+.nv-page > .me-note { margin-top: 18px; }
+.me-view .nv-more { min-height: 44px; margin-block: -12px; }
+.me-view .nv-today .v { font-size: 26px; }
+.nv-place { display: flex; align-items: center; gap: 14px; }
+.nv-place > b { font-size: 44px; line-height: 1; letter-spacing: -.03em; color: var(--gold); font-variant-numeric: tabular-nums; }
+.nv-who { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.nv-who > span:last-child { min-width: 0; }
+
+@media (max-width: 1100px) {
+  .nv-open-find { display: inline-flex; }
+  #find { display: none; }
+  .nv-finding #find { display: block; position: absolute; z-index: 45; inset: 0 14px; max-width: none; margin: 0; align-content: center; background: var(--bg); animation: fade .2s ease both; }
+  .nv-finding .nv-open-find { position: relative; z-index: 46; }
+  .nv-finding #find { right: 72px; }
+  .nv-finding .top-me { visibility: hidden; }
+  .nv-finding .nv-open-find { position: absolute; right: 14px; }
+  .nv-finding #find .sugg { margin-right: -58px; }
+}
+@media (min-width: 761px) and (max-width: 940px) { .tabs a .ico { display: none; } }
+@media (max-width: 760px) {
+  /* The same bar at the bottom of every screen: the site today moves it up in the profile. */
+  body .top-in, body:has(.me-view) .top-in { gap: 8px; }
+  body:has(.me-view) .top-in .brand { flex: 0 1 auto; }
+  body:has(.me-view) .top-in .tabs, .tabs {
+    position: fixed; order: 0; flex: none; flex-wrap: nowrap; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); padding: 5px;
+    background: rgba(16, 18, 24, .95); border: 1px solid var(--line2); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .9);
+  }
+  body:has(.me-view) .tabs a, .tabs a { position: relative; flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; min-height: 50px; padding: 6px 2px; }
+  body:has(.me-view) .tabs a .ico { width: 20px; height: 20px; }
+  .tabs .nv-count { position: absolute; top: 3px; left: calc(50% + 5px); background: var(--gold); color: #1d1405; }
+  body:has(.me-view) #app, #app { padding-bottom: 24px; }
+  body:has(.me-view) .foot, .foot { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+  body:has(.me-view) .toasts { bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .me-view .me-feedback:not(:empty), .me-view .me-alert:not(:empty) { bottom: calc(88px + env(safe-area-inset-bottom)); }
+  .nv-sections nav a { flex: 1 1 auto; padding: 8px 4px; }
+  .nv-start .btn { flex: 1 1 auto; justify-content: center; }
+  /* Everything a finger presses is 44px high, also what the sections have lower today. */
+  .brand, .me-view .btn, .nv-page .btn, .chip, #app .me-seg button, .auth input, .me-view input { min-height: 44px; }
+  .crumb, .me-view .link-b, .nv-page .link-b { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+  .crumb { margin-bottom: 4px; }
+  .me-pills a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+/* The narrowest phones: the logo without its name leaves room for the search, the bell and the avatar. */
+@media (max-width: 370px) { .top-in .brand > span { display: none; } .nv-sections nav { gap: 2px; } .nv-sections nav a { gap: 4px; padding-inline: 2px; font-size: 12px; } }
+
+/* A message on a page outside Player Center. */
+.nv-page .me-feedback:empty { display: none; }
+.nv-page .me-feedback { position: sticky; bottom: 12px; z-index: 2; width: fit-content; margin: 18px auto 0; padding: 10px 16px; border: 1px solid var(--line2); border-radius: 14px; background: var(--surface-solid); font-size: 13.5px; }
+@media (max-width: 760px) { .nv-page .me-feedback { bottom: calc(88px + env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion: reduce) { .nv-menu, .nv-finding #find, .nv-me > .ico { animation: none; transition: none; } }
+
+/* Only the prototype: the state switcher. */
+.rt-demo { max-width: 1240px; margin: 28px auto 0; padding-top: 14px; border-top: 1px dashed var(--line2); color: var(--muted); font-size: 13px; }
+.rt-demo > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.rt-demo > div > span { flex: 0 0 104px; }
+.rt-demo .btn { min-height: 36px; }
+.rt-demo [aria-pressed="true"] { border-color: var(--gold); }
