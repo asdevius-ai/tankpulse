@@ -109,14 +109,14 @@ test('without a role there is no shield and the address is an unknown one', asyn
   expect((await apiGet(page, '/api/staff/cases')).status).toBe(404);
 });
 
-test('the shield counts the open cases; the moderator sees only «Скарги»', async ({ app, seed, open }) => {
+test('the shield counts the open cases; the moderator sees «Скарги» and «Журнал»', async ({ app, seed, open }) => {
   const { admin, mod } = await team(app, seed);
   const target = await person(app, seed, 'Birch');
   await report(open, await person(app, seed, SECRETS[0]), target, 1, 'Погане ім’я');
   const { page } = await visit(open, mod, '/#/me/friends');
   await expect(shield(page)).toHaveAccessibleName('Модерація, чекають рішення: 1');
   await shield(page).click();
-  await expect(panel(page).getByRole('tab')).toHaveText(['Скарги1']);
+  await expect(panel(page).getByRole('tab')).toHaveText(['Скарги1', 'Журнал']);
   await expect(panel(page).locator('.tag').first()).toHaveText('Модератор');
   await expect(shield(page)).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('[data-mod-decided]')).toHaveCount(0);
@@ -641,6 +641,503 @@ for (const width of [1440, 390, 320]) {
       expect(await fits(page)).toBe(true);
       await widerText(page, { measure: '.me-content h2', spacing: '.2em' });
       expect(await fits(page)).toBe(true);
+    }
+  });
+}
+
+// --- the sections of 11.4: appeals, people, log, team ------------------------------------------------
+
+const tab = (page, name) => panel(page).getByRole('tab', { name: new RegExp(`^${name}`) });
+const rows = (page) => panel(page).locator('[data-mod-list] .friends-person');
+const cardOf = (page, who) => panel(page).locator(`[data-person="${who.publicId}"]`);
+async function find(page, q) {
+  await panel(page).getByLabel('Точне ім’я, код друга або id профілю').fill(q);
+  await panel(page).getByRole('button', { name: 'Шукати' }).click();
+}
+// A moderator's decision with a warning and the person's appeal of it.
+async function appealed(open, app, seed, mod, name, text = 'Це помилка') {
+  const target = await person(app, seed, name);
+  await report(open, await person(app, seed, SECRETS[serial % SECRETS.length] + serial), target, 1);
+  await decide(open, mod, app, target, { outcome: 'actioned', rule: 1, measures: [{ kind: 'warning', days: 0 }] });
+  const { page, context } = await open(target);
+  const { code } = app.db.prepare('SELECT code FROM sanctions WHERE user_id = ?').get(target.userId);
+  expect((await apiSend(page, 'POST', `/api/me/moderation/${code}/appeal`, { text })).status).toBe(200);
+  await context.close();
+  return { ...target, code };
+}
+async function punishDirect(open, admin, target, rule, measures) {
+  const { page, context } = await open(admin);
+  const found = await apiSend(page, 'POST', '/api/staff/people/search', { q: target.publicId });
+  const seen = found.body.items[0].sanctions[0]?.code ?? null;
+  expect((await apiSend(page, 'POST', `/api/staff/people/${target.publicId}/sanctions`, { rule, measures, seen })).status).toBe(200);
+  await context.close();
+}
+async function request(open, who, method, path, body) {
+  const { page, context } = await open(who);
+  expect((await apiSend(page, method, path, body)).status).toBe(200);
+  await context.close();
+}
+
+test('appeals: the oldest first, the counter, a question in plain words, and a second answer', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  await appealed(open, app, seed, mod, 'First', HOSTILE);
+  await new Promise((resolve) => setTimeout(resolve, 1100)); // the time of an appeal is fixed, in seconds
+  const second = await appealed(open, app, seed, mod, 'Second');
+  const { page, answers, posts } = await visit(open, admin, '/#/me/moderation');
+  await expect(tab(page, 'Оскарження')).toHaveText('Оскарження2');
+  await tab(page, 'Оскарження').click();
+  await expect(tab(page, 'Оскарження')).toBeFocused();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).locator('b')).toHaveText(['First', 'Second']);
+  await expect(panel(page).locator('img')).toHaveCount(0);
+  const row = panel(page).locator(`[data-code="${second.code}"]`);
+  await expect(row).toContainText('Правило 1');
+  await expect(row).toContainText('рішення: Модератор Марко');
+  await expect(row.getByRole('button', { name: 'Скасувати' })).toHaveCount(0);
+  await row.getByRole('button', { name: 'Залишити покарання' }).click();
+  await expect(row.locator('[data-mod-confirm]')).toContainText('вдруге оскаржити не можна');
+  await expect(row.getByRole('button', { name: 'Підтвердити' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(row.getByRole('button', { name: 'Залишити покарання' })).toBeFocused();
+  expect(posts).toEqual([]);
+  // Somebody else answers while the question is shown.
+  await row.getByRole('button', { name: 'Залишити покарання' }).click();
+  app.db.prepare("UPDATE appeals SET decided_at = ?, decided_by = ?, outcome = 'kept' WHERE sanction_id = (SELECT id FROM sanctions WHERE code = ?)")
+    .run(at(), admin.userId, second.code);
+  await row.getByRole('button', { name: 'Підтвердити' }).click();
+  await expect(problem(page)).toContainText('вже відповіли');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(tab(page, 'Оскарження')).toHaveText('Оскарження1');
+  await rows(page).getByRole('button', { name: 'Залишити покарання' }).click();
+  await rows(page).getByRole('button', { name: 'Підтвердити' }).click();
+  await expect(feedback(page)).toHaveText('Покарання лишено');
+  await expect(panel(page)).toContainText('Оскаржень немає');
+  expect(count(app, "SELECT count(*) n FROM appeals WHERE outcome = 'kept'")).toBe(2);
+  for (const text of [...answers, await page.content()]) for (const name of SECRETS) expect(text).not.toContain(name);
+});
+
+test('people: found by POST, punished by the table, the name removed and still on the card, then lifted', async ({ app, seed, open }) => {
+  const { admin } = await team(app, seed);
+  const target = await person(app, seed, 'Birchwood');
+  // The key of the search by name, as saving the name in the settings would write it.
+  app.db.prepare('UPDATE user_social_settings SET search_key = ? WHERE user_id = ?').run('birchwood', target.userId);
+  const { page, posts } = await visit(open, admin, '/#/me/moderation/people');
+  const address = page.url();
+  await find(page, 'Nobody Here');
+  await expect(panel(page)).toContainText('Нікого не знайдено');
+  await find(page, 'birchwood');
+  const card = cardOf(page, target);
+  await expect(card.locator('h2')).toHaveText('Birchwood');
+  await expect(card).toContainText('Покарань немає');
+  expect(page.url()).toBe(address);
+  expect(posts.at(-1)).toMatchObject({ body: { q: 'birchwood' } });
+  expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage, document.title]))).not.toContain('irchwood');
+
+  await card.getByRole('button', { name: 'Покарати' }).click();
+  await expect(pick(page)).toBeFocused();
+  await expect(decision(page).locator('textarea')).toHaveCount(0);
+  await pick(page).selectOption('1');
+  await act(page, 'Покарати').click();
+  await expect(problem(page)).toContainText('Виберіть, що прибрати');
+  await choose(page, 'Що порушує правило', 'Ім’я');
+  await expect(decision(page)).toContainText('Це буде: уперше');
+  await act(page, 'Покарати').click();
+  await expect(page.locator('[data-mod-confirm]')).toContainText('Оскаржити рішення адміністратора не можна');
+  await yes(page).click();
+  await expect(feedback(page)).toHaveText('Покарання записано');
+  expect(posts.find((p) => p.url.endsWith('/sanctions')).body).toEqual({
+    rule: 1, measures: [{ kind: 'warning', days: 0 }, { kind: 'name', days: 0 }], seen: null, replace: false,
+  });
+  // The name is gone, so the card was read again by the id.
+  await expect(card.locator('h2')).toHaveText('Профіль без імені');
+  await expect(card.locator('h2')).toBeFocused();
+  await expect(card.locator('[data-sanction]')).toHaveCount(2);
+
+  const warning = card.locator('[data-sanction]', { hasText: 'Попередження' });
+  await warning.getByRole('button', { name: 'Зняти покарання' }).click();
+  await expect(warning.locator('[data-mod-confirm]')).toContainText('не рахується');
+  await warning.getByRole('button', { name: 'Назад' }).click();
+  await expect(warning.getByRole('button', { name: 'Зняти покарання' })).toBeFocused();
+  await warning.getByRole('button', { name: 'Зняти покарання' }).click();
+  await warning.getByRole('button', { name: 'Підтвердити' }).click();
+  await expect(feedback(page)).toHaveText('Покарання знято');
+  await expect(warning).toContainText('знято');
+  await expect(warning.getByRole('button')).toHaveCount(0);
+});
+
+test('people: an active punishment is replaced only after an explicit yes; a lost answer sends nothing twice', async ({ app, seed, open }) => {
+  const { admin } = await team(app, seed);
+  const target = await person(app, seed, 'Threat');
+  await punishDirect(open, admin, target, 4, [{ kind: 'suspension', days: 30 }]);
+  const { page, posts } = await visit(open, admin, '/#/me/moderation/people');
+  await find(page, target.publicId);
+  const card = cardOf(page, target);
+  await expect(card).toContainText('Заблоковано');
+  await card.getByRole('button', { name: 'Покарати' }).click();
+  await pick(page).selectOption('4');
+  await expect(decision(page)).toContainText('Це заміна чинного покарання');
+  await expect(decision(page)).not.toContainText('удруге');
+  await choose(page, 'Заблокувати', '7 днів');
+  await expect(radios(page, 'Заблокувати').getByRole('radio', { name: '7 днів' })).toBeFocused();
+  await act(page, 'Покарати').click();
+  await expect(page.locator('[data-mod-confirm]')).toContainText('Чинне покарання буде замінено (Блокування до ');
+  expect(posts.filter((p) => p.url.endsWith('/sanctions'))).toEqual([]);
+  await decision(page).getByRole('button', { name: 'Так, замінити' }).click();
+  await expect(feedback(page)).toHaveText('Покарання записано');
+  expect(posts.find((p) => p.url.endsWith('/sanctions')).body.replace).toBe(true);
+  expect(count(app, "SELECT count(*) n FROM sanctions WHERE closed_at IS NULL AND kind = 'suspension'")).toBe(1);
+
+  // Written, but the answer never arrives.
+  await card.getByRole('button', { name: 'Покарати' }).click();
+  await pick(page).selectOption('3');
+  await choose(page, 'Попередження', 'Так');
+  await page.route('**/api/staff/people/*/sanctions', async (route) => {
+    await route.fetch();
+    await route.abort('connectionfailed');
+  }, { times: 1 });
+  await act(page, 'Покарати').click();
+  await yes(page).click();
+  await expect(problem(page)).toContainText('Не вдалося підтвердити, чи покарання записано');
+  await expect(card.locator('[data-sanction]', { hasText: 'Попередження' })).toHaveCount(1);
+  await expect(page.locator('[data-mod-confirm]')).toHaveCount(0);
+  expect(count(app, "SELECT count(*) n FROM sanctions WHERE kind = 'warning'")).toBe(1);
+});
+
+test('people: what appears meanwhile asks again; a waiting appeal and an open case lead where to go', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  const target = await person(app, seed, 'Threat');
+  const { page } = await visit(open, admin, '/#/me/moderation/people');
+  await find(page, target.publicId);
+  const card = cardOf(page, target);
+  await card.getByRole('button', { name: 'Покарати' }).click();
+  await pick(page).selectOption('4');
+  await act(page, 'Покарати').click();
+  await punishDirect(open, admin, target, 4, [{ kind: 'suspension', days: 7 }]);
+  await yes(page).click();
+  await expect(problem(page)).toContainText('Тим часом покарання людини змінились');
+  await expect(card).toContainText('Блокування до');
+  await expect(pick(page)).toHaveValue('4');
+  await expect(page.locator('[data-mod-confirm]')).toHaveCount(0);
+  await act(page, 'Покарати').click();
+  await expect(decision(page).getByRole('button', { name: 'Так, замінити' })).toBeVisible();
+  expect(count(app, 'SELECT count(*) n FROM sanctions')).toBe(1);
+
+  const passed = await person(app, seed, 'Passed');
+  await report(open, await person(app, seed, SECRETS[0]), passed, 4, 'погрози');
+  const c = app.db.prepare('SELECT code, version FROM moderation_cases WHERE user_id = ?').get(passed.userId);
+  await request(open, mod, 'POST', `/api/staff/cases/${c.code}/escalate`, { version: c.version, rule: 4, days: 7 });
+  await find(page, passed.publicId);
+  await expect(cardOf(page, passed).getByRole('link', { name: 'Відкрити справу' })).toHaveAttribute('href', `#/me/moderation/case/${c.code}`);
+  await cardOf(page, passed).getByRole('button', { name: 'Покарати' }).click();
+  await pick(page).selectOption('4');
+  await act(page, 'Покарати').click();
+  await decision(page).getByRole('button', { name: 'Так, замінити' }).click();
+  await expect(problem(page)).toContainText('лише рішенням у відкритій справі');
+  await expect(problem(page).getByRole('link')).toHaveAttribute('href', `#/me/moderation/case/${c.code}`);
+
+  const waiting = await appealed(open, app, seed, mod, 'Waiting');
+  await find(page, waiting.publicId);
+  await expect(cardOf(page, waiting).getByRole('link', { name: 'Чекає відповіді на оскарження' })).toBeVisible();
+  await expect(cardOf(page, waiting).getByRole('button', { name: 'Зняти покарання' })).toHaveCount(0);
+  await find(page, mod.publicId);
+  await expect(cardOf(page, mod)).toContainText('Людину з роллю покарати не можна');
+  await expect(cardOf(page, mod).getByRole('button', { name: 'Покарати' })).toHaveCount(0);
+});
+
+test('people: nothing is sent from a card that could not be read again', async ({ app, seed, open }) => {
+  const { admin } = await team(app, seed);
+  const target = await person(app, seed, 'Threat');
+  const { page, posts } = await visit(open, admin, '/#/me/moderation/people');
+  const sent = () => posts.filter((p) => p.url.endsWith('/sanctions')).length;
+  await find(page, target.publicId);
+  const card = cardOf(page, target);
+  await card.getByRole('button', { name: 'Покарати' }).click();
+  await pick(page).selectOption('3');
+  await choose(page, 'Попередження', 'Так');
+  await page.route('**/api/staff/people/search', (route) => route.abort('connectionfailed'), { times: 2 });
+  await act(page, 'Покарати').click();
+  await yes(page).click();
+  await expect(problem(page)).toContainText('Не вдалося оновити картку людини');
+  await card.getByRole('button', { name: 'Покарати' }).click();
+  await pick(page).selectOption('3');
+  await choose(page, 'Попередження', 'Так');
+  await act(page, 'Покарати').click();
+  await expect(problem(page)).toContainText('Не вдалося оновити картку людини');
+  await expect(page.locator('[data-mod-confirm]')).toHaveCount(0);
+  await act(page, 'Покарати').click();
+  await expect(card.locator('[data-sanction]')).toHaveCount(1);
+  expect(sent()).toBe(1);
+  await act(page, 'Покарати').click();
+  await yes(page).click();
+  await expect(feedback(page)).toHaveText('Покарання записано');
+  expect(posts.filter((p) => p.url.endsWith('/sanctions')).at(-1).body.seen).toMatch(/^[0-9a-f]{10}$/);
+});
+
+test('an appeal against the interim suspension is shown in the case and answered by the decision', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  const target = await person(app, seed, 'Threat');
+  await report(open, await person(app, seed, SECRETS[0]), target, 4, 'погрози');
+  const c = app.db.prepare('SELECT code, version FROM moderation_cases WHERE user_id = ?').get(target.userId);
+  await request(open, mod, 'POST', `/api/staff/cases/${c.code}/escalate`, { version: c.version, rule: 4, days: 7 });
+  const { page } = await openCase(open, admin, app, target);
+  await pick(page).selectOption('4');
+  await choose(page, 'Заблокувати', '30 днів');
+  await act(page, 'Застосувати').click();
+  // The appeal arrives while the question is shown: the page is older than the case.
+  const sanction = app.db.prepare('SELECT id FROM sanctions WHERE user_id = ?').get(target.userId);
+  app.db.prepare('INSERT INTO appeals(sanction_id, text, created_at) VALUES (?,?,?)').run(sanction.id, HOSTILE, at());
+  await yes(page).click();
+  await expect(problem(page)).toContainText('Справа змінилася');
+  await expect(decision(page).locator('.md-quote')).toHaveText(HOSTILE);
+  await expect(decision(page).locator('img')).toHaveCount(0);
+  await act(page, 'Відхилити скарги').click();
+  await expect(page.locator('[data-mod-confirm]')).toContainText('його буде задоволено');
+  await page.locator('[data-mod-confirm]').getByRole('button', { name: 'Назад' }).click();
+  await act(page, 'Застосувати').click();
+  await expect(page.locator('[data-mod-confirm]')).toContainText('лишає його без задоволення');
+  await yes(page).click();
+  await expect(feedback(page)).toHaveText('Рішення записано');
+  expect(app.db.prepare('SELECT outcome FROM appeals').get().outcome).toBe('kept');
+});
+
+test('the log in words: everything for an administrator, only the own actions for a moderator', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  appoint(app, await person(app, seed, 'Друга Адмін')); // appointed by the owner, with no author
+  const target = await appealed(open, app, seed, mod, 'Logged');
+  await request(open, admin, 'POST', `/api/staff/appeals/${target.code}/decision`, { outcome: 'lifted' });
+  const other = await person(app, seed, 'Other');
+  await punishDirect(open, admin, other, 4, [{ kind: 'suspension', days: 7 }]);
+  await request(open, admin, 'POST', '/api/staff/people/search', { q: other.publicId });
+  const { page, answers } = await visit(open, admin, '/#/me/moderation/log');
+  const table = panel(page).getByRole('region', { name: 'Журнал дій' });
+  await expect(table.getByRole('columnheader')).toHaveText(['Коли', 'Хто', 'Що зроблено', 'Про кого', 'Деталь']);
+  for (const word of ['Надано роль', 'Модератор', 'Вирішено справу', 'Людину покарано', 'Попередження', 'Правило 1, уперше', 'Відповідь на оскарження',
+    'Покарання знято', 'Заблоковано', 'Правило 4, уперше, на 7 днів', 'Пошук людини', 'Сайт або власник']) await expect(table).toContainText(word);
+  await expect(table).not.toContainText('Інша дія');
+  await expect(table).not.toContainText('sanction');
+  for (const text of answers) for (const name of SECRETS) expect(text).not.toContain(name);
+  // On a phone a line is a card that starts with what was done; nothing is hidden behind a sideways scroll.
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await table.locator('tbody tr').first().evaluate((tr) => {
+    const top = (name) => tr.querySelector('.mod-' + name).getBoundingClientRect().top;
+    return top('what') < top('about') && top('about') < top('when');
+  })).toBe(true);
+  const own = await visit(open, mod, '/#/me/moderation/log');
+  const mine = panel(own.page).getByRole('region', { name: 'Журнал дій' });
+  await expect(mine.getByRole('columnheader')).toHaveText(['Коли', 'Що зроблено', 'Про кого', 'Деталь']);
+  await expect(mine).toContainText('Вирішено справу');
+  await expect(mine).not.toContainText('Пошук людини');
+  await expect(panel(own.page).getByRole('tab')).toHaveText(['Скарги', 'Журнал']);
+});
+
+test('team: the role of a moderator is given to a public id and taken away, every refusal in words', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  const next = await person(app, seed, 'Next');
+  const fresh = await person(app, seed, 'Fresh');
+  app.db.prepare('UPDATE auth_identities SET created_at = ? WHERE user_id = ?').run(at(), fresh.userId);
+  const { page, posts } = await visit(open, admin, '/#/me/moderation/team');
+  const input = panel(page).getByLabel(/^Id профілю/);
+  const add = async (id) => {
+    await input.fill(id);
+    await panel(page).getByRole('button', { name: 'Додати' }).click();
+    await panel(page).getByRole('button', { name: 'Підтвердити' }).click();
+  };
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).filter({ has: page.locator('b', { hasText: 'Адмін Оксана' }) }).getByRole('button')).toHaveCount(0);
+  await expect(panel(page)).toContainText('Адміністратора призначає лише власник сайту');
+  for (const [id, text] of [['abc', 'Це не id профілю'], ['00000000-0000-4000-8000-000000000000', 'Такого профілю немає'],
+    [fresh.publicId, 'рівно один Google'], [mod.publicId, 'роль уже є']]) {
+    await add(id);
+    await expect(problem(page)).toContainText(text);
+    await expect(input).toHaveValue(id);
+  }
+  await input.fill(next.publicId);
+  await panel(page).getByRole('button', { name: 'Додати' }).click();
+  await panel(page).getByRole('button', { name: 'Назад' }).click();
+  await expect(input).toBeFocused();
+  await add(next.publicId.toUpperCase());
+  await expect(feedback(page)).toHaveText('Модератора додано');
+  await expect(rows(page)).toHaveCount(3);
+  await expect(input).toHaveValue('');
+  const row = rows(page).filter({ hasText: 'Next' });
+  await row.getByRole('button', { name: 'Зняти роль' }).click();
+  await expect(row.locator('[data-mod-confirm]')).toContainText('Next більше не відкриє панель');
+  await row.getByRole('button', { name: 'Підтвердити' }).click();
+  await expect(feedback(page)).toHaveText('Роль знято');
+  await expect(rows(page)).toHaveCount(2);
+  expect(posts.at(-1).url).toContain('/api/staff/team/' + next.publicId);
+});
+
+for (const [name, path] of [['appeals', 'appeals'], ['people', 'people'], ['log', 'log'], ['team', 'team']]) {
+  test(`a role taken away while «${name}» is open`, async ({ app, seed, open }) => {
+    const { admin } = await team(app, seed);
+    const other = appoint(app, await person(app, seed, 'Друга Адмін'));
+    const { page } = await visit(open, other, `/#/me/moderation/${path}`);
+    await expect(panel(page)).toBeVisible();
+    app.db.prepare('UPDATE staff SET revoked_at = ? WHERE user_id = ?').run(at(), other.userId); // an administrator is revoked by the owner
+    if (path === 'people') await find(page, admin.publicId);
+    else await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(panel(page)).toHaveCount(0);
+    await expect(shield(page)).toHaveCount(0);
+  });
+}
+
+test('a hostile name and hostile input stay text in every new section; a search by friend code', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  const tag = HOSTILE_NAME; // the database refuses angle brackets in a name
+  const bad = await appealed(open, app, seed, mod, tag);
+  app.db.prepare('UPDATE user_social_settings SET friend_code = ? WHERE user_id = ?').run('0123456789AB', bad.userId);
+  const named = appoint(app, await person(app, seed, '&lt;b&gt; Марко'), admin);
+  const { page } = await visit(open, admin, '/#/me/moderation/appeals');
+  const clean = () => expect(panel(page).locator('img, b b')).toHaveCount(0);
+  await expect(rows(page).locator('b')).toHaveText(tag);
+  await clean();
+  await page.goto('/#/me/moderation/people');
+  await find(page, HOSTILE);
+  await expect(panel(page)).toContainText('Нікого не знайдено');
+  await expect(panel(page).locator('#mod-find')).toHaveValue(HOSTILE.slice(0, 64)); // the longest a search may be
+  await clean();
+  await find(page, '0123-4567-89ab');
+  await expect(cardOf(page, bad).locator('h2')).toHaveText(tag);
+  await cardOf(page, bad).getByRole('button', { name: 'Покарати' }).click();
+  await expect(decision(page)).toContainText(`Покарати: ${tag}`);
+  await clean();
+  await page.goto('/#/me/moderation/log');
+  await expect(panel(page).locator('.me-table')).toContainText(tag);
+  await clean();
+  await page.goto('/#/me/moderation/team');
+  const row = rows(page).filter({ hasText: named.name });
+  await row.getByRole('button', { name: 'Зняти роль' }).click();
+  await expect(row.locator('[data-mod-confirm]')).toContainText(`${named.name} більше не відкриє панель`);
+  await panel(page).getByLabel(/^Id профілю/).fill(HOSTILE);
+  await panel(page).getByRole('button', { name: 'Додати' }).click();
+  const ask = panel(page).getByRole('button', { name: 'Підтвердити' });
+  if (await ask.count() === 2) await ask.last().click();
+  expect(HOSTILE).toContain(await panel(page).getByLabel(/^Id профілю/).inputValue());
+  await clean();
+});
+
+test('reduced motion: nothing moves in the sections of an administrator', async ({ app, seed, open }) => {
+  const { admin, mod } = await team(app, seed);
+  const target = await appealed(open, app, seed, mod, 'Still');
+  const { page } = await open(admin);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await recordMotion(page);
+  const still = () => expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect.getTiming().duration > 1).length)).toBe(0);
+  await page.goto('/#/me/moderation/appeals');
+  await rows(page).getByRole('button', { name: 'Зняти покарання' }).click();
+  await still();
+  await tab(page, 'Люди').click();
+  await find(page, target.publicId);
+  await cardOf(page, target).getByRole('button', { name: 'Покарати' }).click();
+  await still();
+  await tab(page, 'Журнал').click();
+  await expect(panel(page).locator('.me-table')).toBeVisible();
+  await still();
+  await tab(page, 'Команда').click();
+  await rows(page).getByRole('button', { name: 'Зняти роль' }).click();
+  await still();
+});
+
+test('the confirmation with Google leads back to the section and keeps what was typed', async ({ app, seed, open }) => {
+  const { admin } = await team(app, seed);
+  const target = await person(app, seed, 'Birchwood');
+  const { page } = await visit(open, admin, '/#/me/moderation/people');
+  const stale = () => confirm(app, admin, at() - 3600);
+  const google = async () => {
+    app.state.googleClaims = { sub: admin.sub };
+    await page.getByRole('button', { name: 'Підтвердити через Google' }).click();
+  };
+  await find(page, target.publicId);
+  await cardOf(page, target).getByRole('button', { name: 'Покарати' }).click();
+  await pick(page).selectOption('4');
+  await choose(page, 'Заблокувати', '7 днів');
+  await act(page, 'Покарати').click();
+  stale();
+  await yes(page).click();
+  await google();
+  await expect(page).toHaveURL(/#\/me\/moderation\/people$/);
+  await expect(panel(page).locator('#mod-find')).toHaveValue(target.publicId);
+  await expect(pick(page)).toHaveValue('4');
+  await expect(radios(page, 'Заблокувати').getByRole('radio', { name: '7 днів' })).toBeChecked();
+  expect(sanctions(app, target)).toEqual([]);
+
+  await page.goto('/#/me/moderation/team');
+  await expect(rows(page)).toHaveCount(2);
+  await panel(page).getByLabel(/^Id профілю/).fill(target.publicId);
+  await panel(page).getByRole('button', { name: 'Додати' }).click();
+  stale();
+  await panel(page).getByRole('button', { name: 'Підтвердити' }).click();
+  await google();
+  await expect(page).toHaveURL(/#\/me\/moderation\/team$/);
+  await expect(panel(page).getByLabel(/^Id профілю/)).toHaveValue(target.publicId);
+  expect(count(app, 'SELECT count(*) n FROM staff')).toBe(2);
+});
+
+test('keyboard across the tabs; a name that only looks the same is told apart', async ({ app, seed, open }) => {
+  const { admin } = await team(app, seed);
+  const target = await person(app, seed, 'Admin Iva');
+  await report(open, await person(app, seed, SECRETS[0]), target, 2);
+  setProfile(app, target, { name: 'Admin \u0406va' }); // a Cyrillic letter in the place of the Latin one
+  await report(open, await person(app, seed, SECRETS[1]), target, 2);
+  const { page } = await openCase(open, admin, app, target);
+  await expect(panel(page).getByText('виглядає так само, але інші символи')).toHaveCount(1);
+  await page.goto('/#/me/moderation');
+  await tab(page, 'Скарги').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page).toHaveURL(/moderation\/appeals$/);
+  await expect(tab(page, 'Оскарження')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(page).toHaveURL(/moderation\/team$/);
+  await expect(tab(page, 'Команда')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(page).toHaveURL(/#\/me\/moderation$/);
+  await expect(tab(page, 'Скарги')).toBeFocused();
+});
+
+test('«Безпека» shows the public id with a button that copies it, only while moderation is on', async ({ app, seed, open }) => {
+  const aster = await person(app, seed, 'Aster');
+  const { page, context } = await visit(open, aster, '/#/me/security');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const row = page.locator('[data-public-id]');
+  await expect(row).toContainText(aster.publicId);
+  await row.getByRole('button', { name: 'Копіювати' }).click();
+  await expect(page.locator('#toasts')).toContainText('Id профілю скопійовано');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(aster.publicId);
+  app.env.MODERATION = undefined;
+  await page.reload();
+  await expect(page.locator('.sec-status')).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
+for (const width of [1440, 390, 320]) {
+  test(`${width} px: the sections of an administrator fit, also with wider letters`, async ({ app, seed, open }) => {
+    const { admin, mod } = await team(app, seed);
+    const target = await appealed(open, app, seed, mod, 'Олександра-Вікторія Старокостян', 'Безпробільнийтекст'.repeat(12));
+    const { page } = await open(admin);
+    await page.setViewportSize({ width, height: 900 });
+    const check = async () => {
+      if (width < 760) {
+        expect(await page.locator('.me-content').evaluate((root) => [...root.querySelectorAll('button, a.btn, a.me-who, a.link-b, select, input:not([type=radio]), .me-seg label')]
+          .filter((el) => el.offsetParent && el.getBoundingClientRect().height < 43.5).map((el) => el.outerHTML.slice(0, 80)))).toEqual([]);
+      }
+      expect(await fits(page)).toBe(true);
+      await widerText(page, { measure: '.me-content h2', spacing: '.2em' });
+      expect(await fits(page)).toBe(true);
+    };
+    for (const path of ['appeals', 'people', 'log', 'team']) {
+      await page.goto('/#/me/moderation/' + path);
+      await page.reload();
+      if (path === 'people') {
+        await find(page, target.publicId);
+        await cardOf(page, target).getByRole('button', { name: 'Покарати' }).click();
+        await pick(page).selectOption('1');
+        await choose(page, 'Що порушує правило', 'Обидва');
+      } else if (path === 'appeals') await rows(page).getByRole('button', { name: 'Зняти покарання' }).click();
+      else if (path === 'log') await expect(panel(page).locator('.me-table')).toBeVisible();
+      else await rows(page).getByRole('button', { name: 'Зняти роль' }).click();
+      await check();
     }
   });
 }

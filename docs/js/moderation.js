@@ -1,16 +1,24 @@
 // The panel of the team at #/me/moderation (Phase 11.3), see project-docs/MODERATION_API.md. This file is
 // the frame: who may see it, the tabs, the confirmation with Google and the requests. Every section is a
 // module moderation-*.js in SECTIONS below:
-//   { key, title, admin, paths, open(view, context) }
+//   { key, title, admin, paths, open(view, context), peek(api) }
 // `paths` are the words after #/me/moderation/ that lead to it ('' for the address without one). open()
-// draws into `view` and returns { refresh() }; `context` is described at viewModeration.
-import { call, confirmByGoogle, send } from './auth.js?v=my3rasp4';
-import { casesSection } from './moderation-cases.js?v=my3rasp4';
-import { announce, failure, sectionKeys, nextTab } from './friends.js?v=my3rasp4';
-import { appear, esc, icon, play } from './ui.js?v=my3rasp4';
+// draws into `view` and returns { refresh() }; `context` is described at viewModeration. peek() is the number
+// of its tab while another section is shown.
+import { call, confirmByGoogle, send } from './auth.js?v=my3t23py';
+import { appealsSection } from './moderation-appeals.js?v=my3t23py';
+import { casesSection } from './moderation-cases.js?v=my3t23py';
+import { logSection } from './moderation-log.js?v=my3t23py';
+import { peopleSection } from './moderation-people.js?v=my3t23py';
+import { teamSection } from './moderation-team.js?v=my3t23py';
+import { announce, failure, sectionKeys, nextTab } from './friends.js?v=my3t23py';
+import { appear, esc, icon, play } from './ui.js?v=my3t23py';
 
-const SECTIONS = [casesSection];
+const SECTIONS = [casesSection, appealsSection, peopleSection, logSection, teamSection];
 const ROLE = { admin: ['gold', 'Адміністратор'], moderator: ['', 'Модератор'] };
+
+// The tab that was chosen keeps the focus on the page that takes its place.
+let chosen = '';
 
 export function viewModeration(root, { me, signal, onSocialChange, renderAvatar, reveal }) {
   const role = me.staff.role;
@@ -93,7 +101,7 @@ export function viewModeration(root, { me, signal, onSocialChange, renderAvatar,
       const badge = shell.querySelector(`[data-mod-count="${key}"]`);
       if (!badge) return;
       badge.hidden = !number;
-      badge.textContent = number;
+      badge.textContent = number || '';
     },
   };
 
@@ -107,16 +115,32 @@ export function viewModeration(root, { me, signal, onSocialChange, renderAvatar,
   });
   shell.addEventListener('click', (event) => {
     const tab = event.target.closest('[data-mod-tab]');
-    if (tab) location.hash = `#/me/moderation${tab.dataset.modTab === mine[0].key ? '' : '/' + tab.dataset.modTab}`;
+    if (!tab || tab.dataset.modTab === section.key) return;
+    chosen = tab.dataset.modTab;
+    location.hash = `#/me/moderation${chosen === mine[0].key ? '' : '/' + chosen}`;
   });
+
+  // The numbers of the tabs that are not shown. Without them the tabs work all the same.
+  function peek() {
+    if (bare || !me.staff.open) return;
+    for (const other of mine) {
+      if (other === section || !other.peek) continue;
+      other.peek(api).then((number) => { if (live()) context.count(other.key, number); }, () => {});
+    }
+  }
 
   root.refreshFriends = () => {
     if (!live()) return;
     void onSocialChange();
+    peek();
     return shown?.refresh();
   };
   signal.addEventListener('abort', () => { delete root.refreshFriends; }, { once: true });
   reveal(root);
+  const focused = chosen === section.key;
+  chosen = '';
   if (!me.staff.open) return gate();
+  if (focused) shell.querySelector(`[data-mod-tab="${section.key}"]`).focus({ preventScroll: true });
+  peek();
   shown = section.open(view, context);
 }

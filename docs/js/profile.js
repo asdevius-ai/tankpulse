@@ -3,21 +3,21 @@
 import {
   UNCONFIRMED, UNSENT, adoptSession, authConfig, call, inviteWayBack, paintSocialIndicators, readOwn, refreshSocialSummary, returnToInvite, send,
   viewAccount,
-} from './auth.js?v=my3rasp4';
-import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my3rasp4';
-import { viewRatings } from './boards.js?v=my3rasp4';
-import { readBattle } from './battledata.js?v=my3rasp4';
-import { CONFIG } from './config.js?v=my3rasp4';
-import { tooMany, viewFriends } from './friends.js?v=my3rasp4';
-import { viewModeration } from './moderation.js?v=my3rasp4';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my3rasp4';
-import { viewFriend } from './friend.js?v=my3rasp4';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my3rasp4';
-import { rollingWn8, summarize } from './wn8.js?v=my3rasp4';
+} from './auth.js?v=my3t23py';
+import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my3t23py';
+import { viewRatings } from './boards.js?v=my3t23py';
+import { readBattle } from './battledata.js?v=my3t23py';
+import { CONFIG } from './config.js?v=my3t23py';
+import { tooMany, viewFriends } from './friends.js?v=my3t23py';
+import { viewModeration } from './moderation.js?v=my3t23py';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my3t23py';
+import { viewFriend } from './friend.js?v=my3t23py';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my3t23py';
+import { rollingWn8, summarize } from './wn8.js?v=my3t23py';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my3rasp4';
+} from './ui.js?v=my3t23py';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],

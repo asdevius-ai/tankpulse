@@ -1,6 +1,6 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my3rasp4';
-import { openReport, reportsOn } from './report.js?v=my3rasp4';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3rasp4';
+import { INVITE_CODE, call, send } from './auth.js?v=my3t23py';
+import { openReport, reportsOn } from './report.js?v=my3t23py';
+import { appear, ease, esc, flashCopied, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3t23py';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -375,7 +375,6 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   // The list on screen in the order of its rows, null while there is a skeleton or an error instead.
   let drawn = null;
   let opened = false;
-  let copied;
   let summary = null;
   let settings = null;
   let search = null;
@@ -843,21 +842,8 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     void Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => {
       if (!live()) return;
       status(said);
-      confirmCopy(button);
+      flashCopied(button);
     }).catch(() => { if (live()) alert.innerHTML = failure(failed); });
-  }
-
-  // The words are in the status message; the button answers with a tick for a moment.
-  function confirmCopy(button) {
-    const show = (name) => { button.querySelector('.ico').outerHTML = icon(name); };
-    clearTimeout(copied);
-    show('check');
-    button.classList.add('friends-copied');
-    play(button.querySelector('.ico'), pop, 350);
-    copied = setTimeout(() => {
-      show('copy');
-      button.classList.remove('friends-copied');
-    }, 1600);
   }
 
   function onClick(event) {

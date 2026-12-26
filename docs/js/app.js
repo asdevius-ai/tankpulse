@@ -1,16 +1,17 @@
-import { CONFIG } from './config.js?v=my3rasp4';
-import { rollingWn8, summarize } from './wn8.js?v=my3rasp4';
+import { CONFIG } from './config.js?v=my3t23py';
+import { rollingWn8, summarize } from './wn8.js?v=my3t23py';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my3rasp4';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3rasp4';
-import { viewBattle } from './battle.js?v=my3rasp4';
-import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3rasp4';
-import { viewProfile } from './profile.js?v=my3rasp4';
-import { viewInvite } from './invite.js?v=my3rasp4';
-import { viewUnsubscribe } from './unsubscribe.js?v=my3rasp4';
-import { viewRules } from './rules-page.js?v=my3rasp4';
+} from './ui.js?v=my3t23py';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3t23py';
+import { viewBattle } from './battle.js?v=my3t23py';
+import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3t23py';
+import { viewProfile } from './profile.js?v=my3t23py';
+import { viewInvite } from './invite.js?v=my3t23py';
+import { viewUnsubscribe } from './unsubscribe.js?v=my3t23py';
+import { viewRules } from './rules-page.js?v=my3t23py';
+import { viewSuspended } from './suspended.js?v=my3t23py';
 
 const app = document.getElementById('app');
 const state = {
@@ -782,7 +783,7 @@ function syncTabs(tab) {
 }
 
 const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
-const tabFor = (a) => (['me', 'invite', 'unsubscribe', 'rules'].includes(a) ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
+const tabFor = (a) => (['me', 'invite', 'unsubscribe', 'rules', 'suspended'].includes(a) ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 let profileRequest;
 let profileResume;
 
@@ -814,6 +815,7 @@ async function route() {
     else if (a === 'auth') await viewAuthRoute(app, b, arg || '');
     else if (a === 'unsubscribe') viewUnsubscribe(app, b || '');
     else if (a === 'rules') viewRules(app, b);
+    else if (a === 'suspended') await viewSuspended(app);
     else if (a === 'me') {
       profileRequest = new AbortController();
       const root = document.createElement('div');
@@ -842,10 +844,10 @@ onAccountChange(() => {
 window.addEventListener('pagehide', () => {
   profileRequest?.abort();
   // The rules hold nothing of anybody and stay for the way back.
-  app.querySelector('.me-view:not(.rules-page)')?.remove();
+  app.querySelector('.me-view:not(.rules-page), .suspended-page')?.remove();
 });
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted && /^#\/(me|account|invite)(\/|$)/.test(location.hash)) route();
+  if (event.persisted && /^#\/(me|account|invite|suspended)(\/|$)/.test(location.hash)) route();
 });
 function resumeProfile(root) {
   if (profileResume?.root === root) return profileResume.promise;

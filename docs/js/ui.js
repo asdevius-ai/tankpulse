@@ -1,5 +1,5 @@
 // UI helpers: formatting, icons, WN8 badges/ring, sortable tables, animated SVG chart, toasts.
-import { WN8_SCALE, wn8Band } from './wn8.js?v=my3rasp4';
+import { WN8_SCALE, wn8Band } from './wn8.js?v=my3t23py';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -127,6 +127,19 @@ export const appear = [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 
 export const pop = [{ transform: 'scale(.4)' }, { transform: 'none' }];
 export function play(element, frames, duration = 280, delay = 0) {
   if (element && !reduced()) element.animate(frames, { duration, delay, easing: ease, fill: 'backwards' });
+}
+// A button «Копіювати» answers with a tick for a moment; the words are said elsewhere.
+const ticks = new WeakMap();
+export function flashCopied(button) {
+  const show = (name) => { button.querySelector('.ico').outerHTML = icon(name); };
+  clearTimeout(ticks.get(button));
+  show('check');
+  button.classList.add('friends-copied');
+  play(button.querySelector('.ico'), pop, 350);
+  ticks.set(button, setTimeout(() => {
+    show('copy');
+    button.classList.remove('friends-copied');
+  }, 1600));
 }
 
 /** Number that animates from 0 when countUp() runs over its container. */

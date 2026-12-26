@@ -5,9 +5,13 @@
 .me-view .md-quote { margin: 4px 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--line2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
 .me-view :is(.mod-panel, .mod-mine) .rows li { flex-wrap: wrap; }
 .me-view .mod-panel .rows li > :is(.me-who, a.me-who) { flex: 1 1 140px; }
+/* A choice of more than two goes under its words, which keep the whole width. */
+.me-view .mod-panel .me-priv-row.mod-wide > div:first-child { flex-basis: 100%; }
 /* A switch «Неправда» once it is on. */
 .me-view .me-acts [data-false][aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
-.me-view .mod-effects { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13.5px; }
+.me-view .mod-effects { flex: 1 0 100%; display: grid; gap: 4px; font-size: 13.5px; }
+/* A question inside a row takes the whole line under it. */
+.me-view .mod-panel .rows .me-acts[data-mod-confirm] { flex: 1 0 100%; }
 .me-view .mod-panel [data-mod-foot] { display: grid; gap: 12px; }
 .me-view .mod-panel form select { width: 100%; }
 .me-view .mod-panel form .btn { white-space: normal; max-width: 100%; }
@@ -19,3 +23,21 @@
   .me-view .me-touch .me-priv .me-seg label { min-height: 44px; }
   .me-view .mod-rule { min-height: 44px; }
 }
+/* On a phone a line of the log is a card, as a rule on the page of the rules: what was done comes first. */
+@media (max-width: 600px) {
+  .me-view .mod-log { border: 0; border-radius: 0; }
+  .me-view .mod-log :is(table, tbody) { display: block; }
+  .me-view .mod-log thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .me-view .mod-log tbody tr { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+  .me-view .mod-log tbody tr + tr { margin-top: 10px; }
+  .me-view .mod-log tbody td { display: block; padding: 0; border: 0; background: none; white-space: normal; overflow-wrap: anywhere; font-size: 13.5px; }
+  .me-view .mod-log .mod-what { order: -3; font-weight: 650; font-size: 14.5px; }
+  .me-view .mod-log .mod-about { order: -2; }
+  .me-view .mod-log .mod-none { display: none; }
+  .me-view .mod-log .mod-detail { order: -1; }
+  .me-view .mod-log :is(.mod-when, .mod-who) { color: var(--muted); font-size: 12.5px; }
+}
+/* The page of a suspended person is one of the sign-in pages, which have no links as buttons. */
+.auth :is(.auth-touch, .me-form) .btn { justify-content: center; min-height: 44px; }
+.auth .auth-touch p { margin: 0; }
+.auth .mod-rule { display: inline-flex; align-items: center; min-height: 44px; }

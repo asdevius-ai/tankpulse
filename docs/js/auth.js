@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my3rasp4';
-import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my3rasp4';
+import { CONFIG } from './config.js?v=my3t23py';
+import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my3t23py';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -69,10 +69,12 @@ const MESSAGES = {
 };
 const message = (code) => MESSAGES[code] || 'Не вдалося виконати дію.';
 
-export async function call(path, { method = 'GET', body, withCsrf = false, signal, keepalive } = {}) {
+// `token` is that of the pass of a suspended person, which is no session and has its own.
+export async function call(path, { method = 'GET', body, withCsrf = false, token, signal, keepalive } = {}) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (withCsrf) headers['X-CSRF-Token'] = csrf || '';
+  if (token) headers['X-CSRF-Token'] = token;
   let res;
   try {
     res = await fetch(base() + path, {
@@ -498,6 +500,9 @@ export function bindProviders(app) {
   }));
 }
 
+// For the page of a suspended person, which looks signed out: the server ends the session with the pass.
+export const forgetSignedIn = () => { if (signedIn) void refreshState(); };
+
 async function viewLogin(app) {
   // Pages send an ended session here: the header must not keep the previous profile.
   if (signedIn) void refreshState();
@@ -510,7 +515,16 @@ async function viewLogin(app) {
     <p class="muted">${config.email_signup ? '<a href="#/auth/register">Реєстрація поштою</a> · <a href="#/auth/forgot">Забули пароль?</a>'
     : 'Новий профіль створюйте через Google або Wargaming. Поштою входять лише ті, хто вже має пароль.'}</p>`);
   bind(app, async ({ email, password }) => {
-    await call('/api/auth/login', { method: 'POST', body: { email, key: await deriveKey(email, password) } });
+    try {
+      await call('/api/auth/login', { method: 'POST', body: { email, key: await deriveKey(email, password) } });
+    } catch (err) {
+      // The password was right and the profile is suspended: the server has given a pass instead.
+      if (err.message !== 'suspended') throw err;
+      await refreshState();
+      accountChanges.postMessage(null);
+      location.hash = '#/suspended';
+      return;
+    }
     await refreshState();
     accountChanges.postMessage(null);
     if (!openPendingInvite()) location.hash = '#/me';
@@ -743,7 +757,10 @@ export async function viewAccount(app, section, freshToken = null) {
       <span class="tag ${me.recent ? 'good' : 'warn'}">${me.recent ? 'активне' : 'потрібне підтвердження'}</span></div>
       <div class="sec-facts"><div><span class="muted small">Способи входу</span><b>${me.identities.length}</b></div>
         <div><span class="muted small">Активні сесії</span><b>${me.sessions.length}</b></div>
-        <div><span class="muted small">Ігрові акаунти</span><b>${me.games.length}/2</b></div></div></section>
+        <div><span class="muted small">Ігрові акаунти</span><b>${me.games.length}/2</b></div></div>
+      ${config.moderation ? `<ul class="rows"><li data-public-id><span class="r-ico" aria-hidden="true">${icon('user')}</span>
+        <div><span><b>Ваш id профілю</b></span><span class="muted small">${esc(me.user.public_id)}</span></div>
+        <button type="button" class="btn sm" data-copy-id>${icon('copy')}Копіювати</button></li></ul>` : ''}</section>
     <section class="me-panel"><div class="me-sec"><h2>Способи входу</h2><span class="count">${me.identities.length}</span></div><ul class="rows">${identities}</ul>
       ${providerButtons('link') ? '<p class="muted small">Додати ще один спосіб входу:</p>' : ''}${providerButtons('link')}${wgNameNote(me)}
       ${hasEmail ? '' : !config.email_signup ? '<p class="muted small">Додати пошту поки не можна: листи ще не надсилаємо.</p>' : `<form class="auth-form" data-form="link-email">${field('email', 'Додати пошту', 'email', 'autocomplete="email"')}
@@ -866,6 +883,13 @@ export async function viewAccount(app, section, freshToken = null) {
     await call('/api/auth/logout-all', { method: 'POST', withCsrf: true });
     accountChanges.postMessage(null);
   }));
+  app.querySelector('[data-copy-id]')?.addEventListener('click', async ({ currentTarget }) => {
+    try {
+      await navigator.clipboard.writeText(me.user.public_id);
+      flashCopied(currentTarget);
+      toast('Id профілю скопійовано.');
+    } catch { toast('Не вдалося скопіювати. Виділіть id і скопіюйте вручну.'); }
+  });
   const tokenBox = app.querySelector('.token-once');
   tokenBox?.querySelector('[data-copy-token]').addEventListener('click', async () => {
     const status = tokenBox.querySelector('[role=status]');
@@ -904,7 +928,7 @@ export async function viewAuthRoute(app, section, arg) {
     if (signedIn && pending) {
       let context;
       try { context = JSON.parse(pending); } catch { /* Discard an invalid continuation. */ }
-      if (context && Date.now() - context.at < 600_000 && /^#\/me\/((games|security)(\/\d+)?|moderation(\/case\/[0-9a-f]{10})?)$/.test(context.route)) {
+      if (context && Date.now() - context.at < 600_000 && /^#\/me\/((games|security)(\/\d+)?|moderation(\/(appeals|people|log|team|case\/[0-9a-f]{10}))?)$/.test(context.route)) {
         // The panel of moderation has no action to repeat: the person presses again after looking.
         if (arg === 'reauthenticated' && !context.route.startsWith('#/me/moderation')) returnedAction = context;
         else toast(esc(message(arg)));
