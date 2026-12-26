@@ -1,22 +1,22 @@
-import { CONFIG } from './config.js?v=my4c4f3d';
-import { rollingWn8, summarize } from './wn8.js?v=my4c4f3d';
+import { CONFIG } from './config.js?v=my4d1ng4';
+import { rollingWn8, summarize } from './wn8.js?v=my4d1ng4';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, emptyHtml, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my4c4f3d';
-import { setupSearch } from './search.js?v=my4c4f3d';
-import { setupServices, viewMods, viewPm, viewTank, viewThresholds } from './services.js?v=my4c4f3d';
-import { viewBattle } from './battle.js?v=my4c4f3d';
+} from './ui.js?v=my4d1ng4';
+import { setupSearch } from './search.js?v=my4d1ng4';
+import { setupServices, viewMods, viewPm, viewTank, viewThresholds } from './services.js?v=my4d1ng4';
+import { viewBattle } from './battle.js?v=my4d1ng4';
 import {
   authConfig, initAuth, isGuest, isSignedIn, leaveInvite, onAccountChange, onSession, paintSocialIndicators, readPerson, refreshSocialSummary, setAway, syncSession,
   viewAuthRoute,
-} from './auth.js?v=my4c4f3d';
-import { drawSections, drawTabs, guestHtml, markTab, place, titleOf } from './navigation.js?v=my4c4f3d';
-import { viewProfile } from './profile.js?v=my4c4f3d';
-import { viewInvite } from './invite.js?v=my4c4f3d';
-import { viewUnsubscribe } from './unsubscribe.js?v=my4c4f3d';
-import { viewRules } from './rules-page.js?v=my4c4f3d';
-import { viewSuspended } from './suspended.js?v=my4c4f3d';
+} from './auth.js?v=my4d1ng4';
+import { drawSections, drawTabs, guestHtml, markTab, place, titleOf } from './navigation.js?v=my4d1ng4';
+import { viewProfile } from './profile.js?v=my4d1ng4';
+import { viewInvite } from './invite.js?v=my4d1ng4';
+import { viewUnsubscribe } from './unsubscribe.js?v=my4d1ng4';
+import { viewRules } from './rules-page.js?v=my4d1ng4';
+import { viewSuspended } from './suspended.js?v=my4d1ng4';
 
 const app = document.getElementById('app');
 const tabs = document.querySelector('.tabs');
@@ -817,7 +817,6 @@ function drawMenu(next) {
   paintSocialIndicators();
   document.title = titleOf(next);
   document.body.classList.toggle('nv-guest-home', Boolean(next.home && isGuest()));
-  search.place(null);
 }
 
 // `inside`: the address has changed under a page that stays. The sections of «Друзі» and «Рейтинги» then
@@ -849,6 +848,7 @@ async function route({ inside = false } = {}) {
   app.querySelector(a === 'rules' ? '.me-view:not(.rules-page)' : '.me-view')?.remove();
   const view = ++state.view;
   state.reload = null;
+  search.place(null);
   drawMenu(next);
   window.scrollTo({ top: 0, behavior: 'instant' });
   // A page of Player Center may leave while it is still being read: it ends its own requests.

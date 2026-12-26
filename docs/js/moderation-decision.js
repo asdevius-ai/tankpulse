@@ -1,9 +1,9 @@
 // The form of a punishment, shared by a case and «Люди» of the panel: the rule, what the table proposes and
 // the measures the person may give. What may be done comes from rules.js only; the server checks it again.
-import { KINDS, MODERATOR_SUSPENSION, RULES, beyond, moderatorMay, rule as ruleOf, table } from './rules.js?v=my4c4f3d';
-import { MOD_DRAFT } from './auth.js?v=my4c4f3d';
-import { stepWord } from './moderation-terms.js?v=my4c4f3d';
-import { esc, fmtDate, icon } from './ui.js?v=my4c4f3d';
+import { KINDS, MODERATOR_SUSPENSION, RULES, beyond, moderatorMay, rule as ruleOf, table } from './rules.js?v=my4d1ng4';
+import { MOD_DRAFT } from './auth.js?v=my4d1ng4';
+import { stepWord } from './moderation-terms.js?v=my4d1ng4';
+import { esc, fmtDate, icon } from './ui.js?v=my4d1ng4';
 
 export const KIND = { warning: 'Попередження', name: 'Ім’я прибрано', bio: 'Опис прибрано', social: 'Запити обмежено', suspension: 'Блокування' };
 export const STATE = { active: 'чинне', done: 'виконано', expired: 'строк минув', lifted: 'знято' };

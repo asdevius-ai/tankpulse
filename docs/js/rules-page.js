@@ -1,7 +1,7 @@
 // The page «Правила» at #/rules (Phase 11.2), open to everybody: it asks the server nothing. The words are
 // those of project-docs/MODERATION_RULES.md, the table comes from rules.js. #/rules/<n> marks rule n.
-import { reveal } from './profile.js?v=my4c4f3d';
-import { RULES } from './rules.js?v=my4c4f3d';
+import { reveal } from './profile.js?v=my4d1ng4';
+import { RULES } from './rules.js?v=my4d1ng4';
 
 const COLUMNS = ['№', 'Правило', 'Що саме', 'Уперше', 'Удруге', 'Утретє'];
 const MAIN = [

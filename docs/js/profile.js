@@ -2,24 +2,24 @@
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
 import {
   UNCONFIRMED, UNSENT, adoptSession, authConfig, call, inviteWayBack, readOwn, refreshSocialSummary, returnToInvite, send, showPerson, viewAccount,
-} from './auth.js?v=my4c4f3d';
-import { EMBLEMS, avatar } from './avatar.js?v=my4c4f3d';
-import { viewAchievements } from './achievements.js?v=my4c4f3d';
-import { viewRatings } from './boards.js?v=my4c4f3d';
-import { readBattle } from './battledata.js?v=my4c4f3d';
-import { CONFIG } from './config.js?v=my4c4f3d';
-import { tooMany, viewFriends } from './friends.js?v=my4c4f3d';
-import { viewModeration } from './moderation.js?v=my4c4f3d';
-import { pageTitle } from './navigation.js?v=my4c4f3d';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my4c4f3d';
-import { syncTag, trackTag, viewOverview } from './overview.js?v=my4c4f3d';
-import { viewFriend } from './friend.js?v=my4c4f3d';
-import { battleHead, battleRows, historySegments, nextSort, option, tankOptions } from './history.js?v=my4c4f3d';
-import { rollingWn8, summarize } from './wn8.js?v=my4c4f3d';
+} from './auth.js?v=my4d1ng4';
+import { EMBLEMS, avatar } from './avatar.js?v=my4d1ng4';
+import { viewAchievements } from './achievements.js?v=my4d1ng4';
+import { viewRatings } from './boards.js?v=my4d1ng4';
+import { readBattle } from './battledata.js?v=my4d1ng4';
+import { CONFIG } from './config.js?v=my4d1ng4';
+import { tooMany, viewFriends } from './friends.js?v=my4d1ng4';
+import { viewModeration } from './moderation.js?v=my4d1ng4';
+import { pageTitle } from './navigation.js?v=my4d1ng4';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my4d1ng4';
+import { syncTag, trackTag, viewOverview } from './overview.js?v=my4d1ng4';
+import { viewFriend } from './friend.js?v=my4d1ng4';
+import { battleHead, battleRows, historySegments, nextSort, option, tankOptions } from './history.js?v=my4d1ng4';
+import { rollingWn8, summarize } from './wn8.js?v=my4d1ng4';
 import {
   changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html,
-} from './ui.js?v=my4c4f3d';
+} from './ui.js?v=my4d1ng4';
 
 const PRIVACY = {
   profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],

@@ -291,6 +291,20 @@ test('a guest finds a recorded player from the first page', async ({ app, open }
   await expect(page).toHaveURL(new RegExp(`#/overall/${id}$`));
 });
 
+test('a nick typed before the first page is there moves into its search', async ({ app, open }) => {
+  const { nickname } = app.db.prepare('SELECT nickname FROM players WHERE active = 1').get();
+  const { page } = await open();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/players', async (request) => { await held; await request.continue(); });
+  await page.goto('/');
+  await field(page).fill(nickname.slice(0, 3));
+  release();
+  await expect(page.locator('[data-find-here] input')).toHaveValue(nickname.slice(0, 3));
+  await expect(page.locator('[data-find-here] input')).toBeFocused();
+  await expect(found(page).first()).toContainText(nickname);
+});
+
 for (const [width, height] of [[1440, 900], [900, 900], [390, 844], [320, 640]]) {
   test(`the header, the menu and the search stay inside ${width} px and are easy to press`, async ({ app, seed, open }) => {
     const aster = await person(app, seed, 'Щ'.repeat(32), { games: 2 });

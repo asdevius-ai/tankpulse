@@ -504,16 +504,18 @@ for (const [status, answer] of Object.entries(STATUSES)) {
       await expect(headerLinks(page).last()).not.toBeEmpty();
     }
     await expect(bellNumber(signedIn.page)).toHaveText('99+');
-    for (const wide of [false, true]) {
+    // Letters of other systems are up to a quarter wider: DejaVu Sans of Linux is as wide as Verdana. Then spaced out as well.
+    for (const wide of ['', '.top, .top * { font-family: Verdana, "DejaVu Sans", sans-serif !important; }', '.top, .top * { letter-spacing: .12em !important; }']) {
       for (const { page } of [signedIn, guest]) {
-        // Letters of other systems are up to a quarter wider.
-        if (wide) await page.addStyleTag({ content: '.top, .top * { letter-spacing: .12em !important; }' });
+        if (wide) await page.addStyleTag({ content: wide });
         for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: 800 });
           const over = await page.locator('.top-in > *').or(headerLinks(page)).evaluateAll((list) => list.filter((el) => el.getClientRects().length)
             .filter((el) => el.getBoundingClientRect().left < -0.5 || el.getBoundingClientRect().right > innerWidth + 0.5).map((el) => el.className));
           expect(over, `${width}px${wide ? ', wide letters' : ''}`).toEqual([]);
           expect(await page.locator('.top-in').evaluate((el) => el.scrollWidth - el.clientWidth), `${width}px`).toBeLessThanOrEqual(0);
+          // Only letters spaced out by hand may cut the name of the site.
+          if (!wide.includes('spacing')) expect.soft(await page.locator(".brand > span").evaluate((el) => el.scrollWidth - el.clientWidth), `${width}px, the name, ${wide}`).toBeLessThanOrEqual(0);
         }
       }
     }

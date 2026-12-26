@@ -190,8 +190,10 @@ for (const [width, height] of [[1440, 900], [900, 900], [390, 844], [320, 640]])
     await expect(place(page)).toContainText('за WN8');
     await expect(news(page)).toBeVisible();
     await still(page);
-    // The longest name of a level.
-    const away = await page.locator('.me-hero .ring').evaluate((ring) => {
+    // The longest name of a level, also in the widest letters of other systems.
+    for (const font of ['inherit', 'Verdana, "DejaVu Sans", sans-serif']) {
+    const away = await page.locator('.me-hero .ring').evaluate((ring, letters) => {
+      ring.style.fontFamily = letters;
       const label = ring.querySelector('.center i');
       label.textContent = 'Дуже добре';
       const { left, top, width: size } = ring.getBoundingClientRect();
@@ -202,8 +204,9 @@ for (const [width, height] of [[1440, 900], [900, 900], [390, 844], [320, 640]])
         const far = Math.max(...[box.left, box.right].flatMap((x) => [box.top, box.bottom].map((y) => Math.hypot(x - left - size / 2, y - top - size / 2))));
         return 57 / 150 * size - far; // the inner edge of the line
       });
-    });
-    for (const gap of away) expect(gap, away.join()).toBeGreaterThan(1);
+    }, font);
+    for (const gap of away) expect(gap, `${font}: ${away.join()}`).toBeGreaterThan(1);
+    }
     const check = async () => {
       expect(await fits(page)).toBe(true);
       await inReach(page, panel(page).locator('a, button'));

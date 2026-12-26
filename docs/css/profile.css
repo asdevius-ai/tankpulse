@@ -260,7 +260,7 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .me-view .link-b { min-height: 44px; }
   .me-hero { grid-template-columns: auto minmax(0, 1fr); }
   .me-life { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .me-hero .ring { width: 108px; height: 108px; }
+  .me-hero .ring { width: 112px; height: 112px; }
   .me-hero .ring .center b { font-size: 20px; }
   .me-hero .ring .center > span, .me-hero .ring .center i { font-size: 10px; margin-top: 3px; }
   .me-hero .ring .center i { padding: 0; }

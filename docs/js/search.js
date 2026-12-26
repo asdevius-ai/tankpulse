@@ -1,6 +1,6 @@
 // One search for players and tanks (ADR-034), in the header and on the first page of a guest. Tanks are
 // found in the browser. Wargaming gets only what can be a nick, never a friend code.
-import { avatar, className, esc, icon, tankHtml } from './ui.js?v=my4c4f3d';
+import { avatar, className, esc, icon, tankHtml } from './ui.js?v=my4d1ng4';
 
 const plain = (text) => text.toLowerCase().replace(/[\s.\-_/()«»]/g, '');
 // Cyrillic letters that people type for the same tank names.
@@ -111,7 +111,21 @@ function finder(box, { tanks: reference, players, open, signedIn }, onClose = ()
     event.preventDefault();
     mark(event.key === 'ArrowDown' ? (active >= last ? 0 : active + 1) : active <= 0 ? last : active - 1);
   });
-  return { focus: () => input.focus(), visible: () => input.offsetParent !== null };
+  return {
+    focus: () => input.focus(),
+    visible: () => input.offsetParent !== null,
+    // What is typed moves to the search that takes the place of this one.
+    give() {
+      const typed = { value: input.value, focused: document.activeElement === input };
+      input.value = '';
+      close();
+      return typed;
+    },
+    take({ value, focused }) {
+      input.value = value;
+      if (focused) input.focus();
+    },
+  };
 }
 
 // The search of the header. On a narrow window it opens over the header by its button and has an arrow back.
@@ -141,5 +155,11 @@ export function setupSearch(top, context) {
   paint(false);
   button.addEventListener('click', () => (top.classList.contains('nv-finding') ? close(true) : open()));
   document.addEventListener('pointerdown', (event) => { if (!top.contains(event.target)) close(); });
-  return { open, close, place: (target) => { here = target ? finder(target, context) : null; } };
+  return { open, close, place(target) {
+    here = target ? finder(target, context) : null;
+    if (!here) return;
+    const typed = bar.give();
+    close();
+    here.take(typed);
+  } };
 }

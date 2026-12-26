@@ -1,16 +1,16 @@
 // «Огляд» of «Мій профіль» (ADR-034): the day of today in one screen. What needs an answer, Recent WN8, the
 // battles of today, the last ones, the place among friends, the progress and the collection. Longer periods
 // and charts are in «Статистика».
-import { loadProgress, progressSlot } from './achievements.js?v=my4c4f3d';
-import { CONFIG } from './config.js?v=my4c4f3d';
-import { actOn, actionButton, announce, apiFor, cardName, failure, friendHref, sectionKeys } from './friends.js?v=my4c4f3d';
-import { resultHtml, timeShort } from './history.js?v=my4c4f3d';
-import { TEXT } from './notifications.js?v=my4c4f3d';
-import { MINIMUM, ranked } from './ranking.js?v=my4c4f3d';
+import { loadProgress, progressSlot } from './achievements.js?v=my4d1ng4';
+import { CONFIG } from './config.js?v=my4d1ng4';
+import { actOn, actionButton, announce, apiFor, cardName, failure, friendHref, sectionKeys } from './friends.js?v=my4d1ng4';
+import { resultHtml, timeShort } from './history.js?v=my4d1ng4';
+import { TEXT } from './notifications.js?v=my4d1ng4';
+import { MINIMUM, ranked } from './ranking.js?v=my4d1ng4';
 import {
   accentFor, ago, appear, bandInfo, countUp, emptyHtml as empty, esc, fmt0, fmtDate, fmtPct, icon, num, pct, per, play, tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my4c4f3d';
-import { summarize } from './wn8.js?v=my4c4f3d';
+} from './ui.js?v=my4d1ng4';
+import { summarize } from './wn8.js?v=my4d1ng4';
 
 const WINDOW = 'd30';
 const LATEST = 7;

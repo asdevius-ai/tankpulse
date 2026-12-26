@@ -1,10 +1,10 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my4c4f3d';
-import { avatar as portrait } from './avatar.js?v=my4c4f3d';
-import { accountHtml, bindAccount, paintAccount } from './navigation.js?v=my4c4f3d';
-import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my4c4f3d';
+import { CONFIG } from './config.js?v=my4d1ng4';
+import { avatar as portrait } from './avatar.js?v=my4d1ng4';
+import { accountHtml, bindAccount, paintAccount } from './navigation.js?v=my4d1ng4';
+import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my4d1ng4';
 
 const base = () => CONFIG.API_BASE;
 let config = null;

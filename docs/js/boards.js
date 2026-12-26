@@ -1,10 +1,10 @@
 // The page #/me/ratings: the rating of friends (ratings.js, Phase 07.4) and of all players (players.js,
 // Phase 07.6) in one card. #/me/ratings/all opens all players. The way between them is in navigation.js.
-import { loading } from './friends.js?v=my4c4f3d';
-import { playersRating } from './players.js?v=my4c4f3d';
-import { REPEATS, REPEATS_ALL } from './ranking.js?v=my4c4f3d';
-import { friendsRating, periods, put } from './ratings.js?v=my4c4f3d';
-import { appear, play } from './ui.js?v=my4c4f3d';
+import { loading } from './friends.js?v=my4d1ng4';
+import { playersRating } from './players.js?v=my4d1ng4';
+import { REPEATS, REPEATS_ALL } from './ranking.js?v=my4d1ng4';
+import { friendsRating, periods, put } from './ratings.js?v=my4d1ng4';
+import { appear, play } from './ui.js?v=my4d1ng4';
 
 const BOARDS = {
   friends: { title: 'Рейтинг друзів', make: friendsRating },

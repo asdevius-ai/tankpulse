@@ -81,8 +81,14 @@ main:focus { outline: none; }
   .nv-finding :is(.top-me, .brand) { visibility: hidden; }
   .nv-finding #find .sugg { margin-left: -58px; }
 }
-@media (min-width: 761px) and (max-width: 1040px) { .tabs a .ico { display: none; } }
-@media (min-width: 761px) and (max-width: 840px) { .top-in { column-gap: 8px; } .tabs { gap: 0; } .tabs a { padding-inline: 6px; } }
+/* With very wide letters the name gives way, the buttons do not. */
+.top-in .brand, .top-in .brand > span { min-width: 0; }
+.top-in .brand > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 761px) and (max-width: 1040px) { .top-in { column-gap: 10px; } .tabs a .ico { display: none; } }
+@media (max-width: 430px) { .top-in .brand { gap: 7px; } }
+@media (max-width: 430px), (min-width: 761px) and (max-width: 1040px) { .brand small { display: none; } }
+@media (min-width: 761px) and (max-width: 840px) { .top-in { column-gap: 8px; } .tabs { gap: 0; } .tabs a { padding-inline: 5px; font-size: 13px; } }
+@media (min-width: 1041px) and (max-width: 1240px) { .top-in { column-gap: 16px; } }
 @media (max-width: 760px) {
   .top-in { gap: 8px; }
   .tabs { background: rgba(16, 18, 24, .95); }
