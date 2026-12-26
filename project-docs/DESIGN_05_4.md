@@ -202,7 +202,7 @@ $skill-installer install https://github.com/heydamir/unslop/tree/7b01aa91a3f0074
 Картка | `.me-panel`, вкладених карток немає
 Заголовок картки | `.me-sec` з `h2` ліворуч і `.count`, `.tag`, `.btn` чи `.me-seg` праворуч
 Дві колонки | `.me-two` (7 : 5) або `.me-grid` (5 : 7), до 980 px стають однією
-Перемикач | `segment()` з `ui.js`: `.me-seg` з `button`, вибраний має `.on` і `aria-pressed`. Вкладки всередині розділу — `.me-seg.me-tabs` з `role="tablist"`, `aria-selected`, стрілками, Home і End. Що не вміщається, переходить на наступний рядок
+Перемикач | `segment()` з `ui.js`: `.me-seg` з `button`, вибраний має `.on` і `aria-pressed`. Вкладки на сторінці людини — `.me-seg.me-tabs` з `role="tablist"`, `aria-selected`, стрілками, Home і End. Що не вміщається, переходить на наступний рядок
 Список | `ul.rows > li`: `.ava` або `.r-ico`, далі `.me-who` (`b` і `p.muted.small`), далі `.me-acts` з кнопками. До 760 px кнопки переходять на свій рядок. Ім’я, що веде на сторінку людини, — `a.me-who`. Рядки людей малює `renderRows()` з `friends.js`, кнопки — `actsHtml()`, натискання — `rowClick()`, дію виконує `actOn()`, перемальовування з рухом — `moveRows()`
 Таблиця | `.me-table`, числа з `.num`. Вона прокручується у власній рамці. Рейтинг — `headHtml()`, `tableHtml()`, `rowHtml()`, `personHtml()` і `putRows()` з `ratings.js`. Різниця двох чисел — `changeHtml()` з `ui.js` (`.dl`)
 Історія боїв | `battleHead()` і `battleRows()` з `history.js`: `.me-blist`, рядки `.me-battle`, дні `.me-daysep`. Зайві стовпці додає лише власна вкладка
@@ -218,7 +218,8 @@ $skill-installer install https://github.com/heydamir/unslop/tree/7b01aa91a3f0074
 Завантаження | `.me-loading` з `role="status"`, текстом `.sr-only` і трьома `.sk`. Видно через 120 мс, тож швидка відповідь не блимає
 Помилка | `.me-error` з іконкою `alert`, текстом у `role="alert"` і кнопкою повтору
 Результат дії | `.me-feedback` з `role="status"`, порожній елемент завжди в DOM. Помилка дії — `.me-alert` з `.me-error` усередині. Текст ставить `announce()` з `friends.js`
-Шапка | дзвоник `.auth-link.top-bell` поруч з «Акаунт» в обгортці `.top-me`, ціль 44 px. До 1240 px короткі підписи, на 761–900 px дозволено перенесення. Бічної прокрутки немає від 320 px
+Меню ([ADR-034](../DECISIONS.md#adr-034)) | вкладки й розділи — таблиці `TABS` і `SECTIONS` у `navigation.js`, стилі — `navigation.css`. Новий розділ — рядок у `SECTIONS`, він з'являється в одному рядку під шапкою як посилання з `aria-current`. Внутрішніх рядків вкладок на сторінці більше немає. Акаунт, модерація й вихід — у меню аватара `.nv-menu`
+Шапка | один рядок без перенесення: вкладки, пошук, дзвоник `.auth-link.top-bell`, аватар `.nv-me`, цілі 44 px. До 1100 px пошук відкривається кнопкою, до 1040 px вкладки без іконок, до 760 px вкладки внизу екрана. Бічної прокрутки немає від 320 px
 
 Кольори, лінії й крива — лише змінні `:root` із `style.css`. Іконки — `icon()` з `ui.js`. Дані сервера потрапляють у розмітку лише через `esc()`.
 

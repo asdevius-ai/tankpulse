@@ -35,7 +35,7 @@ A record's time is the account's `last_battle_time`. The Worker also stores `acc
 
 ## Static data for the services
 
-The services tab runs entirely in the browser:
+The tabs «Танки» and «Мод» run entirely in the browser:
 
 - poliroid.me (CORS-enabled) for mark of excellence and Ace Tanker thresholds;
 - the Wargaming API with the public frontend application_id for player tanks, marks and mastery;
