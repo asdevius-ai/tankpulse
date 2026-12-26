@@ -137,6 +137,10 @@ CREATE TABLE suspended_visits (
   expires_at INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX suspended_visits_expiry ON suspended_visits(expires_at);
+CREATE INDEX suspended_visits_user ON suspended_visits(user_id, expires_at);
+
+-- An administrator looks for a name among hidden people as well, which social_search (0007) does not hold.
+CREATE INDEX staff_search ON user_social_settings(search_key) WHERE search_key IS NOT NULL;
 
 -- --- the log -----------------------------------------------------------------------------------
 -- Ids only: no names, no texts, no reporter. Rows cannot be changed, and are deleted only after two years.

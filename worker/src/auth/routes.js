@@ -10,6 +10,7 @@ import {
 import { RECENT, body, session } from './request.js';
 import { GAME_ROUTES, gameRows, shapeGames } from './games.js';
 import { FRESH_AGE } from './staff.js';
+import { PASS, clearPass, issuePass, openSuspension, settle, suspension } from './suspended.js';
 import { audit, auditStatement, cleanupDue, limit } from './guard.js';
 import { withinBurst } from './quota.js';
 import { CLIENT_KDF, hashPassword, validKey, verifyPassword } from './password.js';
@@ -41,6 +42,37 @@ async function signIn(req, env, userId, identity = null) {
       .bind(now(), old.family).run();
   }
   return issueSession(env, userId, identity);
+}
+
+// Where a proved person stands: only MODERATION knows a suspension that ends or opens a pass.
+async function standing(env, userId, status) {
+  if (status === 'active') return status;
+  return status === 'suspended' && moderation(env) ? settle(env, userId) : null;
+}
+
+// Only after the proof. A session for an active person, or a pass for a suspended one, in place of
+// whatever session the browser holds; null when the person may not come in at all. A suspension may
+// end or begin between the look and the write, so both are tried against what holds now.
+async function enter(req, env, userId, identity, status) {
+  for (let attempt = 0; status && attempt < 3; attempt++) {
+    if (status === 'active') {
+      try {
+        const session = await signIn(req, env, userId, identity);
+        return { cookies: [session, ...(cookieValue(req, PASS) === null ? [] : [clearPass])] };
+      } catch (e) {
+        if (!moderation(env) || e.message !== 'Inactive user') throw e;
+      }
+    } else {
+      const pass = await issuePass(env, userId);
+      if (pass) {
+        const old = await readSession(req, env);
+        if (old) await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE family=? AND revoked_at IS NULL').bind(now(), old.family).run();
+        return { suspended: true, cookies: [clearSession, pass] };
+      }
+    }
+    status = await settle(env, userId);
+  }
+  return null;
 }
 
 // --- email -------------------------------------------------------------------
@@ -92,7 +124,9 @@ async function forgot(req, env) {
   const email = emailField((await body(req)).email);
   await mailLimit(req, env, email);
   const known = await emailIdentity(env, email);
-  if (known && known.status === 'active') {
+  // A suspended person must be able to reach the appeal, so a forgotten password is replaced too.
+  if (known && (known.status === 'active'
+    || (known.status === 'suspended' && moderation(env) && await openSuspension(env, known.user_id)))) {
     await mailAttempt(req, env, { purpose: 'reset', email, userId: known.user_id, kind: 'reset' });
   } else {
     await audit(env, req, { action: 'mail_reset', provider: 'email', outcome: 'ok', reason: 'unknown' });
@@ -165,13 +199,16 @@ async function complete(req, env) {
       const cookie = await rotateSession(env, s);
       return reply(200, { ok: true, result: 'linked' }, cookie ? [cookie] : []);
     }
-    // Reset: the trigger on password_hash revokes every session of the user.
+    // Reset: the trigger on password_hash revokes every session of the user. A pass goes too.
+    const held = moderation(env) ? ` OR (u.status='suspended' AND ${suspension('u.id', true)})` : '';
     const results = await env.DB.batch([
       env.DB.prepare(`UPDATE auth_identities SET password_hash=? WHERE user_id=? AND provider='email'
         AND namespace='local' AND subject=? AND disabled_at IS NULL
-        AND EXISTS (SELECT 1 FROM users u WHERE u.id=auth_identities.user_id AND u.status='active')`)
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id=auth_identities.user_id AND (u.status='active'${held}))`)
         .bind(passwordHash, attempt.user_id, attempt.subject),
       await auditStatement(env, req, { actor: attempt.user_id, action: 'password_reset', provider: 'email' }),
+      ...(moderation(env) ? [env.DB.prepare('DELETE FROM suspended_visits WHERE user_id = ?')
+        .bind(attempt.user_id)] : []),
     ]);
     if (!results[0].meta.changes) throw new AuthError('invalid_token');
     return reply(200, { ok: true, result: 'password_reset' }, [clearSession]);
@@ -189,14 +226,18 @@ async function login(req, env) {
   await limit(env, req, [['login:ip'], ['login:email', email], ['signin:ip']]);
   const row = await emailIdentity(env, email);
   const ok = await verifyPassword(env, row && row.password_hash, input.key);
-  if (!ok || row.status !== 'active') {
+  const refuse = async () => {
     await audit(env, req, { actor: row ? row.user_id : null, action: 'login', provider: 'email', outcome: 'denied', reason: 'credentials' });
     throw new AuthError('invalid_credentials', 401);
-  }
+  };
+  const status = ok ? await standing(env, row.user_id, row.status) : null;
+  if (!status) await refuse();
   await limit(env, req, [['login_ok:user', [row.user_id, clientNetwork(req), row.password_hash].join('|')]]);
-  const cookie = await signIn(req, env, row.user_id);
-  await audit(env, req, { actor: row.user_id, action: 'login', provider: 'email' });
-  return reply(200, { ok: true }, [cookie]);
+  const entry = await enter(req, env, row.user_id, null, status);
+  if (!entry) await refuse();
+  await audit(env, req, { actor: row.user_id, action: 'login', provider: 'email',
+    ...(entry.suspended && { outcome: 'denied', reason: 'suspended' }) });
+  return entry.suspended ? reply(403, { error: 'suspended' }, entry.cookies) : reply(200, { ok: true }, entry.cookies);
 }
 
 async function changePassword(req, env) {
@@ -341,11 +382,14 @@ async function identityOwner(env, proof) {
 async function loginProvider(req, env, proof) {
   const owner = await identityOwner(env, proof);
   if (owner) {
-    if (owner.disabled_at !== null || owner.status !== 'active') throw new AuthError('not_allowed');
+    const status = owner.disabled_at === null ? await standing(env, owner.user_id, owner.status) : null;
+    if (!status) throw new AuthError('not_allowed');
     await limit(env, req, [['login_ok:user', [owner.user_id, clientNetwork(req), proof.provider].join('|')]]);
-    const cookie = await signIn(req, env, owner.user_id, owner.id);
-    await audit(env, req, { actor: owner.user_id, action: 'login', provider: proof.provider });
-    return result('signed_in', [cookie]);
+    const entry = await enter(req, env, owner.user_id, owner.id, status);
+    if (!entry) throw new AuthError('not_allowed');
+    await audit(env, req, { actor: owner.user_id, action: 'login', provider: proof.provider,
+      ...(entry.suspended && { outcome: 'denied', reason: 'suspended' }) });
+    return entry.suspended ? redirect('/#/suspended', [clearAttempt, ...entry.cookies]) : result('signed_in', entry.cookies);
   }
   // No automatic merge: a verified Google address that matches an email login must be linked
   // from the existing profile, and a game owned without a WG login stays with its owner.

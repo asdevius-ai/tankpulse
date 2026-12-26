@@ -11,7 +11,7 @@
 | Маршрут | Запит | Відповідь |
 |---|---|---|
 | `POST /api/me/reports` | `{ to, rule, text }` або `{ board: { period, sort, place, name }, rule, text }`. `rule` 0–7, 0 — «Інше», тоді `text` обов'язковий. До 500 символів | `202 { ok: true }` завжди, коли запит правильний. `409 board_changed`, `403 reports_off` з `until`, `429 rate_limited`, `429 reports_full` |
-| `GET /api/me/moderation` | — | `{ items: [S + { seen, final, can_appeal, appeal }], reports_off_until }`. `final` — рішення адміністратора. `appeal` — `null` або `{ created_at, answer, answered_at }`, `answer` — `null`, `kept`, `lifted` |
+| `GET /api/me/moderation` | — | `{ items: [S + { seen, final, can_appeal, appeal }], reports_off_until }`. `final` — рішення адміністратора, зокрема рядок модератора, який адміністратор вирішив знову. `appeal` — `null` або `{ created_at, answer, answered_at }`, `answer` — `null`, `kept`, `lifted` |
 | `POST /api/me/moderation/:code/seen` | `{}` | `{ ok: true }` |
 | `POST /api/me/moderation/:code/appeal` | `{ text }` до 1000 символів | `{ ok: true }`. `409 decision_final`, `409 appeal_closed` |
 
@@ -24,7 +24,7 @@
 | Маршрут | Запит | Відповідь |
 |---|---|---|
 | `GET /api/suspended` | — | `{ csrf, sanction: S + { final, can_appeal, appeal } }` або `{ csrf, ended: true }`, коли строк минув чи покарання знято. Без перепустки — 401 |
-| `POST /api/suspended/appeal` | `{ text }` | як вище |
+| `POST /api/suspended/appeal` | `{ text }` | як вище. `409 appeal_closed` також, коли блокування вже закінчилось |
 
 ## Команда
 
@@ -55,4 +55,6 @@
 - `trust` — `good`, `bad` або `few`. `hidden_reports` — скільки скарг не вмістилося в 50 показаних.
 - `interim` — блокування модератора, з яким справу передано.
 
-Відмови: `409 stale_case` — з'явились нові скарги, `409 case_decided` — вирішив інший, `409 over_scale` — суворіше за таблицю, `409 sanction_step` — минулі покарання змінились, `409 sanction_exists`, `409 sanction_target` — людина має роль або вже недоступна, `409 appeal_open` — спершу оскарження, `409 appeal_lifted`, `409 staff_target` — не підходить для ролі, `409 staff_identity`, `409 last_admin`, `429 staff_daily_limit`.
+Відмови: `409 stale_case` — з'явились нові скарги, `409 case_decided` — вирішив інший, `409 over_scale` — суворіше за таблицю, `409 sanction_step` — минулі покарання змінились або те, що замінюють, уже закрито, `409 sanction_exists`, `409 sanction_target` — людина має роль або вже недоступна, `409 appeal_open` — спершу оскарження, `409 appeal_lifted`, `409 appeal_closed` — на оскарження вже відповіли, `409 case_open` — це блокування передано разом зі справою, його замінює рішення у справі, `409 staff_target` — не підходить для ролі, `409 staff_identity`, `409 last_admin`, `429 staff_daily_limit`.
+
+Пошук спершу перевіряє `public_id` і код друга, а ім'я — лише коли за ними нікого немає. Знайдену людину журнал записує (`person_searched`) не частіше разу на годину, пошук без результату — ні. `by` та `actor` — відображуване ім'я, може бути `null`. Одна людина має до трьох чинних перепусток. Перепустки зникають після відновлення пароля.

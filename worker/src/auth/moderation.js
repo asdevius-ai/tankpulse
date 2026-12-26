@@ -162,6 +162,18 @@ async function report(req, env, s) {
 
 // --- the own sanctions ----------------------------------------------------------------------------
 
+// Whether the person may still appeal against the row `r`, and what became of an appeal. What the
+// administrator decided, also by deciding the offence of a moderator's row again, is final.
+export function appealState(r, time) {
+  const final = r.by_role === 'admin' || Boolean(r.again);
+  return {
+    final,
+    // The same words as the trigger appeal_insert: while it holds, or 30 days after it was given.
+    can_appeal: !final && r.asked === null && r.state !== 'lifted' && (r.state === 'active' || r.created_at > time - MONTH),
+    appeal: r.asked === null ? null : { created_at: r.asked, answer: r.answer, answered_at: r.answered },
+  };
+}
+
 async function mine(req, env, s) {
   const time = now();
   const [sanctions] = await env.DB.batch([env.DB.prepare(`SELECT ${SHAPE(2)}, s.seen_at, s.by_role,
@@ -173,11 +185,7 @@ async function mine(req, env, s) {
     items: sanctions.results.map((r) => ({
       ...shape(r),
       seen: r.seen_at !== null,
-      final: r.by_role === 'admin',
-      // The same words as the trigger appeal_insert: while it holds, or 30 days after it was given.
-      can_appeal: r.by_role === 'moderator' && !r.again && r.asked === null && r.state !== 'lifted'
-        && (r.state === 'active' || r.created_at > time - MONTH),
-      appeal: r.asked === null ? null : { created_at: r.asked, answer: r.answer, answered_at: r.answered },
+      ...appealState(r, time),
     })),
     reports_off_until: await offUntil(env, s.userId, time),
   });
@@ -196,20 +204,30 @@ async function seen(req, env, s, _url, code) {
   return reply(200, { ok: true });
 }
 
-async function appeal(req, env, s, _url, code) {
+// The body of an appeal and its filing, shared with the pass of a suspended person (suspended.js).
+export async function readAppeal(req) {
   const input = await json(req, ['text'], 16384);
   const text = words(input.text, APPEAL_TEXT);
   if (!text) fail('bad_request');
+  return text;
+}
+
+async function appeal(req, env, s, _url, code) {
+  const text = await readAppeal(req);
   if (!CODE.test(code)) fail('not_found', 404);
-  await limit(env, req, [['appeal:user', s.userId]]);
+  return fileAppeal(env, req, s.userId, code, text);
+}
+
+export async function fileAppeal(env, req, userId, code, text) {
+  await limit(env, req, [['appeal:user', userId]]);
   const own = await env.DB.prepare(`SELECT by_role, ${DECIDED_AGAIN('sanctions')} AS again FROM sanctions
-    WHERE code = ? AND user_id = ?`).bind(code, s.userId).first();
+    WHERE code = ? AND user_id = ?`).bind(code, userId).first();
   if (!own) fail('not_found', 404);
   if (own.by_role === 'admin' || own.again) fail('decision_final', 409);
   // The trigger appeal_insert refuses a second one and a late one.
   await env.DB.prepare(`INSERT INTO appeals(sanction_id, text, created_at)
     SELECT id, ?3, ?4 FROM sanctions WHERE code = ?1 AND user_id = ?2 AND by_role = 'moderator'`)
-    .bind(code, s.userId, text, now()).run().catch(refusal);
+    .bind(code, userId, text, now()).run().catch(refusal);
   return reply(200, { ok: true });
 }
 

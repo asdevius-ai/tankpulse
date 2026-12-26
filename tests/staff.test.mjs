@@ -117,9 +117,8 @@ test('every route answers each kind of caller as the contract says', async () =>
   const callers = { out: null, plain, mod, admin, revoked, ...extra, off: admin };
 
   // H: the common 404. C: 401 staff_confirm. R: the handler is reached. O: 200.
-  // What a reached handler answers here: an empty queue, no such case, a body it does not take. The rest
-  // is not made yet (not_found).
-  const reached = [200, 404, 400, 400, 404, 404, 404, 404, 404, 404, 404];
+  // What a reached handler answers here: an empty queue or list, no such case, a body it does not take.
+  const reached = [200, 404, 400, 400, 404, 200, 400, 400, 400, 400, 200];
   const columns = ['out', 'plain', 'mod', 'admin', 'revoked', 'staleMod', 'bareMod', 'staleAdmin', 'bareAdmin', 'off'];
   const modSession = 'H H R R H R C R C H';
   const modFresh = 'H H R R H C C C C H';
@@ -241,8 +240,7 @@ test('only the Google written in the role opens the panel', async () => {
   assert.equal(await panel(), 401);
   await reauthGoogle(t, recorded, 'g-1');
   assert.deepEqual((await me()).staff, { role: 'moderator', identity_id: recorded, open: true, confirmed: true });
-  assert.equal(await panel(), 404); // the handler is not made yet
-  assert.equal((await (await t.send('/api/staff/log')).json()).error, 'not_found');
+  assert.equal(await panel(), 200);
 
   // Password: signing in does not open, reauthentication neither opens nor renews.
   t.jar.clear();
@@ -279,7 +277,7 @@ test('only the Google written in the role opens the panel', async () => {
   // Signing in with the recorded Google is a proof.
   await login('g-1');
   assert.equal(typeof stamp(), 'number');
-  assert.equal(await panel(), 404);
+  assert.equal(await panel(), 200);
   assert.equal((await me()).staff.confirmed, true);
 
   // A Google added later keeps what was proved, and proves nothing itself.
@@ -295,7 +293,7 @@ test('only the Google written in the role opens the panel', async () => {
   await reauthGoogle(t, second, 'g-2');
   assert.equal(await panel(), 401);
   await reauthGoogle(t, recorded, 'g-1');
-  assert.equal(await panel(), 404);
+  assert.equal(await panel(), 200);
   assert.equal(typeof stamp(), 'number');
 
   // The recorded one stays; the other can go.
@@ -375,7 +373,7 @@ test('the team list holds public fields only', async () => {
 
 test('a revoked moderator loses the panel with the next request', async () => {
   const { t, admin, mod, unknown } = await world();
-  assert.equal((await call(t, mod, 'GET', '/api/staff/log')).json.error, 'not_found');
+  assert.equal((await call(t, mod, 'GET', '/api/staff/log')).status, 200);
   assert.notEqual(bytes(await call(t, mod, 'GET', '/api/staff/log', { headers: { 'Sec-Fetch-Site': 'cross-site' } })), unknown);
   assert.equal((await call(t, admin, 'DELETE', '/api/staff/team/' + mod.publicId)).status, 200);
   assert.equal(stampOf(t, mod), null);

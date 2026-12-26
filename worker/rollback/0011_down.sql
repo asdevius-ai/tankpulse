@@ -2,6 +2,7 @@
 -- Roll the Worker back to a version before Phase 11 FIRST: later ones read these tables. All roles, reports,
 -- decisions and the log are lost, so export the database before that. Suspended people stay suspended,
 -- and nothing of the older Worker lifts that: end the suspensions first if they should not stay.
+DROP INDEX staff_search;
 DROP TRIGGER staff_status;
 DROP TRIGGER staff_identity_insert;
 DROP TRIGGER staff_identity_delete;

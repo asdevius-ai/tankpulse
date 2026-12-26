@@ -1,11 +1,13 @@
 // Writes of moderation (0011) that meet each other on a local D1: decisions, reports, a role taken away, a
-// suspension against a sign-in, appeals against what an administrator does meanwhile.
+// suspension against a sign-in, appeals against what an administrator does meanwhile, and the same through
+// the routes of Phase 11.4: a sign-in at the end of a term, two answers to an appeal, a lift.
 // Usage: node tests/moderation-races.mjs <path-to-miniflare>, about a minute.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { makeD1, migrations } from './d1-sqlite.mjs';
 import * as s from './moderation-statements.mjs';
 import worker from '../worker/src/index.js';
+import { hashPassword } from '../worker/src/auth/password.js';
 import { userStore } from '../worker/src/users.js';
 import { issueSession } from '../worker/src/sessions.js';
 
@@ -174,6 +176,99 @@ try {
       assert.deepEqual(state.map((x) => [x.by_role, x.outcome, x.appealed]), [['moderator', 'replaced', 0], ['admin', null, 0]]);
       assert.match(await settle(s.appeal(DB, { id: state[1].id, at: now() })), /appeal_closed/, 'the administrator has the last word');
       note('replacement before the appeal');
+    }
+  }
+
+  // --- the routes of Phase 11.4
+  const on = { ...env, MODERATION: 'enabled' };
+  let serial = 0;
+  const request = async (who, method, path, body) => {
+    const headers = { 'CF-Connecting-IP': who?.ip ?? '203.0.113.250' };
+    if (who?.cookie) headers.Cookie = who.cookie;
+    if (method !== 'GET') Object.assign(headers, { Origin: origin, 'Content-Type': 'application/json' }, who?.csrf && { 'X-CSRF-Token': who.csrf });
+    const res = await worker.fetch(new Request(origin + path, { method, headers, body: body && JSON.stringify(body) }), on, {});
+    return { status: res.status, json: await res.json() };
+  };
+  const member = async () => {
+    const n = ++serial;
+    const reg = userStore(on).registration({ provider: 'google', issuer: 'https://accounts.google.com', sub: 'member' + n });
+    await DB.batch(reg.statements);
+    const who = { userId: reg.userId, publicId: reg.publicId, ip: `198.51.100.${n}`, cookie: (await issueSession(on, reg.userId)).split(';')[0] };
+    who.csrf = (await request(who, 'GET', '/api/auth/session')).json.csrf;
+    return who;
+  };
+  const administrator = async () => {
+    const who = await member();
+    await query(`INSERT INTO staff(user_id,role,identity_id,granted_at) SELECT ?1,'admin',id,?2 FROM auth_identities WHERE user_id = ?1`,
+      who.userId, now()).run();
+    await query('UPDATE sessions SET staff_at = ? WHERE user_id = ?', now(), who.userId).run();
+    return who;
+  };
+  const admins = [await administrator(), await administrator()];
+  const openSessions = async (who) => (await first('SELECT count(*) n FROM sessions WHERE user_id = ? AND revoked_at IS NULL', who.userId)).n;
+
+  // A sign-in when the term is over against a new suspension.
+  const late = [];
+  for (let i = 0; i < 20; i++) {
+    const who = await member();
+    Object.assign(who, { email: `late${i}@example.test`, key: Buffer.alloc(32, i + 1).toString('base64url') });
+    await DB.batch(userStore(on).addIdentity(who.userId, { provider: 'email', email: who.email, passwordHash: await hashPassword(on, who.key) }));
+    const at = now();
+    await query(`INSERT INTO sanctions(user_id,kind,rule,offence,step,by_role,created_by,created_at,ends_at)
+      VALUES (?,'suspension',5,?,1,'admin','p0',?,?)`, who.userId, 'term-' + String(10000 + i), at, at + 2).run();
+    late.push(who);
+  }
+  await wait(2500);
+  for (const [i, who] of late.entries()) {
+    const [signed, again] = await Promise.all([
+      soon(20, () => request({ ip: who.ip }, 'POST', '/api/auth/login', { email: who.email, key: who.key })),
+      soon(20, () => request(admins[0], 'POST', `/api/staff/people/${who.publicId}/sanctions`, { rule: 6, measures: [{ kind: 'suspension', days: 3 }] }))]);
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    assert.ok([200, 403].includes(signed.status), JSON.stringify(signed));
+    assert.equal((await first('SELECT status FROM users WHERE id = ?', who.userId)).status, 'suspended', String(i));
+    assert.equal(await openSessions(who), 0);
+    note(signed.status === 200 ? 'signed in before the new suspension' : 'new suspension before the sign-in');
+  }
+
+  // Two administrators answer one appeal.
+  await hire('p5');
+  for (let i = 0; i < 20; i++) {
+    const to = `p${300 + i}`, id = await sanctioned('p5', to);
+    await s.appeal(DB, { id, at: now() });
+    const { code } = await first('SELECT code FROM sanctions WHERE id = ?', id);
+    const got = await Promise.all(['kept', 'lifted'].map((outcome, k) => soon(8, () => request(admins[k], 'POST', `/api/staff/appeals/${code}/decision`, { outcome }))));
+    assert.deepEqual(got.map((x) => x.status).sort(), [200, 409], JSON.stringify(got));
+    const won = got[0].status === 200 ? 'kept' : 'lifted';
+    assert.deepEqual(await first('SELECT a.outcome, s.outcome AS sanction FROM appeals a JOIN sanctions s ON s.id = a.sanction_id WHERE s.id = ?', id),
+      { outcome: won, sanction: won === 'kept' ? null : 'lifted' });
+    note('answer ' + won);
+  }
+
+  // A lift against the appeal of the person, and against a replacement by the other administrator.
+  await hire('p6');
+  for (let i = 0; i < 20; i++) {
+    const who = await member();
+    await s.report(DB, { me: 'p30', to: who.publicId, at: now() });
+    const c = await caseOf(who.userId);
+    await s.decide(DB, { me: 'p6', id: c.id, version: c.version, outcome: 'actioned', sanctions: [['social', 4, 7]], at: now() });
+    who.cookie = (await issueSession(on, who.userId)).split(';')[0];
+    who.csrf = (await request(who, 'GET', '/api/auth/session')).json.csrf;
+    const { id, code } = await first('SELECT id, code FROM sanctions WHERE user_id = ?', who.userId);
+    const lift = () => request(admins[0], 'POST', `/api/staff/sanctions/${code}/lift`, {});
+    if (i < 10) {
+      const [asked, lifted] = await Promise.all([soon(10, () => request(who, 'POST', `/api/me/moderation/${code}/appeal`, { text: 'why' })), soon(10, lift)]);
+      assert.deepEqual([asked.status, lifted.status].sort(), [200, 409], JSON.stringify([asked, lifted]));
+      note(asked.status === 200 ? 'route: appeal before the lift' : 'route: lift before the appeal');
+    } else {
+      const [replaced, lifted] = await Promise.all([
+        soon(10, () => request(admins[1], 'POST', `/api/staff/people/${who.publicId}/sanctions`, { rule: 4, measures: [{ kind: 'social', days: 20 }], replace: true })),
+        soon(10, lift)]);
+      // Both may succeed: the replacement then finds nothing to replace and adds beside a lifted one.
+      assert.ok([200, 409].includes(replaced.status) && [200, 404].includes(lifted.status), JSON.stringify([replaced, lifted]));
+      const rows = await all('SELECT id, outcome, closed_at FROM sanctions WHERE user_id = ? ORDER BY id', who.userId);
+      assert.equal(rows.find((r) => r.id === id).outcome, lifted.status === 200 ? 'lifted' : 'replaced');
+      assert.equal(rows.filter((r) => r.closed_at === null).length, replaced.status === 200 ? 1 : 0);
+      note(`replace ${replaced.status}, lift ${lifted.status}`);
     }
   }
 

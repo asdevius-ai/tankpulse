@@ -9,6 +9,8 @@ import { withinBurst } from './quota.js';
 import { body } from './request.js';
 import { PUBLIC_ID } from './social.js';
 import { caseClear, caseDecision, caseEscalate, caseQueue, caseView } from './cases.js';
+import { appealDecision, appealQueue, logView } from './appeals.js';
+import { peopleSearch, personSanctions, sanctionLift } from './people.js';
 
 // A change or a look at the team needs the recorded Google no longer ago than this.
 export const FRESH_AGE = 900;
@@ -21,6 +23,15 @@ export const FRESHLY = (hash, since) => `EXISTS (SELECT 1 FROM sessions WHERE id
 
 const notFound = () => reply(404, { error: 'not_found' });
 const fail = (code, status) => { throw new AuthError(code, status); };
+
+// Why a write of an administrator changed nothing: the role is gone (404, as for anybody else) or the
+// confirmation has just run out. Returns when both still hold, so that the caller says what else.
+export async function rights(env, s) {
+  const row = await env.DB.prepare(`SELECT ${IS_ADMIN(1)} AS admin, ${FRESHLY(2, 3)} AS fresh`)
+    .bind(s.userId, s.hash, now() - FRESH_AGE).first();
+  if (!row.admin) fail('not_found', 404);
+  if (!row.fresh) fail('staff_confirm', 401);
+}
 
 // --- team ----------------------------------------------------------------------
 
@@ -86,9 +97,6 @@ async function revoke(req, env, s, url, [id]) {
 
 // --- table ---------------------------------------------------------------------
 
-// NOT MADE YET: the later subphases of Phase 11 replace every use of this stub.
-const notMade = () => fail('not_found', 404);
-
 const ROLES = ['moderator', 'admin']; // 'moderator' lets an administrator in as well
 const CONFIRMS = ['session', 'fresh'];
 const METHODS = ['GET', 'POST', 'DELETE'];
@@ -103,7 +111,7 @@ export function checkRoutes(table) {
   return table;
 }
 
-const route = (method, path, role, confirm, handler = notMade) => ({ method, path, role, confirm, handler });
+const route = (method, path, role, confirm, handler) => ({ method, path, role, confirm, handler });
 
 export const STAFF_ROUTES = checkRoutes([
   // state=decided is for an administrator only, which the handler checks itself.
@@ -112,12 +120,12 @@ export const STAFF_ROUTES = checkRoutes([
   route('POST', '/api/staff/cases/:code/decision', 'moderator', 'fresh', caseDecision),
   route('POST', '/api/staff/cases/:code/escalate', 'moderator', 'fresh', caseEscalate),
   route('POST', '/api/staff/cases/:code/reports/:n/clear', 'admin', 'fresh', caseClear),
-  route('GET', '/api/staff/appeals', 'admin', 'session'),
-  route('POST', '/api/staff/appeals/:code/decision', 'admin', 'fresh'),
-  route('POST', '/api/staff/people/search', 'admin', 'fresh'),
-  route('POST', '/api/staff/people/:id/sanctions', 'admin', 'fresh'),
-  route('POST', '/api/staff/sanctions/:code/lift', 'admin', 'fresh'),
-  route('GET', '/api/staff/log', 'moderator', 'session'),
+  route('GET', '/api/staff/appeals', 'admin', 'session', appealQueue),
+  route('POST', '/api/staff/appeals/:code/decision', 'admin', 'fresh', appealDecision),
+  route('POST', '/api/staff/people/search', 'admin', 'fresh', peopleSearch),
+  route('POST', '/api/staff/people/:id/sanctions', 'admin', 'fresh', personSanctions),
+  route('POST', '/api/staff/sanctions/:code/lift', 'admin', 'fresh', sanctionLift),
+  route('GET', '/api/staff/log', 'moderator', 'session', logView),
   route('GET', '/api/staff/team', 'admin', 'fresh', team),
   route('POST', '/api/staff/team', 'admin', 'fresh', grant),
   route('DELETE', '/api/staff/team/:id', 'admin', 'fresh', revoke),

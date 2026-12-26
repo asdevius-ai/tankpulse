@@ -82,6 +82,9 @@ export function parseMeasures(value) {
   return measures;
 }
 
+// ends_at, closed_at and outcome of a new row: days 0 is done at once, null is without a term.
+export const termOf = (days, at) => [days ? at + days * DAY : null, days === 0 ? at : null, days === 0 ? 'done' : null];
+
 // One row of one offence. The offence is the code of the case, so everything decided about a case, also
 // later, counts once. `step` is what the caller read: if the past has changed since, the trigger
 // sanction_step refuses the whole batch. `at` must be the time written into the case in the same batch.
@@ -89,8 +92,7 @@ export function insertSanction(env, { kind, days }, { code, rule, step, role, me
   return env.DB.prepare(`INSERT INTO sanctions(user_id, kind, rule, offence, step, by_role, case_id, created_by,
       created_at, ends_at, closed_at, outcome)
     SELECT user_id, ?2, ?3, code, ?4, ?5, id, ?6, ?7, ?8, ?9, ?10 FROM moderation_cases WHERE code = ?1`)
-    .bind(code, kind, rule, step, role, me, at, days ? at + days * DAY : null,
-      days === 0 ? at : null, days === 0 ? 'done' : null);
+    .bind(code, kind, rule, step, role, me, at, ...termOf(days, at));
 }
 
 // --- refusals of the database --------------------------------------------------------

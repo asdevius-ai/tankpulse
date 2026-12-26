@@ -576,7 +576,7 @@ test('an offence the administrator has decided again takes no appeal through the
   w.t.db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(target.userId);
   await login(w, target);
   const { items } = answered(await own(w, target), 200).json;
-  assert.deepEqual(items.map((s) => [s.state, s.final, s.can_appeal]), [['active', true, false], ['expired', false, false]]);
+  assert.deepEqual(items.map((s) => [s.state, s.final, s.can_appeal]), [['active', true, false], ['expired', true, false]]);
   for (const item of items) answered(await appeal(w, target, item.code), 409, { error: 'decision_final' });
   assert.equal(w.t.db.prepare('SELECT count(*) n FROM appeals').get().n, 0);
 });

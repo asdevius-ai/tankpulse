@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { makeD1, migrations } from './d1-sqlite.mjs';
 import * as s from './moderation-statements.mjs';
 import worker from '../worker/src/index.js';
+import { hashPassword } from '../worker/src/auth/password.js';
 import { userStore } from '../worker/src/users.js';
 import { issueSession } from '../worker/src/sessions.js';
 
@@ -24,9 +25,31 @@ const LIMITS = {
   'sanctions and appeals of a person without any': [0, 0],
   'cleanup, nothing due': [32, 0],
 };
+// The routes of Phase 11.4 on the same database, with the session, the limits and the audit of the
+// request: most rows read / written and statements sent to D1. A large read adds, by chance, one
+// statement and two rows for the budget of the day, which the limits leave room for.
+const ROUTES = {
+  'sign-in of a suspended person': [30, 18, 10],
+  'GET /api/suspended': [8, 2, 3],
+  'appeal with the pass': [24, 6, 6],
+  'appeals, 26 of 50': [130, 4, 5],
+  'answer an appeal': [30, 18, 5],
+  'search: name, 1500 people': [80, 10, 9],
+  'search: friend code': [60, 4, 9],
+  'punish': [56, 20, 8],
+  'replace': [80, 28, 10],
+  'lift': [22, 12, 5],
+  'log of an administrator, first page': [125, 4, 5],
+  'log of an administrator, page 100': [3000, 4, 5],
+  'log of a moderator': [100, 4, 5],
+};
+// What a statement of these routes may walk as a whole: the partial index of the waiting appeals and
+// the log by its primary key, newest first, both up to a LIMIT.
+const SCANS = [/^appeals: SCAN a USING INDEX appeal_queue /, /^moderation_log: SCAN m /];
+
 // Rows that the migration may add to an older action: [read, written].
 const ADDED = {
-  'PATCH profile': [4, 0],
+  'PATCH profile': [4, 1], // the index staff_search
   'friend request': [3, 0],
   'accept': [3, 0],
   'remove a friend': [3, 0],
@@ -34,20 +57,25 @@ const ADDED = {
   'GET /api/auth/me': [2, 0],
 };
 
+// The daily budget of reads is written after a small read only now and then (quota.js): never here, so that
+// two runs measure the same.
+Math.random = () => 1 - Number.EPSILON;
+
 const { Miniflare, convertV4MiniflareOptions } = createRequire(import.meta.url)(process.argv[2] || 'miniflare');
 const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {}', d1Databases: ['OLD', 'NEW'] }));
 const origin = 'https://app.test';
 const now = () => Math.floor(Date.now() / 1000);
 
 function counting(DB) {
-  const total = { read: 0, written: 0 };
-  const note = (r) => { total.read += r.meta.rows_read; total.written += r.meta.rows_written; return r; };
+  const total = { read: 0, written: 0, statements: 0 };
+  const seen = new Set();
+  const note = (r) => { total.read += r.meta.rows_read; total.written += r.meta.rows_written; total.statements++; return r; };
   const statement = (inner) => ({ inner, bind: (...a) => statement(inner.bind(...a)), all: async () => note(await inner.all()),
     run: async () => note(await inner.run()), first: async (c) => { const row = note(await inner.all()).results[0] ?? null; return row && c ? row[c] : row; } });
-  return { total, prepare: (sql) => statement(DB.prepare(sql)), batch: async (list) => (await DB.batch(list.map((x) => x.inner))).map(note) };
+  return { total, seen, prepare: (sql) => { seen.add(sql); return statement(DB.prepare(sql)); }, batch: async (list) => (await DB.batch(list.map((x) => x.inner))).map(note) };
 }
 async function measure(DB, work) {
-  Object.assign(DB.total, { read: 0, written: 0 });
+  Object.assign(DB.total, { read: 0, written: 0, statements: 0 });
   const result = await work();
   return [result, [DB.total.read, DB.total.written]];
 }
@@ -138,6 +166,90 @@ try {
   await rows('sanctions and appeals of a person without any', () => s.mine(DB, 'p20'));
   await rows('cleanup, nothing due', () => s.cleanup(DB, T));
 
+  // --- the routes of Phase 11.4: 50 waiting appeals among the cases above, and a second administrator
+  const env = { ...envs.NEW, MODERATION: 'enabled' };
+  const admin = await person(env, 'Second Admin', 50);
+  const adminId = (await raw.prepare("SELECT user_id u FROM user_profiles WHERE display_name = 'Second Admin'").first()).u;
+  await raw.prepare("INSERT INTO staff(user_id,role,identity_id,granted_at) SELECT ?1,'admin',id,?2 FROM auth_identities WHERE user_id = ?1").bind(adminId, now()).run();
+  const mod = await person(env, 'Route Mod', 51);
+  const modId = (await raw.prepare("SELECT user_id u FROM user_profiles WHERE display_name = 'Route Mod'").first()).u;
+  await raw.prepare('UPDATE auth_identities SET created_at = created_at - 700000 WHERE user_id = ?').bind(modId).run();
+  await raw.prepare("INSERT INTO staff(user_id,role,identity_id,granted_by,granted_at) SELECT ?1,'moderator',id,?2,?3 FROM auth_identities WHERE user_id = ?1")
+    .bind(modId, adminId, now()).run();
+  await raw.prepare('UPDATE sessions SET staff_at = ? WHERE user_id IN (?, ?)').bind(now(), adminId, modId).run();
+  for (let i = 100; i < 150; i++) {
+    const c = await raw.prepare('SELECT id, version FROM moderation_cases WHERE user_id = ?').bind(`p${i}`).first();
+    await s.decide(raw, { me: i % 2 ? modId : 'p1', id: c.id, version: c.version, outcome: 'actioned', sanctions: [['social', 4, 7]], at: now() }); // 30 a day each
+    await s.appeal(raw, { id: (await raw.prepare('SELECT id FROM sanctions WHERE user_id = ?').bind(`p${i}`).first()).id, at: now() });
+  }
+  await raw.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+    INSERT INTO moderation_log(actor_id,action,ref,detail) SELECT 'p1', 'report_false', i, '1' FROM n`).run();
+
+  // A suspended person with a friend code, a name and an address.
+  const target = await person(env, 'Held Person', 52);
+  const held = (await raw.prepare("SELECT user_id u FROM user_profiles WHERE display_name = 'Held Person'").first()).u;
+  const key = Buffer.alloc(32, 7).toString('base64url');
+  await env.DB.batch(userStore(env).addIdentity(held, { provider: 'email', email: 'held@example.test', passwordHash: await hashPassword(env, key) }));
+  const friendCode = (await raw.prepare('SELECT friend_code c FROM user_social_settings WHERE user_id = ?').bind(held).first()).c;
+  await raw.prepare(`INSERT INTO sanctions(user_id,kind,rule,offence,step,by_role,created_by,created_at,ends_at)
+    VALUES (?,'suspension',5,'held-00001',1,'moderator',?,?,?)`).bind(held, modId, now(), now() + 86400).run()
+    .catch(async () => { // a moderator acts only through a case
+      await s.report(raw, { me: 'p20', to: target.publicId, at: now() });
+      const c = await raw.prepare('SELECT id, version FROM moderation_cases WHERE user_id = ?').bind(held).first();
+      await s.escalate(raw, { me: modId, id: c.id, version: c.version, sanctions: [['suspension', 4, 7]], at: now() });
+    });
+
+  const routes = {};
+  env.DB.seen.clear();
+  const route = async (label, status, work) => {
+    const [res, [read, written]] = await measure(env.DB, work);
+    assert.equal(res.status, status, `${label} ${res.status} ${JSON.stringify(res.json)}`);
+    routes[label] = [read, written, env.DB.total.statements];
+    return res;
+  };
+  const request = async (who, method, path, body) => {
+    const headers = { 'CF-Connecting-IP': who.ip, ...(who.cookie && { Cookie: who.cookie }) };
+    if (method !== 'GET') Object.assign(headers, { Origin: origin, 'Content-Type': 'application/json' }, who.csrf && { 'X-CSRF-Token': who.csrf });
+    const res = await worker.fetch(new Request(origin + path, { method, headers, body: body && JSON.stringify(body) }), env, {});
+    return { status: res.status, json: await res.json(), cookies: res.headers.getSetCookie() };
+  };
+  const signed = await route('sign-in of a suspended person', 403, () => request({ ip: '203.0.113.60' }, 'POST', '/api/auth/login', { email: 'held@example.test', key }));
+  const pass = { ip: '203.0.113.60', cookie: signed.cookies.find((c) => c.includes('suspended=') && !c.includes('Max-Age=0')).split(';')[0] };
+  pass.csrf = (await route('GET /api/suspended', 200, () => request(pass, 'GET', '/api/suspended'))).json.csrf;
+  await route('appeal with the pass', 200, () => request(pass, 'POST', '/api/suspended/appeal', { text: 'why' }));
+  const listed = await route('appeals, 26 of 50', 200, () => request(admin, 'GET', '/api/staff/appeals'));
+  assert.equal(listed.json.items.length, 25);
+  await route('answer an appeal', 200, () => request(admin, 'POST', `/api/staff/appeals/${listed.json.items[0].code}/decision`, { outcome: 'lifted' }));
+  const found = await route('search: name, 1500 people', 200, () => request(admin, 'POST', '/api/staff/people/search', { q: 'held person' }));
+  assert.equal(found.json.items.length, 1);
+  await route('search: friend code', 200, () => request(admin, 'POST', '/api/staff/people/search', { q: friendCode }));
+  await route('punish', 200, () => request(admin, 'POST', '/api/staff/people/p100/sanctions'.replace('p100', target.publicId), { rule: 1, measures: [{ kind: 'social', days: 7 }] }));
+  await route('replace', 200, () => request(admin, 'POST', `/api/staff/people/${target.publicId}/sanctions`, { rule: 1, measures: [{ kind: 'social', days: 30 }], replace: true }));
+  const open = (await raw.prepare("SELECT code FROM sanctions WHERE user_id = ? AND kind = 'social' AND closed_at IS NULL").bind(held).first()).code;
+  await route('lift', 200, () => request(admin, 'POST', `/api/staff/sanctions/${open}/lift`, {}));
+  await route('log of an administrator, first page', 200, () => request(admin, 'GET', '/api/staff/log'));
+  await route('log of an administrator, page 100', 200, () => request(admin, 'GET', '/api/staff/log?page=100'));
+  await route('log of a moderator', 200, () => request(mod, 'GET', '/api/staff/log'));
+
+  // --- the plan of every statement these routes sent
+  const plans = makeD1().raw;
+  for (const { sql } of migrations()) plans.exec(sql);
+  const tables = plans.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((t) => t.name);
+  const scans = new Set();
+  for (const sql of env.DB.seen) {
+    // The plan names a table by its alias.
+    const aliases = new Map(tables.map((t) => [t, t]));
+    for (const [, table, alias] of sql.matchAll(/\b(?:FROM|JOIN)\s+(\w+)\s+(?:AS\s+)?([a-z]\w*)\b/g)) if (tables.includes(table)) aliases.set(alias, table);
+    for (const { detail } of plans.prepare('EXPLAIN QUERY PLAN ' + sql).all()) {
+      const table = aliases.get(/^SCAN (\w+)/.exec(detail)?.[1]);
+      if (table) scans.add(`${table}: ${detail} <- ${sql.replace(/\s+/g, ' ').slice(0, 90)}`);
+    }
+  }
+  plans.close();
+  console.log([...scans].join('\n'));
+  assert.deepEqual([...scans].filter((line) => !SCANS.some((allowed) => allowed.test(line))), [], 'statements that walk a whole table');
+
+  console.table(Object.fromEntries(Object.entries(routes).map(([k, [read, written, statements]]) => [k, { read, written, statements, 'at most': ROUTES[k]?.join(' / ') }])));
   console.table(Object.fromEntries(Object.entries(measured).map(([k, [read, written]]) => [k, { read, written, 'most read': LIMITS[k]?.[0], 'most written': LIMITS[k]?.[1] }])));
   console.table(Object.fromEntries(Object.entries(older).map(([k, { OLD, NEW }]) => [k, { 'read before': OLD[0], 'written before': OLD[1], 'read after': NEW[0], 'written after': NEW[1] }])));
 
@@ -150,6 +262,10 @@ try {
   for (const [label, { OLD, NEW }] of Object.entries(older)) {
     const added = [NEW[0] - OLD[0], NEW[1] - OLD[1]];
     if (added[0] > ADDED[label][0] || added[1] > ADDED[label][1]) over.push(`${label}: adds ${added.join(' / ')}, at most ${ADDED[label].join(' / ')}`);
+  }
+  assert.deepEqual(Object.keys(routes), Object.keys(ROUTES));
+  for (const [label, got] of Object.entries(routes)) {
+    if (got.some((n, i) => n > ROUTES[label][i])) over.push(`${label}: ${got.join(' / ')}, at most ${ROUTES[label].join(' / ')}`);
   }
   assert.deepEqual(over, [], 'rows above their limits');
   console.log('All thresholds hold.');
