@@ -8,6 +8,22 @@ const GOOGLE_ISSUER = 'https://accounts.google.com';
 
 // --- browser contexts ---------------------------------------------------------------------
 
+// Playwright removes a handler (unroute, `times`) while a request may still be passing through it, and
+// now and then that request is then handled twice («Route is already handled!»). Here a handler that is
+// over stays and lets every request through.
+function keepRoutes(page) {
+  const route = page.route.bind(page);
+  const handlers = [];
+  page.route = (url, answer, { times = Infinity } = {}) => {
+    const own = { url: String(url), answer, left: times };
+    handlers.push(own);
+    return route(url, (request) => (own.left-- > 0 ? answer(request) : request.fallback()));
+  };
+  page.unroute = async (url, answer) => {
+    for (const own of handlers) if (own.url === String(url) && (!answer || own.answer === answer)) own.left = 0;
+  };
+}
+
 // Every context gets the same guard: other origins are aborted and recorded, and the two
 // browser-visible provider pages (Google consent, WG OpenID) are answered locally with a
 // redirect to the Worker's own callback, exactly where the real providers would send the user.
@@ -16,7 +32,10 @@ export async function installGuards(context, app) {
   context.allowExternal = false;
   // confirm() prompts of the account page are accepted and logged, so tests can assert the wording.
   context.dialogs = [];
-  context.on('page', (page) => page.on('dialog', async (d) => { context.dialogs.push(d.message()); await d.accept(); }));
+  context.on('page', (page) => {
+    keepRoutes(page);
+    page.on('dialog', async (d) => { context.dialogs.push(d.message()); await d.accept(); });
+  });
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.origin === app.origin || url.protocol === 'data:' || url.protocol === 'blob:') return route.continue();
@@ -50,16 +69,8 @@ export async function installGuards(context, app) {
   });
 }
 
-// Answers the first matching request only. Playwright's own `times: 1` removes the handler while the
-// request may still be passing through it, and now and then the request is then handled twice.
-export function routeOnce(page, url, answer) {
-  let used = false;
-  return page.route(url, (route) => {
-    if (used) return route.fallback();
-    used = true;
-    return answer(route);
-  });
-}
+// Answers the first matching request only.
+export const routeOnce = (page, url, answer) => page.route(url, answer, { times: 1 });
 
 export const freshProvider = () => ({ google: { mode: 'approve', state: null }, wg: { mode: 'approve' }, lastCallback: null });
 
