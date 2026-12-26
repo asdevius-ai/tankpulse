@@ -59,6 +59,8 @@ main:focus { outline: none; }
 
 /* Pieces of the screens. */
 .nv-h { font-size: 24px; }
+.nv-page .page-head h2 { font-size: 30px; line-height: 1.15; margin: 0; letter-spacing: -0.025em; }
+@media (max-width: 760px) { .nv-page .page-head h2 { font-size: 25px; } }
 .nv-min { min-width: 0; }
 .nv-gap { margin-top: 18px; }
 .nv-lead { margin: 8px 0 18px; max-width: 620px; }
@@ -80,10 +82,10 @@ main:focus { outline: none; }
   #find { display: none; }
   .nv-finding #find { display: block; position: absolute; z-index: 45; inset: 0 14px; max-width: none; margin: 0; align-content: center; background: var(--bg); animation: fade .2s ease both; }
   .nv-finding .nv-open-find { position: relative; z-index: 46; }
-  .nv-finding #find { right: 72px; }
-  .nv-finding .top-me { visibility: hidden; }
-  .nv-finding .nv-open-find { position: absolute; right: 14px; }
-  .nv-finding #find .sugg { margin-right: -58px; }
+  .nv-finding #find { left: 72px; }
+  .nv-finding :is(.top-me, .brand) { visibility: hidden; }
+  .nv-finding .nv-open-find { position: absolute; left: 14px; margin-left: 0; }
+  .nv-finding #find .sugg { margin-left: -58px; }
 }
 @media (min-width: 761px) and (max-width: 940px) { .tabs a .ico { display: none; } }
 @media (max-width: 760px) {

@@ -2,7 +2,9 @@
 
 ## Поточна сесія
 
-Нове меню · макет · IN_PROGRESS з 2026-12-26 · база da6e8bf. Лише `design/navigation/`, код сайту без змін. П’ять вкладок за діями, один пошук, головна сторінка-пульт. Phase 11 чекає перевірки власником, Phase 12 після меню. Наступна дія — зібрати макет, README й ADR-034.
+Phase 11 чекає власника, нове меню — макет на погодженні, Phase 12 після меню.
+
+Нове меню · макет · IN_REVIEW з 2026-12-26 · codex/tankpulse-foundation · база da6e8bf. [Макет і README](design/navigation/README.md), [ADR-034](DECISIONS.md#adr-034) PROPOSED. Код сайту, Worker, staging і production не змінено, тести сайту не запускались. Наступна дія — рішення власника щодо макета. Після згоди реалізація за [планом](design/navigation/README.md#план) з кроку 1, без згоди код не чіпати.
 
 Claude Code (Opus, сесія Phase 11) · Phase 11 · Адміністрування та модерація · IN_REVIEW · codex/tankpulse-foundation · база ff668b1.
 

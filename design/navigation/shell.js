@@ -14,7 +14,7 @@ export const TABS = [
 ];
 export const SECTIONS = {
   me: [['overview', 'Огляд', '#/me/overview'], ['stats', 'Статистика', '#/me/stats'], ['battles', 'Бої', '#/me/battles']],
-  ratings: [['friends', 'Друзі', '#/me/ratings'], ['all', 'Усі гравці', '#/me/ratings/all'], ['open', 'Відкрита таблиця', '#/ratings']],
+  ratings: [['friends', 'Друзі', '#/me/ratings'], ['all', 'Усі гравці', '#/me/ratings/all'], ['open', 'Без профілю', '#/ratings']],
   friends: [['list', 'Список', '#/me/friends'], ['requests', 'Запити', '#/me/friends/requests'], ['find', 'Знайти', '#/me/friends/find'], ['blocks', 'Заблоковані', '#/me/friends/blocks']],
   tanks: [['marks', 'Позначки', '#/marks'], ['mastery', '«Майстер»', '#/mastery'], ['pm', 'ЛБЗ', '#/pm'], ['tank', 'Довідка', '#/tank']],
   account: [['settings', 'Налаштування', '#/me/settings'], ['games', 'WG-акаунти', '#/me/games'], ['security', 'Безпека', '#/me/security']],
@@ -130,7 +130,7 @@ export function findTanks(veh, value, most) {
   if (ask.length < 2) return [];
   return Object.keys(veh).map((id) => [id, plain(veh[id].n), plain(veh[id].fn || '')])
     .filter(([, n, full]) => [ask, other].some((v) => n.includes(v) || full.includes(v) || latin(n).includes(v)))
-    .sort((a, b) => (b[1].startsWith(ask) || latin(b[1]).startsWith(other)) - (a[1].startsWith(ask) || latin(a[1]).startsWith(other)) || veh[b[0]].t - veh[a[0]].t)
+    .sort((a, b) => (b[1] === ask) - (a[1] === ask) || (b[1].startsWith(ask) || latin(b[1]).startsWith(other)) - (a[1].startsWith(ask) || latin(a[1]).startsWith(other)) || veh[b[0]].t - veh[a[0]].t)
     .slice(0, most).map(([id]) => id);
 }
 // Wargaming gets only what can be a nick. A friend code is a secret (SOCIAL_API, D3): with hyphens or

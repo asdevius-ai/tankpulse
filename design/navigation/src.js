@@ -11,7 +11,7 @@ import { avatar, reveal } from '../../docs/js/profile.js';
 import { authPage } from '../../docs/js/auth.js';
 import { levelRing } from '../../docs/js/achievements.js';
 import * as D from './data.js';
-import { accountHtml, bindAccount, finder, markTab, place, sectionsHtml, setCount, tabsHtml } from './shell.js';
+import { accountHtml, bindAccount, finder, markTab, place, sectionsHtml, SECTIONS, setCount, TABS, tabsHtml } from './shell.js';
 
 const app = document.getElementById('app');
 const nav = document.querySelector('.tabs');
@@ -30,7 +30,8 @@ const name = () => (state.long ? D.ME.long : D.ME.name);
 const profile = () => ({ name: name(), display_name: name(), avatar: { kind: 'initials', id: 0 }, initials: name().split(/[\s-]+/).slice(0, 2).map((w) => w[0]).join('') });
 const incoming = () => (guest() || !state.news ? [] : state.incoming);
 const unread = () => (state.read ? [] : incoming().filter((r) => r.unread));
-const waiting = () => incoming().length - unread().length;
+// Every request without an answer (`incoming` of the summary), so the number equals the list behind it.
+const waiting = () => incoming().length;
 const friends = () => (state.friends ? state.list : []);
 const cases = () => (staff() ? 5 : 0);
 const context = () => ({ guest: guest(), staff: staff(), waiting: waiting() });
@@ -44,7 +45,7 @@ const FEEDBACK = '<p class="me-feedback" role="status"></p>';
 const shortened = (text) => noteHtml('info', `У макеті скорочено: ${text}`);
 const title = (text) => `<h1 class="sr-only" tabindex="-1">${text}</h1>`;
 const kpi = (label, value, below = '') => `<div class="me-kpi"><div class="k">${label}</div><div class="v">${value}</div>${below ? `<div class="d"><span>${below}</span></div>` : ''}</div>`;
-const head = (glyph, eyebrow, text, sub) => `<div class="page-head rise"><div><div class="eyebrow">${icon(glyph)}${eyebrow}</div><h1>${text}</h1><div class="sub">${sub}</div></div></div>`;
+const head = (glyph, eyebrow, text, sub, h = 'h1') => `<div class="page-head rise"><div><div class="eyebrow">${icon(glyph)}${eyebrow}</div><${h}>${text}</${h}><div class="sub">${sub}</div></div></div>`;
 const battleWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бій' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'бої' : 'боїв');
 
 function strip() {
@@ -69,7 +70,7 @@ function board(period = state.period) {
 const boardRow = (row, i) => rowHtml({ i, place: row.place, you: row.you, w: row.w,
   who: row.you ? `<span class="rt-person">${personHtml(row.person, true, '', avatar)}</span>` : `<a class="rt-person" href="#/me/friends/${row.person.public_id}">${personHtml(row.person, false, '', avatar)}</a>` });
 
-const newsRow = (r) => `<li class="friends-person" data-news="${r.person.public_id}">${avatar(r.person)}<div class="me-who"><b>${esc(r.person.display_name)}</b><p class="muted small">Хоче додати вас у друзі · сьогодні</p></div>
+const newsRow = (r) => `<li class="friends-person" data-news="${r.person.public_id}">${avatar(r.person)}<div class="me-who"><b>${esc(r.person.display_name)}</b><p class="muted small">Хоче додати вас у друзі · ${r.requested_at >= D.TODAY ? 'сьогодні' : fmtDate(r.requested_at)}</p></div>
   <div class="me-acts"><button type="button" class="btn sm gold" data-accept="${r.person.public_id}">Прийняти</button><button type="button" class="btn sm" data-decline="${r.person.public_id}">Відхилити</button></div></li>`;
 const news = () => (unread().length ? panel(`${sec('Нове', more('#/me/notifications', 'Усі сповіщення'))}<ul class="rows">${unread().map(newsRow).join('')}</ul>`, ' data-news-panel') : '');
 
@@ -80,7 +81,7 @@ function placeCard() {
   // Three rows around the viewer, or the first three without a game.
   const from = Math.max(0, Math.min(rows.length - 3, mine - 1));
   return panel(`${sec('Місце серед друзів', more('#/me/ratings', 'Рейтинг'))}
-    ${mine >= 0 ? `<div class="nv-place"><b>${num(mine + 1)}</b><span>з ${rows.length} за WN8<br><span class="muted small">основний акаунт, 30 днів</span></span></div>` : '<p class="muted small">Ваше місце з’явиться після прив’язки WG-акаунта.</p>'}
+    ${mine >= 0 ? `<div class="nv-place"><b>${num(mine + 1)}</b><span>з ${rows.length} за WN8<br><span class="muted small">${games().length > 1 ? 'основний акаунт, ' : ''}30 днів</span></span></div>` : '<p class="muted small">Ваше місце з’явиться після прив’язки WG-акаунта.</p>'}
     <div class="me-tl">${rows.slice(from, from + 3).map((r) => `<div class="me-tl-row"><span class="nv-who"><span class="muted num">${r.place}</span>${avatar(r.person, 'sm')}<span>${esc(r.person.display_name)}${r.you ? ' <span class="tag good">Ви</span>' : ''}</span></span><span></span>${wn8Html(r.w.wn8, '', 'sm')}</div>`).join('')}</div>
     <a class="btn" href="#/me/friends">${icon('users')}Усі друзі · ${friends().length}</a>`);
 }
@@ -162,7 +163,7 @@ function openBoard() {
       <div class="sub muted nv-lead">Увійдіть, і TankPulse записуватиме кожен ваш бій, рахуватиме WN8 і покаже місце серед друзів.</div>
       <div class="nv-start"><a class="btn gold" href="#/auth/login">${icon('user')}Увійти</a><a class="btn" href="#/me/overview">Що дає профіль</a></div></div>
       <div><p class="muted">Або перевірте будь-кого за ніком у грі</p><div data-find-here></div></div></div>`;
-  return `${guest() ? welcome : ''}${head('trophy', 'Без входу', guest() ? 'Рейтинг гравців' : 'Відкрита таблиця', 'Гравці, чиї бої TankPulse записує без профілю. Цю таблицю видно всім.')}
+  return `${guest() ? welcome : ''}${head('trophy', 'Сервер EU', guest() ? 'Рейтинг гравців' : 'Гравці без профілю', guest() ? 'Гравці, чиї бої записує TankPulse. Натисніть, щоб побачити бої.' : 'Їхні бої TankPulse записує, але профілю в них немає. Гравці з профілем — в «Усі гравці».', guest() ? 'h2' : 'h1')}
     <div class="toolbar rise" style="--i:1">${segment('open', 'Період', [['1', 'Сьогодні'], ['7', '7 днів'], ['30', '30 днів']], state.open)}<div class="summary">${`<span class="dot"></span> Нові бої · <b>4 хв тому</b>`}</div></div>
     <div class="pcards nv-gap">${rows.map(playerCard).join('')}</div>${shortened('«Останні N боїв», «День», «Діапазон» і таблиця «Детально» лишаються як зараз')}`;
 }
@@ -171,7 +172,7 @@ function player(p) {
   if (!found) return `<h1 class="sr-only" tabindex="-1">Гравець</h1><div class="err">${icon('info')}<div>Гравця не знайдено на сервері EU.</div></div>`;
   const watched = D.WATCHED.includes(found), recorded = p === 'recorded', n = D.numbers(recorded ? D.lastDays(found, 30) : D.battles(found));
   const card = (glyph, k, v, i) => `<div class="card rise" style="--i:${i}"><div class="k">${icon(glyph)}${k}</div><div class="v">${v}</div></div>`;
-  return `<a class="crumb rise" href="#/ratings">${icon('back')}Рейтинги</a>
+  return `<a class="crumb rise" href="#/ratings" data-back>${icon('back')}Назад</a>
     <div class="panel hero rise" style="--c:${accentFor(n.wn8)}"><div><div class="hero-id">${nickAvatar(found.nickname, 'lg')}<div class="nv-min"><h1 tabindex="-1">${esc(found.nickname)}</h1><div class="hero-meta"><span>${icon('calendar')}Акаунт з 14 травня 2015 р.</span><span>${icon('clock')}Останній бій сьогодні</span></div></div></div></div>${wn8Ring(n.wn8, 'WN8')}</div>
     ${watched ? `<div class="me-navigation nv-sections"><nav aria-label="Статистика гравця"><a href="#/overall/${found.account_id}"${recorded ? '' : ' aria-current="page"'}><span>За весь час</span></a><a href="#/player/${found.account_id}"${recorded ? ' aria-current="page"' : ''}><span>Записані бої</span></a></nav></div>` : ''}
     <div class="cards">${card('battles', 'Бої', fmt0(recorded ? n.battles : n.battles * 61), 1)}${card('target', 'Вінрейт', fmtPct(n.winrate), 2)}${card('flame', 'Сер. урон', fmt0(n.damage), 3)}${card('cross', 'Фраги / бій', fmt2(n.frags), 4)}</div>
@@ -184,7 +185,7 @@ function people() {
   const list = (rows, view) => renderRows(rows, view, profile(), avatar);
   const parts = {
     list: () => (friends().length ? panel(`<div class="me-sec"><h2>Список друзів <span class="count">${friends().length}</span></h2><a class="btn gold" href="#/me/friends/find">${icon('search')}Знайти друга</a></div>${list(friends(), 'friends')}`)
-      : panel(`${sec('Список друзів')}${emptyHtml('users', 'Поки немає друзів', 'Знайдіть друга за іменем або кодом чи надішліть йому посилання', `<a class="btn gold" href="#/me/friends/find">${icon('search')}Знайти друга</a>`)}`)),
+      : panel(`${sec('Список друзів')}${emptyHtml('users', 'Поки немає друзів', 'Знайдіть друга за іменем або кодом чи надішліть йому посилання', '<a class="btn gold" href="#/me/friends/find">Знайти друга</a>')}`)),
     requests: () => panel(`<div class="me-sec"><h2>Запити</h2>${segment('way', 'Напрям', [['in', `Вхідні (${incoming().length})`], ['out', 'Вихідні (0)']], 'in')}</div>${incoming().length ? list(incoming(), 'incoming') : emptyHtml('users', 'Нових запитів немає', 'Коли хтось захоче додати вас у друзі, запит буде тут')}`),
     find: () => `<div class="me-two friends-find">${panel(`${sec('Знайти друга')}<form class="me-form" data-demo-form><label class="me-lab" for="who">Ім’я профілю або код друга</label><div class="me-join"><input id="who" autocomplete="off" maxlength="40"><button class="btn gold">Знайти</button></div></form>${noteHtml('info', 'Статистику будь-якого гравця EU за ніком шукайте в полі вгорі сторінки')}`)}
       ${panel(`${sec('Запросити')}<p class="muted">Надішліть код або посилання тому, з ким граєте.</p><code data-friends-own-code>7F3A-19C2-B04E</code><button type="button" class="btn" data-say="У макеті посилання не створюється">${icon('link')}Посилання-запрошення</button>`)}</div>`,
@@ -226,7 +227,7 @@ function mods() {
       <div class="mod-dls"><button type="button" class="btn ${main ? 'gold ' : ''}mod-dl" data-say="У макеті файл не завантажується">${icon('download')}Завантажити</button></div></div><p class="mod-desc">${text}</p><h3>Як встановити</h3><ol class="mod-steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol></div>`;
   return `${head('puzzle', 'Для клієнта World of Tanks', 'Мод BattleSync', 'Надсилає на TankPulse точну статистику кожного бою. Перевірте, що версія гри збігається.')}
     ${mod('BattleSync', 'linear-gradient(135deg,#2f8cff,#163a7a)', '0.4.0', '78 КБ', 'Кожен бій записується окремо, і його можна відкрити: карта, склад команд, шкода, хронологія. У бою мод нічого не показує й переваги не дає.', ['Завантажте й запустіть установник. Він сам знайде гру.', 'Зіграйте бій. Він з’явиться в «Мій профіль» → «Бої».'], true)}
-    ${guest() ? '' : `<p class="nv-gap"><a class="link-b" href="#/me/games">${icon('link')}Ключ і стан мода — у «WG-акаунти»</a></p>`}
+    ${guest() ? '' : `<p class="nv-gap"><a class="link-b" href="#/me/games">${icon('link')}Створити ключ для мода — у «WG-акаунти»</a></p>`}
     <div class="section"><div class="section-head"><h2>Інші моди</h2></div>${mod('StyleHub', 'linear-gradient(135deg,#d77900,#7a2e12)', '1.2.2', '458 МБ', 'Стилі для танків. Видно лише вам.', ['Завантажте файл.', 'Покладіть його в папку mods вашої версії гри.'])}</div>${shortened('опис і кроки встановлення лишаються з чинної сторінки')}`;
 }
 
@@ -238,7 +239,7 @@ const ACCOUNT = {
 };
 function account() {
   const [heading, text] = ACCOUNT[where.section];
-  const inner = where.section === 'games' ? (games().length ? `<ul class="rows">${games().map((g) => `<li><span class="r-ico wg" aria-hidden="true">${icon('tank')}</span><div class="me-who"><b>${g.nickname}</b><p class="muted small">EU · ${g.is_primary ? 'основний' : 'другий'} · збір увімкнено · ключ BattleSync є</p></div></li>`).join('')}</ul>`
+  const inner = where.section === 'games' ? (games().length ? `<ul class="rows">${games().map((g) => `<li><span class="r-ico wg" aria-hidden="true">${icon('tank')}</span><div class="me-who"><b>${g.nickname}</b><p class="muted small">EU · ${g.is_primary ? 'основний' : 'другий'} · збір увімкнено</p></div><div class="me-acts"><button type="button" class="btn sm" data-say="У макеті ключ не створюється">${icon('plus')}Ключ BattleSync</button></div></li>`).join('')}${games().length < 2 ? `<li><span class="r-ico" aria-hidden="true">${icon('link')}</span><div class="me-who"><b>Слот 2 вільний</b><p class="muted small">Прив’яжіть другий акаунт через вхід Wargaming</p></div><div class="me-acts"><button type="button" class="btn sm gold" data-link-second>Додати WG-акаунт</button></div></li>` : ''}</ul>`
     : `<p class="muted">Ще немає жодного акаунта.</p><button type="button" class="btn gold" data-link-game>${icon('link')}Прив’язати через Wargaming</button>`)
     : where.section === 'security' ? `<div class="me-acts"><button type="button" class="btn" data-sign-out>${icon('back')}Вийти</button><button type="button" class="btn danger" data-sign-out>${icon('x')}Вийти з усіх пристроїв</button></div>`
       : `<form class="me-form" data-demo-form><label class="me-lab" for="own">Ім’я профілю</label><div class="me-join"><input id="own" value="${esc(name())}" maxlength="32"><button class="btn gold">Зберегти</button></div></form>`;
@@ -256,7 +257,7 @@ function invitation() {
   return `<div class="me-stack">${panel(`<div class="me-sec"><h1 tabindex="-1" class="nv-h">${heading}</h1></div><ul class="rows">${rows.map(([glyph, b, p]) => `<li><span class="r-ico" aria-hidden="true">${icon(glyph)}</span><div class="me-who"><b>${b}</b><p class="muted small">${p}</p></div></li>`).join('')}</ul>
     <div class="nv-start"><a class="btn gold" href="#/auth/login">${icon('user')}Увійти</a><a class="btn" href="#/ratings">Подивитись рейтинг без входу</a></div><p class="muted small">Вхід через Wargaming, Google або пошту. Пароль від гри TankPulse не бачить.</p>`)}</div>`;
 }
-const signIn = () => authPage('Вхід', `<form data-sign-in><label>Пошта<input type="email" autocomplete="off"></label><label>Пароль<input type="password" autocomplete="off"></label><button type="submit" class="btn gold">Увійти</button></form><div class="row"><button type="button" class="btn" data-sign-in>Google</button><button type="button" class="btn" data-sign-in>Wargaming (EU)</button></div><p class="muted">У макеті будь-яка кнопка входить без даних.</p>`);
+const signIn = () => authPage('Вхід', `<form data-sign-in><label>Пошта<input type="email" autocomplete="off"></label><label>Пароль<input type="password" autocomplete="off"></label><button type="submit" class="btn gold">Увійти</button></form><div class="row"><button type="button" class="btn" data-sign-in>Google</button><button type="button" class="btn" data-sign-in>Wargaming (EU)</button></div><p class="muted">У макеті будь-яка кнопка входить без даних. «Реєстрація поштою» і «Забули пароль?» лишаються тут, як зараз.</p>`);
 const plainPage = (heading, text) => `${authPage(heading, `<section><p class="muted">${text}</p></section>`)}`;
 
 const VIEWS = {
@@ -270,6 +271,7 @@ const VIEWS = {
 };
 // Screens built from the parts of Player Center; the others keep the look of the site pages.
 const OWN = new Set(['overview', 'stats', 'battles', 'achievements', 'board', 'all', 'friends', 'friend', 'settings', 'games', 'security', 'notifications', 'moderation', 'guest']);
+const tabName = ({ tab, section }) => SECTIONS[tab]?.find(([key]) => key === section)?.[1] ?? TABS.find(([key]) => key === tab)[1];
 const SAYS_WAIT = { me: 'Завантажуємо профіль…', ratings: 'Завантажуємо рейтинг…', friends: 'Завантажуємо друзів…' };
 
 // ------------------------------------------------------------------ drawing
@@ -294,15 +296,20 @@ function findOptions(onClose) {
     }),
   };
 }
+function finding(on) {
+  top.classList.toggle('nv-finding', on);
+  openButton.ariaExpanded = String(on);
+  openButton.ariaLabel = on ? 'Закрити пошук' : 'Знайти гравця або танк';
+  openButton.innerHTML = icon(on ? 'back' : 'search');
+}
 function closeFind(back) {
   if (!top.classList.contains('nv-finding')) return;
-  top.classList.remove('nv-finding');
-  openButton.ariaExpanded = 'false';
+  finding(false);
   if (back === true) openButton.focus();
 }
 function openFind() {
   if (homeFind?.visible()) return homeFind.focus();
-  if (!barFind.visible()) { top.classList.add('nv-finding'); openButton.ariaExpanded = 'true'; }
+  if (!barFind.visible()) finding(true);
   barFind.focus();
 }
 
@@ -331,8 +338,9 @@ function draw(quiet = false) {
   if (where.tab === 'me' && where.arg && games().some((g) => String(g.account_id) === where.arg)) state.game = Number(where.arg);
   drawTop();
   const own = OWN.has(where.view);
-  const body = state.answer === 'wait' && where.tab ? `<div class="me-panel">${loading(SAYS_WAIT[where.tab] ?? 'Завантаження…')}</div>`
-    : state.answer === 'fail' && where.tab ? failure('Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз', 'view') : VIEWS[where.view]();
+  const heading = () => title(tabName(where));
+  const body = state.answer === 'wait' && where.tab ? `${heading()}<div class="me-panel">${loading(SAYS_WAIT[where.tab] ?? 'Завантаження…')}</div>`
+    : state.answer === 'fail' && where.tab ? heading() + failure('Не вдалося завантажити дані. Перевірте з’єднання і спробуйте ще раз', 'view') : VIEWS[where.view]();
   app.innerHTML = `${sectionsHtml(where, context(), where.tab === 'me' && games().length > 1 ? game().account_id : null)}<div class="${own || state.answer !== 'ok' ? 'me-view' : 'nv-page'}" data-section="${where.view}">${body}${FEEDBACK}</div>${demo()}`;
   const view = app.querySelector('[data-section]');
   if (quiet) { view.classList.add('rt-still'); view.querySelectorAll('.rise').forEach((el) => el.classList.remove('rise')); } else { reveal(view); countUp(view, 800); }
@@ -347,6 +355,7 @@ const say = (text) => announce(app.querySelector('.me-feedback'), text);
 // ------------------------------------------------------------------ the bar of the prototype
 
 function demo() {
+  if (query.has('bare')) return ''; // pictures and a look without hints
   const row = (label, key, list) => `<div role="group" aria-label="${label}"><span>${label}</span>${list.map(([value, text]) => `<button type="button" class="btn sm" data-demo="${key}" data-value="${value}" aria-pressed="${String(state[key]) === String(value)}">${text}</button>`).join('')}</div>`;
   return `<div class="rt-demo"><b>Прототип · стан екрана</b>
     ${row('Хто', 'who', [['guest', 'Гість'], ['none', 'Без гри'], ['one', 'Одна гра'], ['two', 'Дві гри'], ['admin', 'Адміністратор']])}
@@ -370,9 +379,11 @@ document.addEventListener('click', (event) => {
   if (!button) return;
   const d = button.dataset;
   if (button === openButton) return top.classList.contains('nv-finding') ? closeFind(true) : openFind();
+  if ('back' in d && moved) { event.preventDefault(); return window.history.back(); }
   if ('signOut' in d) return signIn_('guest');
   if ('signIn' in d) return signIn_('one');
   if ('linkGame' in d) return signIn_('one');
+  if ('linkSecond' in d) { state.who = state.who === 'one' ? 'two' : state.who; draw(true); return say('Акаунт додано'); }
   if (d.demo) {
     state[d.demo] = d.value === 'true' ? true : d.value === 'false' ? false : d.value;
     if (d.demo === 'news') state.incoming = D.INCOMING.slice();
@@ -397,7 +408,9 @@ document.addEventListener('keydown', (event) => {
 });
 document.addEventListener('pointerdown', (event) => { if (!top.contains(event.target)) closeFind(); });
 document.querySelector('.nv-skip').addEventListener('click', (event) => { event.preventDefault(); app.focus(); });
+let moved = false; // «Назад» of a page opened straight from a link has nowhere to go back to
 addEventListener('hashchange', () => {
+  moved = true;
   closeFind();
   closeMenu();
   // A visit to the bell reads what was new, as on the site.
