@@ -1,6 +1,6 @@
 // The form of the privacy settings when what it shows is old or an answer is lost.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiSend, cookieFor, setHidden, setLevels, setProfile } from './support/helpers.mjs';
+import { addBattles, apiSend, cookieFor, setHidden, setLevels, setProfile, bellNumber, openSection } from './support/helpers.mjs';
 
 const form = (page) => page.locator('[data-privacy]');
 const choice = (page, name) => form(page).getByRole('radiogroup', { name, exact: true });
@@ -120,7 +120,7 @@ test('returning to the window also brings a new request to the counter', async (
   expect((await apiSend(birch.page, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   // A new request is counted on the bell.
-  await expect(page.locator('#bell b')).toHaveText('1');
+  await expect(bellNumber(page)).toHaveText('1');
 });
 
 test('statistics being closed are closed also when a membership has begun meanwhile', async ({ app, seed, open }) => {
@@ -229,7 +229,7 @@ test('a save that fails after the section is left is told', async ({ app, seed, 
   const asked = page.waitForRequest((r) => r.method() === 'PATCH');
   await save(page);
   await asked;
-  await page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name: 'Огляд' }).click();
+  await openSection(page, 'overview');
   await expect(page.locator('.me-view[data-section=overview]')).toBeVisible();
   release();
   await expect(page.locator('#toasts')).toContainText('Не вдалося підтвердити зміну приватності');

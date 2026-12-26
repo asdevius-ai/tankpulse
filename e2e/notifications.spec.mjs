@@ -1,13 +1,8 @@
 // The bell, the screen «Сповіщення», the card of the settings and the header (Phase 08.2).
 import { test, expect } from './fixtures.mjs';
-import {
-  apiGet, apiSend, cookieFor, fits, holdEnter, inReach, readAll, recordMotion, RELATION_LISTS, settle, setHidden, setProfile, still, viaProvider, widerText,
-} from './support/helpers.mjs';
+import { apiGet, apiSend, cookieFor, fits, holdEnter, inReach, readAll, recordMotion, RELATION_LISTS, settle, setHidden, setProfile, still, viaProvider, widerText, bell, bellNumber, accountDot, profileMenu, accountLink, expectSignedOut, headerLinks, statusLine, siteLinks, friendsNumber } from './support/helpers.mjs';
 
 const route = '/#/me/notifications';
-const bell = (page) => page.locator('#bell');
-const bellNumber = (page) => bell(page).locator('b');
-const friendsNumber = (page) => page.locator('.me-navigation .me-incoming-count');
 const panel = (page) => page.locator('.notices-panel');
 const rows = (page) => panel(page).locator('li[data-friends-row]');
 const row = (page, name) => rows(page).filter({ hasText: name });
@@ -70,7 +65,7 @@ test('a new request is on the bell, a seen one beside «Друзі», and the an
   await expect(bellNumber(a.page)).toHaveText('1');
   await expect(bell(a.page)).toHaveAttribute('aria-label', 'Сповіщення, нових: 1');
   await expect(friendsNumber(a.page)).toBeHidden();
-  await expect(a.page.locator('#auth-link .auth-incoming-dot')).toBeHidden();
+  await expect(accountDot(a.page)).toBeHidden();
   await expect(bell(a.page)).not.toHaveAttribute('aria-current');
 
   await bell(a.page).click();
@@ -80,8 +75,8 @@ test('a new request is on the bell, a seen one beside «Друзі», and the an
   await expect(fresh(a.page, 'Birch')).toHaveText('Нове');
   await expect(bellNumber(a.page)).toBeHidden();
   await expect(friendsNumber(a.page)).toHaveText('1');
-  await expect(a.page.locator('.me-navigation').getByLabel('Чекають відповіді: 1')).toBeVisible();
-  await expect(a.page.locator('#auth-link').getByLabel('Є запити, що чекають відповіді')).toBeVisible();
+  await expect(profileMenu(a.page).getByLabel('Чекають відповіді: 1')).toBeVisible();
+  await expect(accountLink(a.page).getByLabel('Є запити, що чекають відповіді')).toBeVisible();
   // Read now, and still «Нове» for this visit.
   await answered(a.page, '**/api/me/notifications', () => refocus(a.page));
   await expect(fresh(a.page, 'Birch')).toHaveText('Нове');
@@ -227,7 +222,7 @@ test('two tabs: what one has seen leaves the bell of the other', async ({ app, s
   const second = await a.context.newPage();
   await second.goto(route);
   await expect(second.locator('.notices-panel li')).toHaveCount(1);
-  await expect(second.locator('#bell b')).toBeHidden();
+  await expect(bellNumber(second)).toBeHidden();
   await refocus(a.page);
   await expect(bellNumber(a.page)).toBeHidden();
   await expect(friendsNumber(a.page)).toHaveText('1');
@@ -244,7 +239,7 @@ test('a sign-out in another tab takes the bell away without a reload', async ({ 
   const second = await a.context.newPage();
   await second.goto('/#/me/security');
   await second.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await expect(a.page.locator('#auth-link')).toHaveText('Увійти');
+  await expectSignedOut(a.page);
   await expect(bell(a.page)).toHaveCount(0);
 });
 
@@ -268,9 +263,9 @@ test('the numbers go with a sign-out in another tab and never reach another pers
   await answered(a.page, '**/api/me/social/summary', () => refocus(a.page));
   await expect(bellNumber(a.page)).toBeHidden();
   await a.page.reload();
-  await expect(a.page.locator('#auth-link')).toHaveText('Увійти');
+  await expectSignedOut(a.page);
   await expect(bell(a.page)).toHaveCount(0);
-  await expect(second.locator('#bell')).toHaveCount(0);
+  await expect(bell(second)).toHaveCount(0);
   await a.page.goto(route);
   await expect(a.page).toHaveURL(/#\/auth\/login/);
   await expect(panel(a.page)).toHaveCount(0);
@@ -456,7 +451,7 @@ for (const width of [1440, 1080, 870, 800, 761, 390, 320]) {
     const check = async () => {
       expect(await fits(a.page)).toBe(true);
       await inReach(a.page, panel(a.page).locator('.btn:visible'));
-      await inReach(a.page, a.page.locator('.top .auth-link'));
+      await inReach(a.page, headerLinks(a.page));
     };
     await check();
     for (const button of await panel(a.page).locator('.btn:visible').all()) expect(Math.round((await button.boundingBox()).height)).toBeGreaterThanOrEqual(44);
@@ -508,8 +503,8 @@ for (const [status, answer] of Object.entries(STATUSES)) {
       await context.route('**/api/players', (request) => request.fulfill(answer()));
       await page.route('**/api/me/social/summary', (request) => request.fulfill({ json: { incoming: 2, outgoing: 0, friends: 0, unread: 120, waiting: 2 } }));
       await page.goto('/#/');
-      await expect(page.locator('#status')).not.toBeEmpty();
-      await expect(page.locator('#auth-link')).not.toBeEmpty();
+      await expect(statusLine(page)).not.toBeEmpty();
+      await expect(accountLink(page)).not.toBeEmpty();
     }
     await expect(bellNumber(signedIn.page)).toHaveText('99+');
     for (const wide of [false, true]) {
@@ -518,7 +513,7 @@ for (const [status, answer] of Object.entries(STATUSES)) {
         if (wide) await page.addStyleTag({ content: '.top, .top * { letter-spacing: .12em !important; }' });
         for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: 800 });
-          const over = await page.locator('.top-in > *, .top .auth-link').evaluateAll((list) => list.filter((el) => el.getClientRects().length)
+          const over = await page.locator('.top-in > *').or(headerLinks(page)).evaluateAll((list) => list.filter((el) => el.getClientRects().length)
             .filter((el) => el.getBoundingClientRect().left < -0.5 || el.getBoundingClientRect().right > innerWidth + 0.5).map((el) => el.className));
           expect(over, `${width}px${wide ? ', wide letters' : ''}`).toEqual([]);
           expect(await page.locator('.top-in').evaluate((el) => el.scrollWidth - el.clientWidth), `${width}px`).toBeLessThanOrEqual(0);
@@ -942,6 +937,6 @@ test('the header fits at 320 px on the profile and the invitation, with «99+» 
     await expect(bellNumber(a.page)).toHaveText('99+');
     await a.page.addStyleTag({ content: '.top, .top * { letter-spacing: .16em !important; }' });
     expect(await fits(a.page), at).toBe(true);
-    await inReach(a.page, a.page.locator('.top .auth-link, .top .tabs a'));
+    await inReach(a.page, headerLinks(a.page).or(siteLinks(a.page)));
   }
 });

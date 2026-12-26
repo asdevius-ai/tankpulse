@@ -1,6 +1,6 @@
 // Phase 07.4: the page of a friend at #/me/friends/<public_id> and the links to it.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still, holdEnter, readAll, RELATION_LISTS, routeOnce } from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still, holdEnter, readAll, RELATION_LISTS, routeOnce, expectSection, bellNumber, friendsNumber, openSection, expectSignedOut, openFriendsTab } from './support/helpers.mjs';
 
 const PATH = '/api/me/social/friends/';
 const url = (user) => '/#/me/friends/' + user.publicId;
@@ -44,7 +44,7 @@ test('the card, the links from the list and the rating, back, forward and reload
   await expect(view(page)).toContainText('Synthetic bio');
   await expect(view(page)).toContainText('Друзі з ');
   await expect(view(page)).toContainText(`P${birch.games[0]} · EU`);
-  await expect(page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name: 'Друзі', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expectSection(page, 'friends');
   // The strip above still belongs to the viewer.
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Aster');
   await page.reload();
@@ -179,13 +179,13 @@ test('the friends of a friend show the relation and only the request that follow
   await action(page, 'Скасувати', 'Fir').click();
   await expect(action(page, 'Надіслати запит', 'Fir')).toBeVisible();
   // Elm's request is new, so it is counted on the bell and not beside «Друзі».
-  await expect(page.locator('#bell b')).toHaveText('1');
-  await expect(page.locator('.me-navigation .me-incoming-count')).toBeHidden();
+  await expect(bellNumber(page)).toHaveText('1');
+  await expect(friendsNumber(page)).toBeHidden();
   await action(page, 'Прийняти', 'Elm').click();
   await expect(view(page).locator('.friends-feedback')).toHaveText('Додано в друзі');
   await expect(row('Elm').getByRole('link')).toHaveAttribute('href', '#/me/friends/' + elm.publicId);
-  await expect(page.locator('#bell b')).toBeHidden();
-  await expect(page.locator('.me-navigation .me-incoming-count')).toBeHidden();
+  await expect(bellNumber(page)).toBeHidden();
+  await expect(friendsNumber(page)).toBeHidden();
   await row('Elm').getByRole('link').click();
   await expect(heading(page)).toHaveText('Elm');
   await page.goBack();
@@ -416,9 +416,9 @@ test('repeats end with the page, and an answer after signing out shows nothing',
   await page.goto('/#/me/friends/' + ID);
   await expect(view(page)).toContainText('Оновлюємо числа…');
   await expect.poll(async () => { await page.clock.runFor(1000); return calls.length; }).toBe(3);
-  await page.getByRole('link', { name: 'Безпека', exact: true }).click();
+  await openSection(page, 'security');
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await expect(page.locator('#auth-link')).toHaveText('Увійти');
+  await expectSignedOut(page);
   release();
   await page.clock.runFor(60_000);
   expect(calls.length).toBe(3);
@@ -526,7 +526,7 @@ test('the privacy form tells the truth about what friends see', async ({ app, se
     }
   }
   await page.goto('/#/me/friends');
-  await page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(page, 'find');
   await expect(page.getByLabel('Хто може знайти мене', { exact: true })).toHaveAccessibleDescription(/«Ніхто» також прибирає вас зі списків/);
   expect((await apiGet(page, '/api/me/social/settings')).body.discoverability).toBe('code');
 });

@@ -1,10 +1,7 @@
 // The block «Запросити в TankPulse» and the page of an invitation (Phase 08.4).
 import { randomBytes } from 'node:crypto';
 import { test, expect } from './fixtures.mjs';
-import {
-  PASSWORD, apiGet, apiSend, befriend, cookieFor, count, extraSession, fits, inReach, recordMotion, registerByEmail, setHidden,
-  holdEnter, readAll, setProfile, still, viaProvider, widerText,
-} from './support/helpers.mjs';
+import { PASSWORD, apiGet, apiSend, befriend, cookieFor, count, extraSession, fits, inReach, recordMotion, registerByEmail, setHidden, holdEnter, readAll, setProfile, still, viaProvider, widerText, openFriendsTab, bellNumber, bell, expectSignedIn, headerLinks } from './support/helpers.mjs';
 
 const KEY = 'tankpulse-invite';
 const DAY = 86400;
@@ -83,7 +80,7 @@ test('the link is off, then created, copied, replaced after a question and switc
   const posts = [];
   a.page.on('request', (r) => { if (r.url().endsWith('/api/me/invites/link')) posts.push(r.method()); });
   await a.page.goto('/#/me/friends');
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   await expect(block(a.page).getByRole('button', { name: 'Створити посилання' })).toBeVisible();
   await expect(link(a.page)).toHaveCount(0);
   await expect(block(a.page)).toContainText('Листів-запрошень поки не надсилаємо. Передайте посилання самі');
@@ -129,7 +126,7 @@ test('a hidden profile and closed requests are said beside the link, and follow 
   const a = await person(app, seed, open, 'Aster');
   giveLink(app, a.user);
   await a.page.goto('/#/me/friends');
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   await expect(link(a.page)).toBeVisible();
   await expect(block(a.page).locator('.me-note')).toHaveCount(0);
   const discovery = a.page.getByLabel('Хто може знайти мене', { exact: true });
@@ -161,7 +158,7 @@ test('two tabs: what one changes the other shows on return', async ({ app, seed,
   const other = await a.context.newPage();
   for (const page of [a.page, other]) {
     await page.goto('/#/me/friends');
-    await page.getByRole('tab', { name: 'Знайти' }).click();
+    await openFriendsTab(page, 'find');
     await expect(link(page)).toBeVisible();
   }
   const first = await link(a.page).inputValue();
@@ -180,7 +177,7 @@ test('two tabs: what one changes the other shows on return', async ({ app, seed,
 test('a lost answer is checked with the server, a refusal is said, a change goes on after leaving', async ({ app, seed, open }) => {
   const a = await person(app, seed, open, 'Aster');
   await a.page.goto('/#/me/friends');
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   const create = block(a.page).getByRole('button', { name: 'Створити посилання' });
   await expect(create).toBeVisible();
 
@@ -217,7 +214,7 @@ test('a lost answer is checked with the server, a refusal is said, a change goes
   await a.page.goto('/#/me/settings');
   await held.release();
   await a.page.goto('/#/me/friends');
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   await expect(link(a.page)).toBeVisible();
 });
 
@@ -230,12 +227,12 @@ test('a late answer of the block brings nothing old back', async ({ app, seed, o
     if (held.length) return request.fulfill({ response });
     held.push(() => request.fulfill({ response }));
   });
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   await expect.poll(() => held.length).toBe(1);
   // The tab is opened anew: its own reading finds the link, the held one still says «off».
   giveLink(app, a.user);
-  await a.page.getByRole('tab', { name: 'Заблоковані' }).click();
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'blocks');
+  await openFriendsTab(a.page, 'find');
   await expect(link(a.page)).toBeVisible();
   const done = a.page.waitForResponse('**/api/me/invites');
   await held[0]();
@@ -412,7 +409,7 @@ test('one press sends one notification to the inviter and the number in their bl
   const host = await person(app, seed, open, 'Aster', { days: 40 });
   const value = giveLink(app, host.user);
   await host.page.goto('/#/me/friends');
-  await host.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(host.page, 'find');
   await expect(link(host.page)).toBeVisible();
   const guest = await person(app, seed, open, 'Novyk');
   await visit(guest.page, value);
@@ -428,7 +425,7 @@ test('one press sends one notification to the inviter and the number in their bl
   expect(joins(app)).toBe(1);
 
   await refocus(host.page);
-  await expect(host.page.locator('#bell b')).toHaveText('1');
+  await expect(bellNumber(host.page)).toHaveText('1');
   await expect(joined(host.page)).toHaveText('Прийшли за запрошенням: 1');
   const { items } = (await apiGet(host.page, '/api/me/notifications')).body;
   expect(items.map((item) => item.kind)).toEqual(['invite_joined']);
@@ -649,7 +646,7 @@ test('an ended session turns the page into the one before a sign-in, with the co
   app.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(guest.user.userId);
   await button(guest.page, JOIN).click();
   await expect(guest.page.locator('.auth')).toContainText('Гравець TankPulse запрошує вас.');
-  await expect(guest.page.locator('#bell')).toHaveCount(0);
+  await expect(bell(guest.page)).toHaveCount(0);
   expect((await stored(guest.page)).code).toBe(host.code);
 });
 
@@ -761,7 +758,7 @@ test('a hidden guest page becomes the invitation on return after a sign-in in an
   await other.goto('/#/auth/login');
   app.state.googleClaims = { sub: 'invite-hidden' };
   await other.getByRole('button', { name: 'Google', exact: true }).click();
-  await expect(page.locator('#auth-link')).toHaveText('Акаунт');
+  await expectSignedIn(page);
   await expect(view(page)).toHaveCount(0);
   await setHidden(page, false);
   await expect(who(page)).toContainText(host.name);
@@ -830,7 +827,7 @@ for (const width of WIDTHS) {
     const own = await open(await extraSession(app, host.user));
     await own.page.setViewportSize({ width, height: 900 });
     await own.page.goto('/#/me/friends');
-    await own.page.getByRole('tab', { name: 'Знайти' }).click();
+    await openFriendsTab(own.page, 'find');
     await expect(link(own.page)).toBeVisible();
     const ownCheck = async () => {
       expect(await fits(own.page)).toBe(true);
@@ -871,7 +868,7 @@ for (const width of WIDTHS) {
     await inReach(friend.page, answers);
     app.db.prepare("UPDATE user_social_settings SET discoverability = 'hidden' WHERE user_id = ?").run(host.user.userId);
     await own.page.reload();
-    await own.page.getByRole('tab', { name: 'Знайти' }).click();
+    await openFriendsTab(own.page, 'find');
     await expect(joined(own.page)).toHaveText('Прийшли за запрошенням: 1');
     await expect(block(own.page).locator('.me-note')).toBeVisible();
     await widerText(own.page);
@@ -886,7 +883,7 @@ for (const width of WIDTHS) {
     }
     await widerText(stranger.page, wide);
     expect(await fits(stranger.page)).toBe(true);
-    await inReach(stranger.page, stranger.page.locator('.auth button, .auth a, .top .auth-link'));
+    await inReach(stranger.page, stranger.page.locator('.auth button, .auth a').or(headerLinks(stranger.page)));
   });
 }
 
@@ -948,7 +945,7 @@ test('a held Enter does not answer the question it has just opened', async ({ ap
   await holdEnter(guest.page, button(guest.page, `Заблокувати — ${host.name}`));
   await expect(button(guest.page, 'Підтвердити')).toBeFocused();
   await guest.page.goto('/#/me/friends');
-  await guest.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(guest.page, 'find');
   for (const name of ['Нове посилання', 'Вимкнути']) {
     await holdEnter(guest.page, block(guest.page).getByRole('button', { name, exact: true }));
     await expect(block(guest.page).getByRole('button', { name: 'Підтвердити' })).toBeFocused();
@@ -961,7 +958,7 @@ test('with neither answer of a new link the old one is not offered for copying',
   const a = await person(app, seed, open, 'Aster');
   giveLink(app, a.user);
   await a.page.goto('/#/me/friends');
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   const first = await link(a.page).inputValue();
   await on(a.page, '**/api/me/invites/link', 'POST', lose);
   await on(a.page, '**/api/me/invites', 'GET', refuse(503, 'unavailable'));
@@ -980,7 +977,7 @@ test('a refused change shows the link that the server has now, not the one that 
   const a = await person(app, seed, open, 'Aster');
   giveLink(app, a.user);
   await a.page.goto('/#/me/friends');
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   await expect(link(a.page)).toBeVisible();
   // Another tab has replaced it, and switching off fails here.
   const other = code();
@@ -1008,7 +1005,7 @@ test('a late quiet reading of the block brings no replaced link back', async ({ 
   const a = await person(app, seed, open, 'Aster');
   giveLink(app, a.user);
   await a.page.goto('/#/me/friends');
-  await a.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(a.page, 'find');
   const first = await link(a.page).inputValue();
   const held = [];
   await on(a.page, '**/api/me/invites', 'GET', async (request) => {

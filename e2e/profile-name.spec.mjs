@@ -1,6 +1,6 @@
 // The nickname of the first linked WG game becomes the initial profile name (ADR-020).
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, gameCard, registerByEmail, viaProvider } from './support/helpers.mjs';
+import { apiGet, apiSend, gameCard, registerByEmail, viaProvider, openFriendsTab } from './support/helpers.mjs';
 
 // Distinctive ids and nicknames: the leak checks below search for them.
 const FIRST = { account: 914273, nickname: 'SteelFox' };
@@ -139,7 +139,7 @@ test('a cleared name stays empty and others see a neutral one', async ({ page, a
   const code = (await apiGet(page, '/api/me/social/settings')).body.friend_code;
   const viewer = await open(await seed({ google: 'g-viewer' }));
   await viewer.page.goto('/#/me/friends');
-  await viewer.page.locator('.friends-panel').getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(viewer.page, 'find');
   await viewer.page.getByLabel('Код друга', { exact: true }).fill(code);
   await viewer.page.getByRole('button', { name: 'Шукати за кодом' }).click();
   const row = viewer.page.locator('li.friends-person');
@@ -194,7 +194,6 @@ test('a friend sees the profile name and no other game data', async ({ page, app
   expect((await apiSend(viewer, 'PATCH', '/api/me/profile', { display_name: 'Viewer' })).status).toBe(200);
   await viewer.goto('/#/me/friends');
   const panel = viewer.locator('.friends-panel');
-  const tab = (name) => panel.getByRole('tab', { name });
   const row = panel.locator('li.friends-person');
   const answer = (path, method = 'GET') => viewer.waitForResponse((response) =>
     new URL(response.url()).pathname === path && response.request().method() === method);
@@ -207,7 +206,7 @@ test('a friend sees the profile name and no other game data', async ({ page, app
     }
   };
 
-  await tab('Знайти').click();
+  await openFriendsTab(viewer, 'find');
   await viewer.getByLabel('Код друга', { exact: true }).fill(code);
   let response = answer('/api/me/people/lookup', 'POST');
   await viewer.getByRole('button', { name: 'Шукати за кодом' }).click();
@@ -222,7 +221,7 @@ test('a friend sees the profile name and no other game data', async ({ page, app
   expect(sent.status).toBe(201);
   response = answer('/api/me/friend-requests');
   await viewer.reload();
-  await tab('Запити').click();
+  await openFriendsTab(viewer, 'requests');
   body = await (await response).json();
   expect(body.requests).toHaveLength(1);
   expectCard(body.requests[0].person, FIRST.nickname, 'incoming');
@@ -234,7 +233,7 @@ test('a friend sees the profile name and no other game data', async ({ page, app
   await expect(panel.getByRole('status')).toContainText('Додано в друзі');
   response = answer('/api/me/friends');
   await viewer.reload();
-  await tab(/^Друзі/).click();
+  await openFriendsTab(viewer, 'friends');
   body = await (await response).json();
   expect(body.friends).toHaveLength(1);
   expectCard(body.friends[0].person, FIRST.nickname, 'friend');
@@ -244,7 +243,7 @@ test('a friend sees the profile name and no other game data', async ({ page, app
 
   await saveName(page, 'Night Watch');
   await viewer.reload();
-  await tab(/^Друзі/).click();
+  await openFriendsTab(viewer, 'friends');
   await expect(row.locator('b')).toHaveText('Night Watch');
   await expect(panel).not.toContainText(FIRST.nickname);
   await expectCleanDom();

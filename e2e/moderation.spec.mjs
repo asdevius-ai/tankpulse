@@ -2,7 +2,7 @@
 // made in the database of the fixture, as an administrator would leave them; a confirmation with Google
 // is either stamped on the session or done through the provider double.
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, befriend, count, fits, holdEnter, recordMotion, setLevels, setProfile, widerText } from './support/helpers.mjs';
+import { apiGet, apiSend, befriend, count, fits, holdEnter, recordMotion, setLevels, setProfile, widerText, shield, bell, expectSection, openFriendsTab } from './support/helpers.mjs';
 
 const WEEK = 7 * 86400;
 const at = () => Math.floor(Date.now() / 1000);
@@ -68,8 +68,6 @@ async function visit(open, user, path) {
   return { page, context, answers, posts };
 }
 const panel = (page) => page.locator('.mod-panel');
-const shield = (page) => page.locator('#staff-link');
-const bell = (page) => page.locator('#bell');
 const decision = (page) => page.locator('[data-mod-decision]');
 const pick = (page) => decision(page).locator('select[name=rule]');
 const radios = (page, label) => decision(page).getByRole('radiogroup', { name: label, exact: true });
@@ -100,12 +98,12 @@ test('without a role there is no shield and the address is an unknown one', asyn
   const aster = await person(app, seed, 'Aster');
   const { page } = await visit(open, aster, '/#/me/moderation');
   await expect(page.locator('.me-identity h1')).toHaveText('Aster');
-  await expect(page.locator('.me-navigation a[aria-current="page"]')).toHaveText('Огляд');
+  await expectSection(page, 'overview');
   await expect(shield(page)).toHaveCount(0);
   await expect(panel(page)).toHaveCount(0);
   await expect(page.locator('.me-view')).not.toContainText('Модерація');
   await page.goto('/#/me/moderation/case/0123456789');
-  await expect(page.locator('.me-navigation a[aria-current="page"]')).toHaveText('Огляд');
+  await expectSection(page, 'overview');
   expect((await apiGet(page, '/api/staff/cases')).status).toBe(404);
 });
 
@@ -335,7 +333,7 @@ test('requests restricted: the friend request, the invitation link and the lette
   expect((await apiSend(owner.page, 'PATCH', '/api/me/social/settings', { discoverability: 'search' })).status).toBe(200);
   const them = await visit(open, target, '/#/me/friends');
   const view = them.page.locator('.me-view');
-  await view.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(them.page, 'find');
   await view.getByLabel('Повне ім’я профілю').fill('Birch');
   await view.getByRole('button', { name: 'Шукати за іменем' }).click();
   await view.getByRole('button', { name: 'Створити посилання' }).click();
@@ -364,7 +362,7 @@ test('requests restricted: the friend request, the invitation link and the lette
   expect(count(app, 'SELECT count(*) n FROM friendships')).toBe(0);
   // The sanction took the link away, and a new one is refused as well.
   await them.page.reload();
-  await view.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(them.page, 'find');
   const made = them.page.waitForResponse((r) => r.url().endsWith('/api/me/invites/link') && r.request().method() === 'POST');
   await view.getByRole('button', { name: 'Створити посилання' }).click();
   expect(await (await made).json()).toMatchObject({ error: 'social_restricted' });
@@ -388,7 +386,7 @@ test('a suspension ends the session of the person at once', async ({ app, seed, 
   expect(sanctions(app, target)).toMatchObject([{ kind: 'suspension', rule: 4, by_role: 'admin' }]);
   await them.page.reload();
   await expect(them.page).toHaveURL(/#\/auth\/login/);
-  await expect(them.page.locator('#bell')).toHaveCount(0);
+  await expect(bell(them.page)).toHaveCount(0);
 });
 
 // --- the limits of a moderator and passing on ------------------------------------------------------
@@ -543,7 +541,7 @@ test('a role taken away while the panel is open', async ({ app, seed, open }) =>
   app.db.prepare('UPDATE staff SET revoked_by = ?, revoked_at = ? WHERE user_id = ?').run(admin.userId, at(), mod.userId);
   await act(page, 'Відхилити скарги').click();
   await yes(page).click();
-  await expect(page.locator('.me-navigation a[aria-current="page"]')).toHaveText('Огляд');
+  await expectSection(page, 'overview');
   await expect(panel(page)).toHaveCount(0);
   await expect(shield(page)).toHaveCount(0);
   expect(opened(app, target).decided_at).toBeNull();

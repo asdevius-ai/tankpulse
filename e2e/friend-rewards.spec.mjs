@@ -1,7 +1,7 @@
 // Phase 09.3: the tab «Нагороди» on the page of a friend. The friend sees the level and the steps of the
 // badges, never the numbers behind them. The literal level and steps are worked out by hand from the plan.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiGet, apiSend, befriend, fits, readAll, recordMotion, routeOnce, setHidden, setLevels, setProfile, settle, still, widerText } from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, fits, readAll, recordMotion, routeOnce, setHidden, setLevels, setProfile, settle, still, widerText, openSection } from './support/helpers.mjs';
 
 const ROUTE = '**/api/me/social/friends/*/achievements';
 const PAGE_READ = /\/api\/me\/social\/friends\/[^/]+$/;
@@ -276,7 +276,7 @@ test('a late answer after switching the tab or leaving the page is dropped', asy
   late = await holdNext(page);
   await tab(page).click();
   await late.reached;
-  await page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name: 'Друзі', exact: true }).click();
+  await openSection(page, 'friends');
   await expect(page.locator('#friends-heading')).toBeVisible();
   await late.release();
   await expect(page.locator('[data-badge], [data-rewards]')).toHaveCount(0);

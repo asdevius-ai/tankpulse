@@ -1,7 +1,7 @@
 // Game account management in the browser (Phase 04): slots, primary, unlink, re-link.
 // Server invariants (triggers, races) stay in tests/games.test.mjs and tests/user-races.mjs.
 import { test, expect } from './fixtures.mjs';
-import { addRecord, apiPost, count, gameCard, startLink, viaProvider } from './support/helpers.mjs';
+import { addRecord, apiPost, count, gameCard, startLink, viaProvider, openSection } from './support/helpers.mjs';
 
 const note = (page) => page.locator('.auth .note');
 const toast = (page) => page.locator('#toasts .toast').last();
@@ -69,11 +69,11 @@ test('unlink: blocked while a WG login holds the game, then keeps history and pr
   const refused = await apiPost(a.page, '/api/auth/games/unlink', { region: 'eu', account_id: 830 });
   expect([refused.status, refused.body.error]).toEqual([409, 'wg_login_linked']);
   // Remove the WG login explicitly, then unlink.
-  await a.page.getByRole('link', { name: 'Безпека' }).click();
+  await openSection(a.page, 'security');
   await a.page.locator('li', { hasText: 'Wargaming' }).filter({ has: a.page.getByRole('button', { name: 'Видалити' }) })
     .first().getByRole('button', { name: 'Видалити' }).click();
   await expect(a.page.getByRole('button', { name: 'Видалити' })).toHaveCount(0);
-  await a.page.getByRole('link', { name: 'WG-акаунти' }).click();
+  await openSection(a.page, 'games');
   await expect(gameCard(a.page, 'P830').getByText('також спосіб входу')).toHaveCount(0);
   await gameCard(a.page, 'P830').getByRole('button', { name: 'Від’єднати' }).click();
   await expect(toast(a.page)).toHaveText('Акаунт від’єднано.');

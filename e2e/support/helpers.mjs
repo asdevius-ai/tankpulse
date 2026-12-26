@@ -300,6 +300,62 @@ export async function inReach(page, links) {
 }
 export const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
+// --- the menu of the site ------------------------------------------------------------------
+// The specs reach the menu only through these, so a new menu changes this block alone. Not here:
+// the tabs of the page of one friend and of the moderation panel.
+
+const SECTIONS = {
+  overview: 'Огляд', stats: 'Статистика', battles: 'Історія боїв', friends: 'Друзі',
+  ratings: 'Рейтинги', games: 'WG-акаунти', settings: 'Налаштування', security: 'Безпека',
+};
+const FRIENDS_TABS = { friends: 'Друзі', requests: 'Запити', find: 'Знайти', blocks: 'Заблоковані' };
+const BOARDS = { friends: 'Друзі', all: 'Усі гравці' };
+
+// The header.
+export const accountLink = (page) => page.locator('#auth-link');
+export const expectSignedIn = (page) => expect(accountLink(page)).toHaveText('Акаунт');
+export const expectSignedOut = (page) => expect(accountLink(page)).toHaveText('Увійти');
+export const accountDot = (page) => accountLink(page).locator('.auth-incoming-dot');
+export const bell = (page) => page.locator('#bell');
+export const bellNumber = (page) => bell(page).locator('b');
+export const shield = (page) => page.locator('#staff-link');
+export const headerLinks = (page) => page.locator('.top .auth-link');
+export const siteLinks = (page) => page.locator('.top .tabs a');
+export const currentSiteLink = (page) => page.locator('.tabs a.on');
+export const statusLine = (page) => page.locator('#status');
+
+// The menu of the profile.
+export const profileMenu = (page) => page.locator('.me-navigation');
+export const sectionNav = (page) => page.getByRole('navigation', { name: 'Розділи профілю' });
+// A number that shows beside a title joins the accessible name, so only its start is fixed.
+export const sectionLink = (page, key) => sectionNav(page).getByRole('link', { name: new RegExp('^' + SECTIONS[key]) });
+export const openSection = (page, key) => sectionLink(page, key).click();
+export const currentSection = (page) => page.locator('.me-navigation [aria-current=page]');
+export async function expectSection(page, key) {
+  await expect(currentSection(page)).toHaveCount(1);
+  await expect(sectionLink(page, key)).toHaveAttribute('aria-current', 'page');
+}
+export const friendsNumber = (page) => profileMenu(page).locator('.me-incoming-count');
+
+// Numbers and dots of requests and notices that are shown anywhere.
+export const shownNumbers = (page) => page.locator('[data-incoming-requests]:not([hidden]), #bell b:not([hidden])');
+export const shownRequestMarks = (page) => page.locator('[data-incoming-requests]:not([hidden])');
+
+// The tabs of «Друзі» and the two boards of «Рейтинги».
+export const friendsTab = (page, key) => page.getByRole('tablist', { name: 'Розділи друзів' })
+  .getByRole('tab', { name: new RegExp('^' + FRIENDS_TABS[key]) });
+export const friendsTabNumber = (page, key) => friendsTab(page, key).locator('.count');
+export const openFriendsTab = (page, key) => friendsTab(page, key).click();
+export const expectFriendsTab = (page, key) => expect(friendsTab(page, key)).toHaveAttribute('aria-selected', 'true');
+export const ratingsTabs = (page) => page.getByRole('tablist', { name: 'Чий рейтинг' }).getByRole('tab');
+export const ratingsTab = (page, key) => page.getByRole('tablist', { name: 'Чий рейтинг' })
+  .getByRole('tab', { name: BOARDS[key], exact: true });
+export const openBoard = (page, key) => ratingsTab(page, key).click();
+export const expectBoard = (page, key) => expect(ratingsTab(page, key)).toHaveAttribute('aria-selected', 'true');
+
+// Every link and tab of the profile that a width check goes over.
+export const menuLinks = (page) => page.locator('.me-navigation a, [data-friends-tab], [data-board]');
+
 // --- people for the ratings (Phase 07.4), written straight to the database ------------------
 
 const DAY = 86400;

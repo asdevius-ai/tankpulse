@@ -1,7 +1,7 @@
 // Phase 11.2: the public page «Правила» at #/rules.
 import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures.mjs';
-import { apiSend, fits, setProfile, widerText } from './support/helpers.mjs';
+import { apiSend, fits, setProfile, widerText, currentSiteLink } from './support/helpers.mjs';
 import { RULES } from '../docs/js/rules.js';
 
 const URL_RULES = '/#/rules';
@@ -30,7 +30,7 @@ test('a guest reads the rules, word for word as the document says them', async (
   expect(shown.map(plain)).toEqual(documentWords());
   await expect(view(page).locator('tbody tr')).toHaveCount(RULES.length);
   await expect(view(page)).toContainText('Рішення адміністратора остаточне й не обговорюється.');
-  await expect(page.locator('.tabs a.on')).toHaveCount(0);
+  await expect(currentSiteLink(page)).toHaveCount(0);
 });
 
 test('the page asks the server nothing', async ({ page }) => {

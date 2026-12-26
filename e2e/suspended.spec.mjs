@@ -1,7 +1,7 @@
 // Phase 11.4: the suspended person, against the real server: the pass in place of a session, the page
 // #/suspended, the appeal and the way back. Google, WG and mail are the doubles of the fixture.
 import { test, expect } from './fixtures.mjs';
-import { PASSWORD, apiSend, befriend, fits, holdEnter, loginByEmail, mailLink, recordMotion, setProfile, widerText } from './support/helpers.mjs';
+import { PASSWORD, apiSend, befriend, fits, holdEnter, loginByEmail, mailLink, recordMotion, setProfile, widerText, expectSignedOut, bell, shield } from './support/helpers.mjs';
 import { deriveKey } from '../tests/harness.mjs';
 import { CLIENT_KDF, hashPassword } from '../worker/src/auth/password.js';
 import { userStore } from '../worker/src/users.js';
@@ -79,8 +79,8 @@ test('the full circle: blocked, the pass by password, an appeal, lifted, and the
   const documentTitle = await page.title();
   page.on('request', (r) => { if (r.url().includes('/api/')) paths.push(new URL(r.url()).pathname); });
   await signIn(page, target);
-  await expect(page.locator('#auth-link')).toHaveText('Увійти');
-  await expect(page.locator('#bell, #staff-link')).toHaveCount(0);
+  await expectSignedOut(page);
+  await expect(bell(page).or(shield(page))).toHaveCount(0);
   await expect(view(page).getByRole('link', { name: 'Правило 4. Погрози й ненависть' })).toHaveAttribute('href', '#/rules/4');
   await expect(view(page)).toContainText('За це правило уперше');
   await expect(view(page).locator('h2').first()).toHaveText(/^До \d+ .+ \d{4} р\., \d\d:\d\d$/);
@@ -126,7 +126,7 @@ test('the full circle: blocked, the pass by password, an appeal, lifted, and the
   await expect(title(page)).toHaveText('Блокування закінчилось');
   await view(page).getByRole('link', { name: 'Увійти' }).click();
   await loginByEmail(page, target.email);
-  await expect(page.locator('#bell')).toBeVisible();
+  await expect(bell(page)).toBeVisible();
   await page.goto('/#/me/friends');
   await expect(page.locator('.friends-person')).toContainText('Laurel');
 });
@@ -143,7 +143,7 @@ for (const provider of ['google', 'wg']) {
     await page.getByRole('button', { name: provider === 'wg' ? 'Wargaming (EU)' : 'Google', exact: true }).click();
     await expect(page).toHaveURL(/#\/suspended$/);
     await expect(title(page)).toHaveText('Профіль заблоковано');
-    await expect(page.locator('#auth-link')).toHaveText('Увійти');
+    await expectSignedOut(page);
   });
 }
 
@@ -176,7 +176,7 @@ test('a term that is over lets the password sign in; a wrong password says what 
     VALUES (?,'suspension',4,'over000001',1,'admin',?,?,?)`).run(past.userId, admin.userId, at(), end);
   await expect.poll(at).toBeGreaterThan(end);
   await loginByEmail(page, past.email);
-  await expect(page.locator('#bell')).toBeVisible();
+  await expect(bell(page)).toBeVisible();
 });
 
 test('the pass has run out: the words stay, and another sign-in brings them back', async ({ app, seed, open }) => {

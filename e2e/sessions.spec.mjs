@@ -2,7 +2,7 @@
 // process (as the Worker would create them after a verified sign-in); time is moved by aging
 // stored timestamps, so nothing waits for 15 minutes.
 import { test, expect } from './fixtures.mjs';
-import { RECENT_PLUS, age, apiGet, apiPost, count, extraSession, viaProvider } from './support/helpers.mjs';
+import { RECENT_PLUS, age, apiGet, apiPost, count, extraSession, viaProvider, expectSignedIn, expectSignedOut, bell, openSection } from './support/helpers.mjs';
 
 const note = (page) => page.locator('.auth .note');
 const toast = (page) => page.locator('#toasts .toast').last();
@@ -35,12 +35,12 @@ test('signing out ends only the current session', async ({ app, seed, open }) =>
 test('after a sign-out nobody looks signed in, even when the session cannot be checked', async ({ app, seed, open }) => {
   const { page } = await open(await seed({ google: 'g-owner' }));
   await page.goto('/#/account');
-  await expect(page.locator('#auth-link')).toContainText('Акаунт');
+  await expectSignedIn(page);
   await page.getByRole('button', { name: 'Вийти', exact: true }).waitFor();
   await page.route('**/api/auth/session', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await expect(page.locator('#auth-link')).toHaveText('Увійти');
-  await expect(page.locator('#bell')).toHaveCount(0);
+  await expectSignedOut(page);
+  await expect(bell(page)).toHaveCount(0);
 });
 
 test('signing out everywhere ends every session', async ({ app, seed, open }) => {
@@ -91,7 +91,7 @@ test('an extra sign-in method is linked from the account page', async ({ app, se
   await a.page.waitForURL(/#\/auth\/result\//);
   await expect(note(a.page)).toHaveText('Спосіб входу додано до профілю.');
   await a.page.getByRole('link', { name: 'До профілю' }).click();
-  await a.page.getByRole('link', { name: 'Безпека' }).click();
+  await openSection(a.page, 'security');
   const methods = a.page.locator('section', { has: a.page.getByRole('heading', { name: 'Способи входу' }) }).locator('li');
   await expect(methods).toHaveCount(2);
   expect(count(app, 'SELECT count(*) n FROM auth_identities')).toBe(2);

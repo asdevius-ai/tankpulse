@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { test, expect } from './fixtures.mjs';
-import { apiSend, befriend, count, fits, recordMotion, setLevels, setProfile, still, routeOnce } from './support/helpers.mjs';
+import { apiSend, befriend, count, fits, recordMotion, setLevels, setProfile, still, routeOnce, openSection, expectSignedOut } from './support/helpers.mjs';
 
 const ROUTE = /\/api\/me\/social\/friends\/[^/]+\/battles(\?|$)/;
 const TANKS = /\/api\/me\/social\/friends\/[^/]+\/battles\/tanks$/;
@@ -467,9 +467,9 @@ test('late answers of an earlier filter, of a closed tab and after signing out a
   const last = await hold(/cursor=/);
   await button(page, 'Показати ще').click();
   await last.asked;
-  await page.getByRole('link', { name: 'Безпека', exact: true }).click();
+  await openSection(page, 'security');
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await expect(page.locator('#auth-link')).toHaveText('Увійти');
+  await expectSignedOut(page);
   last.release();
   await page.waitForTimeout(200);
   await expect(page.locator('.me-battle')).toHaveCount(0);

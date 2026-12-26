@@ -1,7 +1,7 @@
 // The site with email sign-up closed, and ordinary use that must stay clear of every limit (ADR-021).
 import { test, expect } from './fixtures.mjs';
 import { counter } from '../worker/src/auth/guard.js';
-import { PASSWORD, apiGet, count, loginByEmail, registerByEmail, viaProvider } from './support/helpers.mjs';
+import { PASSWORD, apiGet, count, loginByEmail, registerByEmail, viaProvider, expectSignedIn, expectSignedOut, openSection } from './support/helpers.mjs';
 
 const EMAIL = 'owner@example.test';
 const refusals = (context) => {
@@ -72,7 +72,7 @@ test('several open tabs and quick browsing never meet a limit', async ({ seed, o
     // Every section once in each tab within seconds, about half of the 120 reads a minute.
     for (let s = 0; s < sections.length; s++) {
       await tab.goto('/#/me/' + sections[(s + i * 2) % sections.length]);
-      await expect(tab.locator('#auth-link')).toContainText('Акаунт');
+      await expectSignedIn(tab);
       await tab.waitForLoadState('networkidle');
     }
   }));
@@ -91,23 +91,23 @@ test('a used-up day of heavy reading keeps the profile frame and signing out wit
   }
   await page.goto('/#/me/battles');
   await expect(page.getByRole('alert')).toHaveText('Забагато запитів.');
-  await page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name: 'Безпека' }).click();
+  await openSection(page, 'security');
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await expect(page.locator('#auth-link')).toContainText('Увійти');
+  await expectSignedOut(page);
   expect(count(app, 'SELECT count(*) n FROM sessions WHERE revoked_at IS NULL')).toBe(0);
 });
 
 test('a refused check of the session does not show a signed-in person as signed out', async ({ seed, open, app }) => {
   const { page } = await open(await seed({ google: 'refused-check' }));
   await page.goto('/#/me/security');
-  await expect(page.locator('#auth-link')).toContainText('Акаунт');
+  await expectSignedIn(page);
   app.env.RATE_LIMITER = { limit: async () => ({ success: false }) };
   try {
     expect((await apiGet(page, '/api/auth/session')).status).toBe(429);
     await page.goto('/#/auth/login'); // this page checks the session again
     await expect(page.getByLabel('Пароль', { exact: true })).toBeVisible();
     await page.waitForLoadState('networkidle');
-    await expect(page.locator('#auth-link')).toContainText('Акаунт');
+    await expectSignedIn(page);
   } finally {
     delete app.env.RATE_LIMITER;
   }

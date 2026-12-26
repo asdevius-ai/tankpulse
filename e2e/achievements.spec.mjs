@@ -1,7 +1,7 @@
 // Phase 09.2: the owner's «Нагороди» and the card «Прогрес» of «Огляд». The numbers come from the records
 // seeded here; the literal ones are worked out by hand from the rules of the plan.
 import { test, expect } from './fixtures.mjs';
-import { apiGet, fits, inReach, readAll, recordMotion, routeOnce, setHidden, settle, still, widerText } from './support/helpers.mjs';
+import { apiGet, fits, inReach, readAll, recordMotion, routeOnce, setHidden, settle, still, widerText, sectionNav, expectSection } from './support/helpers.mjs';
 import { BADGES, WEEK, levelOf, levelStart, progress, weekOf, xpOf } from '../docs/js/progress.js';
 
 const API = '**/api/me/achievements?*';
@@ -34,7 +34,6 @@ async function visit(open, seed, options, hash, { calm = true } = {}) {
 const section = (page) => page.locator('.me-content');
 const card = (page) => page.locator('[data-progress]');
 const badge = (page, code) => page.locator(`[data-badge="${code}"]`);
-const nav = (page) => page.getByRole('navigation', { name: 'Розділи профілю' });
 const pill = (page, name) => page.getByRole('navigation', { name: 'Статистика акаунта' }).getByRole('link', { name });
 
 test('the screen shows the level, badges, best battles, weeks and latest rewards of the records', async ({ app, seed, open }) => {
@@ -68,8 +67,8 @@ test('the screen shows the level, badges, best battles, weeks and latest rewards
   await expect(page.locator('[data-latest-rewards] li b')).toHaveText([/Рівень 3/, /Захисник бази I/, /Живучість I/, /Розвідник I/, /Мисливець I/]);
   await expect(section(page)).not.toContainText('попередні числа');
   await expect(section(page)).not.toContainText('Досягнен');
-  await expect(nav(page).getByRole('link')).toHaveCount(8);
-  await expect(nav(page).locator('[aria-current="page"]')).toHaveText('Огляд');
+  await expect(sectionNav(page).getByRole('link')).toHaveCount(8);
+  await expectSection(page, 'overview');
 });
 
 test('a level of a later week stands above older badges, older ones carry no «Нове»', async ({ app, seed, open }) => {
@@ -203,7 +202,7 @@ test('two accounts keep their own progress, a late answer of the other one is dr
   await pill(page, /P811/).click();
   await expect(page.locator('[data-level]')).toContainText('Усього 200 XP');
   await expect(pill(page, /P811/)).toHaveAttribute('aria-current', 'true');
-  await expect(nav(page).locator('[aria-current="page"]')).toHaveText('Огляд');
+  await expectSection(page, 'overview');
 
   let release;
   const held = new Promise((resolve) => { release = resolve; });
@@ -344,7 +343,7 @@ test('eight tabs, 44px targets and no horizontal scroll, also with wider letters
     await check();
     await widerText(page);
     await check();
-    await expect(nav(page).getByRole('link')).toHaveCount(8);
+    await expect(sectionNav(page).getByRole('link')).toHaveCount(8);
   }
   await page.goto('/#/me/overview/817');
   await page.reload();

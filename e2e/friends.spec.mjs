@@ -1,9 +1,7 @@
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, befriend, cookieFor, count, fits, holdEnter, readAll, recordMotion, RELATION_LISTS, setHidden, still, routeOnce } from './support/helpers.mjs';
+import { apiGet, apiSend, befriend, cookieFor, count, fits, holdEnter, readAll, recordMotion, RELATION_LISTS, setHidden, still, routeOnce, expectFriendsTab, openFriendsTab, friendsTabNumber, friendsTab, accountDot, friendsNumber, bellNumber, sectionLink, accountLink, profileMenu, shownNumbers, shownRequestMarks, bell, expectSignedIn, expectSignedOut, openSection } from './support/helpers.mjs';
 
 const route = '/#/me/friends';
-const tabs = (page) => page.locator('.friends-panel').getByRole('tab');
-const tab = (page, name) => tabs(page).filter({ hasText: name });
 const action = (page, verb, name) => page.getByRole('button', { name: `${verb} — ${name}`, exact: true });
 // The disclosure is a <summary>: it has an accessible name but no button role.
 const more = (page, name) => page.locator('.friends-panel').getByLabel(`Інші дії — ${name}`, { exact: true });
@@ -22,14 +20,14 @@ async function player(seed, open, name, subject = name) {
 }
 
 async function search(page, query) {
-  await tab(page, 'Знайти').click();
+  await openFriendsTab(page, 'find');
   const code = /^[0-9A-F]{4}(?:-[0-9A-F]{4}){2}$/i.test(query);
   await page.getByLabel(code ? 'Код друга' : 'Повне ім’я профілю', { exact: true }).fill(query);
   await page.getByRole('button', { name: code ? 'Шукати за кодом' : 'Шукати за іменем' }).click();
 }
 
 async function requests(page, direction) {
-  await tab(page, 'Запити').click();
+  await openFriendsTab(page, 'requests');
   await page.getByRole('button', { name: direction }).click();
 }
 
@@ -51,32 +49,31 @@ test('two sessions can send, cancel, accept and remove a friendship', async ({ s
   await requests(a, 'Вихідні');
   await expect(action(a, 'Скасувати', 'Birch')).toBeVisible();
   await b.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(tab(b, 'Запити')).toContainText('1');
+  await expect(friendsTab(b, 'requests')).toContainText('1');
   // A new request is on the bell only.
-  await expect(b.locator('#bell b')).toHaveText('1');
-  await expect(b.locator('#auth-link .auth-incoming-dot')).toBeHidden();
-  const nav = b.getByRole('navigation', { name: 'Розділи профілю' });
-  await expect(nav.locator('.me-incoming-count')).toBeHidden();
+  await expect(bellNumber(b)).toHaveText('1');
+  await expect(accountDot(b)).toBeHidden();
+    await expect(friendsNumber(b)).toBeHidden();
   await requests(b, 'Вхідні');
   await expect(action(b, 'Прийняти', 'Aster')).toBeVisible();
 
   await action(a, 'Скасувати', 'Birch').click();
   await expect(action(a, 'Скасувати', 'Birch')).toHaveCount(0);
   await b.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(b.locator('#bell b')).toBeHidden();
-  await expect(nav.locator('.me-incoming-count')).toBeHidden();
+  await expect(bellNumber(b)).toBeHidden();
+  await expect(friendsNumber(b)).toBeHidden();
   await expect(action(b, 'Прийняти', 'Aster')).toHaveCount(0);
 
   await sendRequest(a, 'bIRCH', 'Birch');
   await b.reload();
   await requests(b, 'Вхідні');
   await action(b, 'Прийняти', 'Aster').click();
-  await expect(b.locator('#bell b')).toBeHidden();
-  await expect(b.locator('#auth-link .auth-incoming-dot')).toBeHidden();
-  await tab(b, /^Друзі/).click();
+  await expect(bellNumber(b)).toBeHidden();
+  await expect(accountDot(b)).toBeHidden();
+  await openFriendsTab(b, 'friends');
   await expect(b.locator('.friends-panel').getByText('Aster', { exact: true })).toBeVisible();
   await a.reload();
-  await tab(a, /^Друзі/).click();
+  await openFriendsTab(a, 'friends');
   await expect(a.locator('.friends-panel').getByText('Birch', { exact: true })).toBeVisible();
 
   await more(a, 'Birch').click();
@@ -110,7 +107,7 @@ test('accept reconciles a friendship completed while the requests view was open'
   expect((await stale).status()).toBe(409);
   await expect(b.locator('.friends-panel').getByRole('status')).toContainText('Додано в друзі');
   await expect(b.locator('.friends-panel').getByRole('alert')).toHaveCount(0);
-  await tab(b, /^Друзі/).click();
+  await openFriendsTab(b, 'friends');
   await expect(b.locator('.friends-panel').getByText('Aster', { exact: true })).toBeVisible();
 });
 
@@ -149,7 +146,7 @@ test('declining and blocking are indistinguishable to the sender', async ({ seed
   await more(b, 'Aster').click();
   await action(b, 'Заблокувати', 'Aster').click();
   await confirm(b);
-  await tab(b, 'Заблоковані').click();
+  await openFriendsTab(b, 'blocks');
   await expect(action(b, 'Розблокувати', 'Заблокований профіль')).toBeVisible();
   await expect(b.locator('.friends-panel').getByText('Aster', { exact: true })).toHaveCount(0);
 
@@ -167,14 +164,14 @@ test('friends navigation fits small screens and supports keyboard navigation wit
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    const segment = tab(page, /^Друзі/);
+    const segment = friendsTab(page, 'friends');
     await segment.click();
     const header = page.locator('.me-identity');
     const before = await header.boundingBox();
     await segment.focus();
     await expect(segment).toBeFocused();
     await page.keyboard.press('ArrowRight');
-    const next = tab(page, 'Запити');
+    const next = friendsTab(page, 'requests');
     await expect(next).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(next).toHaveAttribute('aria-selected', 'true');
@@ -186,8 +183,8 @@ test('friends navigation fits small screens and supports keyboard navigation wit
     const animated = await page.locator('.friends-panel').evaluate((panel) =>
       panel.getAnimations({ subtree: true }).some((animation) => animation.playState === 'running'));
     expect(animated).toBe(false);
-    await expect(page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name: 'Безпека' })).toBeVisible();
-    await tab(page, 'Знайти').click();
+    await expect(sectionLink(page, 'security')).toBeVisible();
+    await openFriendsTab(page, 'find');
     const [searchPanel, settingsPanel] = await page.locator('.friends-find > section').all();
     const searchBox = await searchPanel.boundingBox();
     const settingsBox = await settingsPanel.boundingBox();
@@ -202,7 +199,7 @@ test('privacy controls and confirmed code rotation affect the other session', as
 
   await search(a, 'Birch');
   await expect(action(a, 'Надіслати запит', 'Birch')).toBeVisible();
-  await tab(b, 'Знайти').click();
+  await openFriendsTab(b, 'find');
   const discovery = b.getByLabel('Хто може знайти мене', { exact: true });
   const policy = b.getByLabel('Хто може надсилати запити', { exact: true });
   const [searchPanel, settingsPanel] = await b.locator('.friends-find > section').all();
@@ -313,13 +310,13 @@ test('the section stays usable while the counters are still loading after an act
   await a.route('**/api/me/social/summary', async (route) => { await held; await route.continue(); });
   try {
     await action(a, 'Прийняти', 'Birch').click();
-    await tab(a, /^Друзі/).click();
-    await expect(tab(a, /^Друзі/)).toHaveAttribute('aria-selected', 'true');
+    await openFriendsTab(a, 'friends');
+    await expectFriendsTab(a, 'friends');
     await expect(more(a, 'Birch')).toBeVisible();
   } finally {
     release();
   }
-  await expect(tab(a, /^Друзі/)).toContainText('1');
+  await expect(friendsTab(a, 'friends')).toContainText('1');
 });
 
 test('answering a request that is already gone says so without a reason', async ({ seed, open }) => {
@@ -349,13 +346,13 @@ test('blocking from the friends list ends the friendship for both', async ({ see
   await confirm(a);
   await expect(a.locator('.friends-feedback')).toHaveText('Профіль заблоковано');
   await expect(a.locator('.friends-panel')).toContainText('Поки немає друзів');
-  await tab(a, 'Заблоковані').click();
+  await openFriendsTab(a, 'blocks');
   await expect(action(a, 'Розблокувати', 'Заблокований профіль')).toBeVisible();
   await b.reload();
   await expect(b.locator('.friends-panel')).toContainText('Поки немає друзів');
   // The shortcut to the search tab disappears once that tab is open.
   await b.locator('.me-sec').getByRole('button', { name: 'Знайти друга' }).click();
-  await expect(tab(b, 'Знайти')).toBeFocused();
+  await expect(friendsTab(b, 'find')).toBeFocused();
   await expect(b.getByRole('button', { name: 'Знайти друга' })).toBeHidden();
 });
 
@@ -369,13 +366,13 @@ test('tabs are disabled, not silently dead, while an action is in flight', async
   await a.route('**/api/me/friend-requests/*/decline', async (route) => { await held; await route.continue(); });
   try {
     await action(a, 'Відхилити', 'Birch').click();
-    await expect(tab(a, 'Заблоковані')).toBeDisabled();
+    await expect(friendsTab(a, 'blocks')).toBeDisabled();
     await expect(a.getByRole('button', { name: 'Знайти друга' })).toBeDisabled();
   } finally {
     release();
   }
-  await tab(a, 'Заблоковані').click();
-  await expect(tab(a, 'Заблоковані')).toHaveAttribute('aria-selected', 'true');
+  await openFriendsTab(a, 'blocks');
+  await expectFriendsTab(a, 'blocks');
 });
 
 test('a profile without a name cannot send but can answer requests and is shown neutrally', async ({ seed, open }) => {
@@ -482,7 +479,7 @@ test('a check started before the page was hidden cannot reveal it later', async 
 
 test('window focus keeps the section when the check fails, an expired session leads to sign-in', async ({ seed, open }) => {
   const { page } = await player(seed, open, 'Aster');
-  await tab(page, 'Знайти').click();
+  await openFriendsTab(page, 'find');
   const name = page.getByLabel('Повне ім’я профілю', { exact: true });
   await name.fill('Birch');
   await page.route('**/api/auth/session', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
@@ -493,7 +490,7 @@ test('window focus keeps the section when the check fails, an expired session le
   await expect(name).toHaveValue('Birch');
   await page.unroute('**/api/auth/session');
   await page.context().clearCookies();
-  await tab(page, 'Заблоковані').click();
+  await openFriendsTab(page, 'blocks');
   await expect(page).toHaveURL(/#\/auth\/login$/);
 });
 
@@ -531,7 +528,7 @@ test('a friend code typed into the name field is looked up without entering a UR
   const [one, two, three] = code.split('-');
   const urls = [];
   a.on('request', (request) => urls.push(decodeURIComponent(request.url()).toUpperCase()));
-  await tab(a, 'Знайти').click();
+  await openFriendsTab(a, 'find');
   for (const typed of [code, `${one} ${two}-${three}`, `${one}-${two} ${three}`, `${one}${two}-${three}`,
     `${one}  ${two} - ${three}`, `${one}\u2013${two}\u2014${three}`.toLowerCase(),
     `${one}${two.slice(0, 2)}-${two.slice(2)}${three}`, `${one}_${two}.${three}.`, `${one}${two}${three}\u200b`]) {
@@ -573,7 +570,7 @@ test('rows, menus and confirmations fit small screens with long names and 44px t
     await action(a, 'Заблокувати', long).click();
     await expect(a.getByRole('button', { name: 'Підтвердити', exact: true })).toBeVisible();
     expect(await measure()).toEqual({ fits: true, small: [] });
-    await tab(a, 'Знайти').click();
+    await openFriendsTab(a, 'find');
     await expect(a.getByRole('button', { name: 'Зберегти', exact: true })).toBeVisible();
     expect(await measure()).toEqual({ fits: true, small: [] });
     // The section is taller than the screen here, the outcome must still be seen.
@@ -598,9 +595,9 @@ async function switchedAccount({ app, seed, open }) {
   expect((await apiSend(newcomer, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
   await page.reload();
   await expect(more(page, 'Birch')).toBeVisible();
-  await expect(page.locator('#auth-link').getByLabel('Є запити, що чекають відповіді')).toBeVisible();
-  await expect(page.locator('.me-navigation').getByLabel('Чекають відповіді: 1')).toBeVisible();
-  await expect(page.locator('#bell b')).toHaveText('1');
+  await expect(accountLink(page).getByLabel('Є запити, що чекають відповіді')).toBeVisible();
+  await expect(profileMenu(page).getByLabel('Чекають відповіді: 1')).toBeVisible();
+  await expect(bellNumber(page)).toHaveText('1');
   // One step, as a sign-in in another tab does it: there is never a moment without a session.
   const swap = () => page.context().addCookies([cookieFor(app, other)]);
   return { page, other, swap };
@@ -623,9 +620,9 @@ for (const [trigger, notify] of [
     await expect(page.locator('.friends-panel')).toContainText('Поки немає друзів');
     await expect(page.getByText('Birch', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Профіль');
-    await expect(page.locator('[data-incoming-requests]:not([hidden]), #bell b:not([hidden])')).toHaveCount(0);
+    await expect(shownNumbers(page)).toHaveCount(0);
     // The new account can act at once: its own CSRF token is in use.
-    await tab(page, 'Знайти').click();
+    await openFriendsTab(page, 'find');
     await page.getByLabel('Хто може знайти мене', { exact: true }).selectOption('hidden');
     await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
     await expect(page.locator('.friends-feedback')).toHaveText('Налаштування збережено');
@@ -649,7 +646,7 @@ for (const [trigger, notice] of [
     await swap();
     await notice(page);
     await expect(name).toHaveValue('');
-    await expect(page.locator('[data-incoming-requests]:not([hidden]), #bell b:not([hidden])')).toHaveCount(0);
+    await expect(shownNumbers(page)).toHaveCount(0);
     await name.fill('Dahlia');
     await page.getByRole('button', { name: 'Зберегти профіль' }).click();
     await expect(page.getByText('Зміни збережено.')).toBeVisible();
@@ -672,7 +669,7 @@ test('window focus keeps an unsaved form of the same profile', async ({ seed, op
   await focus();
   await page.route('**/api/auth/session', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await focus();
-  await expect(page.locator('#auth-link')).toContainText('Акаунт');
+  await expectSignedIn(page);
 });
 
 test('an ended session leaves no counter of the previous profile on the sign-in page', async ({ app, seed, open }) => {
@@ -680,14 +677,14 @@ test('an ended session leaves no counter of the previous profile on the sign-in 
   await page.context().clearCookies();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page).toHaveURL(/#\/auth\/login$/);
-  await expect(page.locator('#auth-link')).toHaveText('Увійти');
-  await expect(page.locator('[data-incoming-requests]:not([hidden]), #bell')).toHaveCount(0);
+  await expectSignedOut(page);
+  await expect(shownRequestMarks(page).or(bell(page))).toHaveCount(0);
 });
 
 test('requests can be closed after the profile name was cleared', async ({ seed, open }) => {
   const { page } = await player(seed, open, 'Aster');
   expect((await apiSend(page, 'PATCH', '/api/me/profile', { display_name: null })).status).toBe(200);
-  await tab(page, 'Знайти').click();
+  await openFriendsTab(page, 'find');
   await expect(page.getByLabel('Хто може знайти мене', { exact: true })).toHaveValue('search');
   await page.getByLabel('Хто може надсилати запити', { exact: true }).selectOption('nobody');
   await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
@@ -774,10 +771,10 @@ test('a background refresh moves only what has changed', async ({ seed, open }) 
 
 test('an answered request leaves without holding the next action', async ({ seed, open }) => {
   const { page } = await company(seed, open, { incoming: ['Birch', 'Cedar'] });
-  await expect(tab(page, 'Запити')).toContainText('2');
+  await expect(friendsTab(page, 'requests')).toContainText('2');
   await still(page);
   await slowMotion(page);
-  await tab(page, 'Запити').click();
+  await openFriendsTab(page, 'requests');
   await expect(page.locator('.friends-person')).toHaveCount(2);
   const [gone, stays] = await page.locator('.friends-person b').allTextContents();
   const accept = action(page, 'Прийняти', gone);
@@ -792,8 +789,8 @@ test('an answered request leaves without holding the next action', async ({ seed
   await expect(ghost.locator('button, summary, a, [tabindex], [id]')).toHaveCount(0);
   await expect(page.locator('.friends-person')).toHaveCount(1);
   await expect(page.locator('.friends-person')).toBeFocused();
-  await expect(tab(page, 'Запити')).toContainText('1');
-  await expect(tab(page, 'Запити')).toBeEnabled();
+  await expect(friendsTab(page, 'requests')).toContainText('1');
+  await expect(friendsTab(page, 'requests')).toBeEnabled();
   expect(await fits(page)).toBe(true);
   // An immediate refresh neither brings the person back nor takes the focus.
   await backgroundRefresh(page, '/api/me/friend-requests');
@@ -803,12 +800,12 @@ test('an answered request leaves without holding the next action', async ({ seed
   // The next answer and the next tab do not wait for the picture of the first person.
   await action(page, 'Відхилити', stays).click({ force: true });
   await expect(page.locator('.friends-feedback')).toHaveText('Запит прибрано');
-  await tab(page, 'Заблоковані').click({ force: true });
-  await tab(page, 'Знайти').click({ force: true });
-  await tab(page, /^Друзі/).click({ force: true });
+  await friendsTab(page, 'blocks').click({ force: true });
+  await friendsTab(page, 'find').click({ force: true });
+  await friendsTab(page, 'friends').click({ force: true });
   await expect(more(page, gone)).toBeVisible();
-  await expect(tab(page, /^Друзі/)).toHaveAttribute('aria-selected', 'true');
-  await expect(tab(page, /^Друзі/)).toBeFocused();
+  await expectFriendsTab(page, 'friends');
+  await expect(friendsTab(page, 'friends')).toBeFocused();
   await expect(page.locator('.friends-find, .friends-ghost')).toHaveCount(0);
 });
 
@@ -831,7 +828,7 @@ test('a double click answers one person only', async ({ seed, open }) => {
   expect(next).toEqual(box);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
-  await expect(tab(page, 'Запити')).toBeEnabled();
+  await expect(friendsTab(page, 'requests')).toBeEnabled();
   expect((await apiGet(page, '/api/me/friend-requests?direction=incoming')).body.requests).toHaveLength(1);
   await page.mouse.down();
   await page.mouse.up();
@@ -868,7 +865,7 @@ test('with reduced motion nothing moves and everything still works', async ({ se
   await requests(page, 'Вхідні');
   await action(page, 'Прийняти', 'Cedar').click();
   await expect(page.locator('.friends-panel')).toContainText('Немає вхідних запитів');
-  await tab(page, /^Друзі/).click();
+  await openFriendsTab(page, 'friends');
   await expect(page.locator('.friends-person')).toHaveCount(2);
   // Friends made in the same second come in any order, and focus goes to the row that follows.
   const first = await page.locator('.friends-person b').first().textContent();
@@ -877,7 +874,7 @@ test('with reduced motion nothing moves and everything still works', async ({ se
   await confirm(page);
   await expect(page.locator('.friends-person')).toHaveCount(1);
   await expect(page.locator('.friends-person')).toBeFocused();
-  await tab(page, 'Знайти').click();
+  await openFriendsTab(page, 'find');
   await page.getByRole('button', { name: 'Копіювати', exact: true }).click();
   await expect(page.locator('.friends-feedback')).toHaveText('Код скопійовано');
   await page.getByRole('button', { name: 'Новий код', exact: true }).click();
@@ -890,7 +887,7 @@ test('with reduced motion nothing moves and everything still works', async ({ se
 test('copying the code answers on the button and keeps its name and focus', async ({ seed, open }) => {
   const { page, code } = await player(seed, open, 'Aster');
   await fakeClipboard(page);
-  await tab(page, 'Знайти').click();
+  await openFriendsTab(page, 'find');
   const copy = page.getByRole('button', { name: 'Копіювати', exact: true });
   await copy.click();
   await expect(copy).toHaveClass(/friends-copied/);
@@ -905,7 +902,7 @@ test('every state fits 1440, 390 and 320 px and an open menu is above the next r
   const { page } = await company(seed, open, { friends: ['Birch', 'Cedar', 'Dahlia'], incoming: ['W'.repeat(32)] });
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    await tab(page, /^Друзі/).click();
+    await openFriendsTab(page, 'friends');
     await expect(page.locator('.friends-person')).toHaveCount(3);
     expect(await fits(page), `list at ${width}`).toBe(true);
     const name = await page.locator('.friends-person b').first().textContent();
@@ -932,7 +929,7 @@ test('every state fits 1440, 390 and 320 px and an open menu is above the next r
     await expect(page.locator('.friends-person')).toHaveCount(1);
     await page.getByRole('button', { name: 'Новий код', exact: true }).click();
     expect(await fits(page), `search at ${width}`).toBe(true);
-    await tab(page, 'Заблоковані').click();
+    await openFriendsTab(page, 'blocks');
     await expect(page.locator('.friends-panel')).toContainText('Немає заблокованих профілів');
     expect(await fits(page), `blocks at ${width}`).toBe(true);
   }
@@ -952,7 +949,7 @@ test('changes whose answer is lost are settled by reading again', async ({ app, 
   await expect(more(page, 'Birch')).toHaveCount(0);
   await expect(alert).toHaveCount(0);
 
-  await tab(page, 'Знайти').click();
+  await openFriendsTab(page, 'find');
   await page.getByLabel('Хто може надсилати запити').selectOption('nobody');
   await page.route('**/api/me/social/settings', (r) => (r.request().method() === 'PATCH' ? lose(r) : r.fallback()));
   await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
@@ -983,7 +980,7 @@ test('a block goes on when the section is left at once', async ({ app, seed, ope
   await action(page, 'Заблокувати', 'Birch').click();
   await confirm(page);
   await asked;
-  await page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name: 'Рейтинги' }).click();
+  await openSection(page, 'ratings');
   await expect(page.locator('.ratings-panel')).toBeVisible();
   release();
   await expect.poll(() => count(app, 'SELECT count(*) AS n FROM user_blocks')).toBe(1);
@@ -1018,14 +1015,14 @@ test('the tabs show no old number when the counters cannot be read after an acti
   const { page: birch } = await player(seed, open, 'Birch');
   expect((await apiSend(birch, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
   await page.reload();
-  await expect(tab(page, 'Запити').locator('.count')).toHaveText('1');
+  await expect(friendsTabNumber(page, 'requests')).toHaveText('1');
   await requests(page, 'Вхідні');
   await page.route('**/api/me/social/summary', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await action(page, 'Прийняти', 'Birch').click();
   await expect(page.locator('.friends-feedback')).toHaveText('Додано в друзі');
-  await expect(tab(page, 'Запити').locator('.count')).toBeHidden();
-  await expect(tab(page, /^Друзі/).locator('.count')).toBeHidden();
-  await expect(page.locator('.me-navigation .me-incoming-count')).toBeHidden();
+  await expect(friendsTabNumber(page, 'requests')).toBeHidden();
+  await expect(friendsTabNumber(page, 'friends')).toBeHidden();
+  await expect(friendsNumber(page)).toBeHidden();
   await expect(page.getByRole('button', { name: 'Вхідні', exact: true })).toBeVisible();
 });
 
@@ -1034,7 +1031,7 @@ test('a return to the window during the failing reading after an action leaves n
   const { page: birch } = await player(seed, open, 'Birch');
   expect((await apiSend(birch, 'POST', '/api/me/friend-requests', { to: user.publicId })).status).toBe(201);
   await page.reload();
-  await expect(tab(page, 'Запити').locator('.count')).toHaveText('1');
+  await expect(friendsTabNumber(page, 'requests')).toHaveText('1');
   await requests(page, 'Вхідні');
   const held = [];
   let open503 = false;
@@ -1051,5 +1048,5 @@ test('a return to the window during the failing reading after an action leaves n
   await expect(page.locator('.me-view')).not.toHaveAttribute('inert');
   open503 = true;
   await held[0]();
-  await expect(tab(page, 'Запити').locator('.count')).toBeHidden();
+  await expect(friendsTabNumber(page, 'requests')).toBeHidden();
 });

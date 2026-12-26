@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { registerByEmail } from './support/helpers.mjs';
+import { registerByEmail, accountLink, expectSignedOut, openSection } from './support/helpers.mjs';
 
 test('site loads from the isolated origin without console errors', async ({ page, context }) => {
   const errors = [];
@@ -8,7 +8,8 @@ test('site loads from the isolated origin without console errors', async ({ page
   page.on('request', (r) => requested.add(new URL(r.url()).origin));
   await page.goto('/');
   await expect(page.locator('#app')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Увійти' })).toBeVisible();
+  await expect(accountLink(page)).toBeVisible();
+  await expectSignedOut(page);
   expect(errors).toEqual([]);
   expect([...requested]).toEqual([new URL(page.url()).origin]);
   expect(context.external).toEqual([]);
@@ -22,7 +23,7 @@ test('registration, session cookie and sign-out work over real HTTPS', async ({ 
   const session = cookies.find((c) => c.name === '__Host-tankpulse');
   expect(session).toMatchObject({ secure: true, httpOnly: true, sameSite: 'Lax', path: '/' });
   expect(app.db.prepare('SELECT count(*) n FROM users').get().n).toBe(1);
-  await page.getByRole('link', { name: 'Безпека' }).click();
+  await openSection(page, 'security');
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Вхід', exact: true })).toBeVisible();
   expect(await page.evaluate(async () => (await fetch('/api/auth/me')).status)).toBe(401);

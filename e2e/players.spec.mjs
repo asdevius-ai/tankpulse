@@ -1,8 +1,6 @@
 // Phase 07.6: the rating of all players at #/me/ratings/all, joining it and leaving it.
 import { test, expect } from './fixtures.mjs';
-import {
-  addBattles, apiGet, apiSend, befriend, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce,
-} from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce, expectBoard, openBoard, ratingsTab, expectSection, openSection, expectSignedOut, menuLinks } from './support/helpers.mjs';
 
 const PATH = '/api/me/ratings/global';
 const URL_ALL = '/#/me/ratings/all';
@@ -11,7 +9,6 @@ const top = (page) => panel(page).locator('[data-ratings-top]');
 const people = (page) => panel(page).locator('tbody tr:not(.rt-gap)');
 const fresh = (page) => panel(page).locator('[data-fresh]');
 const message = (page) => panel(page).locator('.friends-feedback');
-const board = (page, name) => panel(page).getByRole('tab', { name, exact: true });
 const period = (page, name) => panel(page).getByRole('group', { name: 'Період' }).getByRole('button', { name, exact: true });
 const sort = (page, name) => panel(page).getByRole('columnheader').getByRole('button', { name });
 const join = (page) => panel(page).getByRole('button', { name: 'Взяти участь' });
@@ -77,37 +74,37 @@ test('the switch leads from the friends to all players and back, with the keyboa
   await page.goto('/#/me/ratings');
   await expect(page.locator('#ratings-heading')).toHaveText('Рейтинг друзів');
   await order(page, [['1', 'Birch'], ['2', 'Aster']]);
-  await expect(board(page, 'Друзі')).toHaveAttribute('aria-selected', 'true');
+  await expectBoard(page, 'friends');
   await period(page, '7 днів').click();
   const steps = await page.evaluate(() => history.length);
 
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'all');
   await expect(page).toHaveURL(/#\/me\/ratings\/all$/);
   await expect(page.locator('#ratings-heading')).toHaveText('Рейтинг усіх гравців');
   await expect(panel(page).getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'ratings-tab-all');
   await expect(period(page, '7 днів')).toHaveAttribute('aria-pressed', 'true');
   await expect(people(page)).toHaveCount(3);
-  await expect(page.getByRole('link', { name: 'Рейтинги', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expectSection(page, 'ratings');
   await page.reload();
   await expect(people(page)).toHaveCount(2); // thirty days again
-  await expect(board(page, 'Усі гравці')).toHaveAttribute('aria-selected', 'true');
+  await expectBoard(page, 'all');
 
   // One stop of the keyboard, arrows between the two.
-  await board(page, 'Усі гравці').focus();
-  await expect(board(page, 'Друзі')).toHaveAttribute('tabindex', '-1');
+  await ratingsTab(page, 'all').focus();
+  await expect(ratingsTab(page, 'friends')).toHaveAttribute('tabindex', '-1');
   await page.keyboard.press('ArrowLeft');
-  await expect(board(page, 'Друзі')).toBeFocused();
+  await expect(ratingsTab(page, 'friends')).toBeFocused();
   await expect(page).toHaveURL(/#\/me\/ratings$/);
   await order(page, [['1', 'Birch'], ['2', 'Aster']]);
   await page.keyboard.press('End');
-  await expect(board(page, 'Усі гравці')).toBeFocused();
+  await expect(ratingsTab(page, 'all')).toBeFocused();
   await expect(people(page)).toHaveCount(2);
   await expect(top(page)).toHaveCount(1);
   // To and fro adds no steps to the history.
-  await board(page, 'Друзі').click();
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'friends');
+  await openBoard(page, 'all');
   expect(await page.evaluate(() => history.length)).toBe(steps);
-  await page.getByRole('link', { name: 'Безпека', exact: true }).click();
+  await openSection(page, 'security');
   await page.goBack();
   await expect(page.locator('#ratings-heading')).toHaveText('Рейтинг усіх гравців');
 });
@@ -118,10 +115,10 @@ test('without friends all players still have their periods', async ({ app, seed,
   await page.goto('/#/me/ratings');
   await expect(panel(page)).toContainText('Поки немає друзів');
   await expect(panel(page).getByRole('group', { name: 'Період' })).toHaveCount(0);
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'all');
   await expect(people(page)).toHaveCount(2);
   await expect(period(page, '30 днів')).toHaveAttribute('aria-pressed', 'true');
-  await board(page, 'Друзі').click();
+  await openBoard(page, 'friends');
   await expect(panel(page)).toContainText('Поки немає друзів');
   await expect(panel(page).getByRole('group', { name: 'Період' })).toHaveCount(0);
 });
@@ -292,8 +289,8 @@ test('joining opens only what the text says, after the click, and leaving works 
   // Looking around joins nobody.
   await period(page, '7 днів').click();
   await sort(page, 'Шкода').click();
-  await board(page, 'Друзі').click();
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'friends');
+  await openBoard(page, 'all');
   await focusWindow(page);
   await settled(page);
   expect(sent).toEqual([]);
@@ -428,7 +425,6 @@ async function holdChange(page, answer = (route) => route.continue()) {
   return { release: slow.release, asked: page.waitForRequest((request) => request.method() === 'PATCH') };
 }
 const refuse = (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } });
-const go = (page, name) => page.getByRole('navigation', { name: 'Розділи профілю' }).getByRole('link', { name }).click();
 
 test('leaving goes on when the section is left at once, and the settings show it', async ({ app, seed, open }) => {
   const aster = await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }], member: true });
@@ -437,7 +433,7 @@ test('leaving goes on when the section is left at once, and the settings show it
   const slow = await holdChange(page);
   await leave(page).click();
   await slow.asked;
-  await go(page, 'Налаштування');
+  await openSection(page, 'settings');
   await expect(choice(page, 'Рейтинги').getByLabel('Усі')).toBeChecked();
   slow.release();
   await expect.poll(() => joined(page)).toBe(false);
@@ -453,7 +449,7 @@ test('a change that fails after its section is left is told, and only to the sam
   let slow = await holdChange(page, refuse);
   await leave(page).click();
   await slow.asked;
-  await go(page, 'Огляд');
+  await openSection(page, 'overview');
   await expect(page.locator('.me-view[data-section=overview]')).toBeVisible();
   await expect(toasts(page)).toHaveText('');
   slow.release();
@@ -462,14 +458,14 @@ test('a change that fails after its section is left is told, and only to the sam
   await page.unroute('**/api/me/privacy');
 
   // The notice does not outlive the session, and a later one does not come to the next person.
-  await go(page, 'Рейтинги');
+  await openSection(page, 'ratings');
   await page.goto(URL_ALL);
   slow = await holdChange(page, refuse);
   await leave(page).click();
   await slow.asked;
-  await go(page, 'Безпека');
+  await openSection(page, 'security');
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await expect(page.locator('#auth-link')).toHaveText('Увійти');
+  await expectSignedOut(page);
   await expect(toasts(page)).toHaveText('');
   const birch = await open(await person(app, seed, 'Birch'));
   await context.addCookies(await birch.context.cookies());
@@ -485,7 +481,7 @@ test('another account in the browser is not told about a change of the previous 
   const slow = await holdChange(page, refuse);
   await leave(page).click();
   await slow.asked;
-  await go(page, 'Огляд');
+  await openSection(page, 'overview');
   await expect(page.locator('.me-view[data-section=overview] .me-identity')).toContainText('Aster');
   const birch = await open(await person(app, seed, 'Birch'));
   await context.addCookies(await birch.context.cookies());
@@ -506,7 +502,7 @@ test('who goes away while the terms are read again has not joined, and is told',
   const asked = page.waitForRequest('**/api/me/profile');
   await join(page).click();
   await asked;
-  await go(page, 'Огляд');
+  await openSection(page, 'overview');
   await expect(toasts(page)).toContainText('Участь у рейтингу всіх гравців не ввімкнено');
   slow.release();
   expect(sent).toEqual([]);
@@ -789,7 +785,7 @@ test('late answers of another period, order or board are not shown', async ({ ap
   const more = await mock(page, async () => { await later.held; return { body: reply([row(1, 'Latecomer')]) }; });
   await focusWindow(page);
   await expect.poll(() => more.length).toBe(1);
-  await board(page, 'Друзі').click();
+  await openBoard(page, 'friends');
   await expect(panel(page)).toContainText('Поки немає друзів');
   await expect(top(page)).toHaveAttribute('data-ratings-top', 'share');
   later.release();
@@ -808,7 +804,7 @@ test('a late answer about the friends does not come among all players', async ({
   const asked = page.waitForRequest('**/api/me/ratings/friends');
   await page.goto('/#/me/ratings');
   await asked;
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'all');
   await expect(people(page)).toHaveCount(2);
   slow.release();
   await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
@@ -829,7 +825,7 @@ test('an action of the friends rating that fails after the switch is told apart 
   const asked = page.waitForRequest((request) => request.method() === 'PATCH');
   await panel(page).getByRole('button', { name: 'Відкрити друзям' }).click();
   await asked;
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'all');
   await expect(join(page)).toBeVisible();
   slow.release();
   await expect(toasts(page)).toContainText('Не вдалося підтвердити, що статистику відкрито друзям');
@@ -859,9 +855,9 @@ test('ten repeats for a visit, one at a time, and no new ones for a switch', asy
   // Every wish of the person is one reading, without repeats after it.
   await period(page, '7 днів').click();
   await expect(people(page)).toHaveCount(1);
-  await board(page, 'Друзі').click();
+  await openBoard(page, 'friends');
   await expect(panel(page)).toContainText('Поки немає друзів');
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'all');
   await expect(people(page)).toHaveCount(1);
   await expect(fresh(page)).toContainText('Частину чисел ще не оновлено');
   await page.clock.runFor(120_000);
@@ -995,7 +991,7 @@ for (const width of [1440, 1000, 780, 390, 320]) {
     const check = async () => {
       await still(page);
       expect(await fits(page)).toBe(true);
-      await inReach(page, page.locator('.me-navigation a, .ratings-panel [data-board], .ratings-panel [data-window], [data-ratings-top] :is(a, button)'));
+      await inReach(page, menuLinks(page).or(page.locator('.ratings-panel [data-window], [data-ratings-top] :is(a, button)')));
       for (const target of await panel(page).locator('.btn, .me-seg button, th button').all()) {
         const lower = width > 760 && await target.getAttribute('data-window') !== null;
         expect((await target.boundingBox()).height).toBeGreaterThan(lower ? 29.9 : 43.9);
@@ -1030,7 +1026,7 @@ test('both boards have the same heads, rows and switch of the period', async ({ 
   await settled(page);
   await still(page);
   const friends = await look();
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'all');
   await expect(people(page)).toHaveCount(3);
   await settled(page);
   await page.mouse.move(0, 0);
@@ -1044,7 +1040,7 @@ test('reduced motion: nothing moves', async ({ app, seed, open }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await recordMotion(page);
   await page.goto('/#/me/ratings');
-  await board(page, 'Усі гравці').click();
+  await openBoard(page, 'all');
   await expect(people(page)).toHaveCount(2);
   await period(page, '7 днів').click();
   await expect(people(page)).toHaveCount(3);

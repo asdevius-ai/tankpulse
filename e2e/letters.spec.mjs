@@ -2,7 +2,7 @@
 // off, the settings with letters on and the form of an invitation. Every letter goes to the double
 // of the provider.
 import { test, expect } from './fixtures.mjs';
-import { apiSend, fits, inReach, setProfile, widerText } from './support/helpers.mjs';
+import { apiSend, fits, inReach, setProfile, widerText, openFriendsTab } from './support/helpers.mjs';
 
 const WIDTHS = [1440, 390, 320];
 const KEY = 'k'.repeat(32);
@@ -33,7 +33,7 @@ async function person(app, seed, open, name, at = '/#/me/friends', sub = name) {
 }
 async function findTab(app, seed, open, name = 'Sender') {
   const who = await person(app, seed, open, name, undefined, 'sender');
-  await who.page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(who.page, 'find');
   return who;
 }
 const createLink = async (page) => {
@@ -208,7 +208,7 @@ test('the form goes with the link that stops working and with letters that are s
 
   app.db.prepare("UPDATE user_social_settings SET discoverability = 'code' WHERE user_id = ?").run(user.userId);
   await page.reload();
-  await page.getByRole('tab', { name: 'Знайти' }).click();
+  await openFriendsTab(page, 'find');
   await expect(field(page)).toBeVisible();
   app.env.INVITE_MAIL = undefined;
   await field(page).fill('a@example.test');

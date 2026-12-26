@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib';
 import { test, expect } from './fixtures.mjs';
-import { addRecord, age, gameCard, RECENT_PLUS, routeOnce } from './support/helpers.mjs';
+import { addRecord, age, gameCard, RECENT_PLUS, routeOnce, openSection, currentSection } from './support/helpers.mjs';
 
 test('settings save a profile and avatar, preserve text, and keep two browser profiles separate', async ({ app, seed, open }) => {
   const first = await open(await seed({ google: 'g-first' }));
@@ -35,7 +35,7 @@ test('settings save a profile and avatar, preserve text, and keep two browser pr
   await second.page.goto('/#/me/settings');
   await expect(second.page.getByLabel('Ім’я')).toHaveValue('');
   await expect(second.page.locator('[data-privacy]').getByRole('radiogroup', { name: 'Статистика' }).getByLabel('Лише я')).toBeChecked();
-  await second.page.getByRole('link', { name: 'Огляд' }).click();
+  await openSection(second.page, 'overview');
   await expect(second.page.getByText('Прив’яжіть WG-акаунт')).toBeVisible();
 });
 
@@ -77,7 +77,7 @@ test('history paginates sorted and filtered server results; game navigation surv
   await b.page.goto('/#/me/battles/990');
   await expect(b.page.getByText('Боїв за цими умовами немає.')).toBeVisible();
   await expect(b.page.getByText(/12\s345/)).toHaveCount(0);
-  await a.page.getByRole('link', { name: 'WG-акаунти' }).click();
+  await openSection(a.page, 'games');
   await gameCard(a.page, 'P990').getByRole('button', { name: 'Від’єднати' }).click();
   await expect(gameCard(a.page, 'P990')).toHaveCount(0);
   await a.page.goBack();
@@ -128,7 +128,7 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
         await expect(a.page.locator('.me-chart')).toHaveCount(2);
       }
       if (section === 'battles') await expect(a.page.locator('.me-battle').first()).toBeVisible();
-      await expect(a.page.locator('.me-navigation [aria-current=page]')).toBeVisible();
+      await expect(currentSection(a.page)).toBeVisible();
       expect(await a.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await a.page.screenshot({ path: testInfo.outputPath(`${section}-${width}.jpg`), fullPage: true, animations: 'disabled' });
     }

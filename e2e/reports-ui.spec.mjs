@@ -1,7 +1,7 @@
 // Phase 11.2: «Поскаржитись» from every place, sent to the real server. An answer is made up only
 // where the server cannot be brought to it in a few steps (daily limits, a lost answer, a failure).
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiGet, apiSend, befriend, count, fits, setHidden, setLevels, setProfile } from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, count, fits, setHidden, setLevels, setProfile, openFriendsTab } from './support/helpers.mjs';
 
 const ACCEPTED = 'Якщо ваша попередня скарга на цю людину ще розглядається, нова не додається.';
 const UNSURE = 'Не вдалося підтвердити, чи скаргу прийнято. Надіслати ще раз безпечно.';
@@ -138,7 +138,7 @@ test('an incoming request, in «Друзі» and in the notifications, before th
   const { aster, birch } = await company(app, seed);
   asks(app, birch, aster);
   const { page, sent } = await visit(open, aster, '/#/me/friends');
-  await page.locator('.friends-panel').getByRole('tab', { name: /Запити/ }).click();
+  await openFriendsTab(page, 'requests');
   await openFor(page, 'Birch');
   await send(page, '3');
   await accepted(page);
@@ -164,7 +164,7 @@ test('the list of blocked people: no name and no block offered', async ({ app, s
   const { aster, birch } = await company(app, seed);
   const { page, sent } = await visit(open, aster, '/#/me/friends');
   expect((await apiSend(page, 'PUT', '/api/me/blocks/' + birch.publicId, {})).status).toBe(200);
-  await page.locator('.friends-panel').getByRole('tab', { name: 'Заблоковані' }).click();
+  await openFriendsTab(page, 'blocks');
   await openFor(page, 'Заблокований профіль');
   await expect(dialog(page).getByRole('heading')).toHaveText('Поскаржитись на профіль');
   await expect(dialog(page)).not.toContainText('Birch');
@@ -221,10 +221,10 @@ test('without moderation there is no button anywhere', async ({ app, seed, open 
   const friends = page.locator('.friends-panel');
   await expect(more(page, 'Birch')).toBeVisible();
   await expect(entry(page)).toHaveCount(0);
-  await friends.getByRole('tab', { name: /Запити/ }).click();
+  await openFriendsTab(page, 'requests');
   await expect(more(page, 'Cedar')).toBeVisible();
   await expect(entry(page)).toHaveCount(0);
-  await friends.getByRole('tab', { name: 'Заблоковані' }).click();
+  await openFriendsTab(page, 'blocks');
   await expect(page.getByRole('button', { name: /Розблокувати/ })).toBeVisible();
   await expect(more(page, 'Заблокований профіль')).toHaveCount(0);
   await page.goto('/#/me/friends/' + birch.publicId);

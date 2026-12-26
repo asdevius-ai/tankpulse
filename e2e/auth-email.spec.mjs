@@ -1,7 +1,7 @@
 // Regression of the Phase 03 email flows in a real browser: registration, mail links,
 // sign-in, recovery and sign-out. The server rules themselves are covered by tests/auth.test.mjs.
 import { test, expect } from './fixtures.mjs';
-import { PASSWORD, age, count, loginByEmail, mailLink, registerByEmail, RECENT_PLUS } from './support/helpers.mjs';
+import { PASSWORD, age, count, loginByEmail, mailLink, registerByEmail, RECENT_PLUS, openSection } from './support/helpers.mjs';
 
 const EMAIL = 'owner@example.test';
 
@@ -16,7 +16,7 @@ test('registration through a mailed one-time link creates one user and signs in'
   expect(hash).toMatch(/^v1\$/);
   expect(hash).not.toContain(PASSWORD);
   await page.getByRole('link', { name: 'До профілю' }).click();
-  await page.getByRole('link', { name: 'Безпека' }).click();
+  await openSection(page, 'security');
   await expect(page.getByRole('heading', { name: 'Способи входу' })).toBeVisible();
   await expect(page.getByText(EMAIL)).toBeVisible();
 });
@@ -128,7 +128,7 @@ test('password recovery: new password works, old one is refused, every session e
 test('password change on the account page needs the current password', async ({ page, app }) => {
   await registerByEmail(page, app, EMAIL);
   await page.getByRole('link', { name: 'До профілю' }).click();
-  await page.getByRole('link', { name: 'Безпека' }).click();
+  await openSection(page, 'security');
   const form = page.locator('[data-form="password"]');
   await form.getByLabel('Поточний пароль').fill('not my password');
   await form.getByLabel(/Пароль \(від 10/).fill('another long password');
@@ -142,7 +142,7 @@ test('password change on the account page needs the current password', async ({ 
 test('signing out from the account page ends the session and clears the cookie', async ({ page, app }) => {
   await registerByEmail(page, app, EMAIL);
   await page.getByRole('link', { name: 'До профілю' }).click();
-  await page.getByRole('link', { name: 'Безпека' }).click();
+  await openSection(page, 'security');
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Вхід', exact: true })).toBeVisible();
   expect((await page.context().cookies()).find((c) => c.name === '__Host-tankpulse')).toBeUndefined();

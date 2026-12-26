@@ -2,7 +2,7 @@
 // by the context routes in support/helpers.mjs (a mock, not the real providers), the Worker's
 // own calls by the harness doubles. Real Google and WG sign-in stay a manual check.
 import { test, expect } from './fixtures.mjs';
-import { count, registerByEmail, viaProvider } from './support/helpers.mjs';
+import { count, registerByEmail, viaProvider, openSection } from './support/helpers.mjs';
 
 const note = (page) => page.locator('.auth .note');
 
@@ -75,9 +75,9 @@ test('Wargaming sign-in registers the user, links the game and starts collection
   expect(count(app, 'SELECT count(*) n FROM players WHERE account_id=700 AND active=1')).toBe(1);
   await page.goto('/#/account');
   await expect(page.getByText('P700').first()).toBeVisible();
-  await page.getByRole('link', { name: 'WG-акаунти' }).click();
+  await openSection(page, 'games');
   await expect(page.getByText('Основний', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Безпека' }).click();
+  await openSection(page, 'security');
   // Signing in again is the same user.
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
   await viaProvider(page, app, 'wg', { account: 700 });

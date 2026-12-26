@@ -1,8 +1,6 @@
 // Phase 07.4: the rating among friends at #/me/ratings.
 import { test, expect } from './fixtures.mjs';
-import {
-  addBattles, apiGet, apiSend, befriend, cookieFor, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce,
-} from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, cookieFor, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce, expectSection, bellNumber, openSection, expectSignedOut, menuLinks, profileMenu } from './support/helpers.mjs';
 
 const PATH = '/api/me/ratings/friends';
 const TEXT = { empty: 'Поки немає друзів', nobody: 'Поки немає з ким змагатися', share: 'Друзі не бачать вашої статистики' };
@@ -65,7 +63,7 @@ test('places are shared by equal numbers, too few battles have no place and the 
   await page.goto('/#/me/ratings');
   const equal = byId({ ...birch, name: 'Birch' }, { ...cedar, name: 'Cedar' }).map((p) => p.name);
   await order(page, [['1', equal[0]], ['1', equal[1]], ['3', 'Aster'], ['—', 'Dahlia']]);
-  await expect(page.getByRole('link', { name: 'Рейтинги', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expectSection(page, 'ratings');
   const own = rows(page).filter({ hasText: 'Aster' });
   await expect(own).toHaveClass(/current/);
   await expect(own).toContainText('Ви');
@@ -291,7 +289,7 @@ test('returning to the window also brings a new request to the counter', async (
     await page.goto(path);
     await expect(page.locator('.friends-panel h2').first()).toBeVisible();
     // A new request is counted on the bell.
-    const counter = page.locator('#bell b');
+    const counter = bellNumber(page);
     await expect(counter).toBeHidden();
     const { page: sender } = await open(cedar);
     expect((await apiSend(sender, 'POST', '/api/me/friend-requests', { to: aster.publicId })).status).toBe(201);
@@ -313,7 +311,7 @@ test('leaving the tab ends the repeats and an answer that comes later is ignored
   await page.goto('/#/me/ratings');
   await expect(rows(page)).toHaveCount(2);
   await expect.poll(async () => { await page.clock.runFor(1000); return calls.length; }).toBe(2);
-  await page.getByRole('link', { name: 'Друзі', exact: true }).click();
+  await openSection(page, 'friends');
   await expect(page.locator('#friends-heading')).toBeVisible();
   release();
   await page.clock.runFor(60_000);
@@ -402,9 +400,9 @@ test('an ended session clears the rating, also while a reading runs', async ({ a
   const reading = page.waitForRequest('**' + PATH);
   await focusWindow(page);
   await reading;
-  await page.getByRole('link', { name: 'Безпека', exact: true }).click();
+  await openSection(page, 'security');
   await page.getByRole('button', { name: 'Вийти', exact: true }).click();
-  await expect(page.locator('#auth-link')).toHaveText('Увійти');
+  await expectSignedOut(page);
   release();
   await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
   await expect(page.locator('body')).not.toContainText('Birch');
@@ -472,7 +470,7 @@ for (const width of [1440, 1000, 780, 390, 320]) {
     await page.goto('/#/me/ratings');
     await expect(rows(page)).toHaveCount(4);
     expect(await fits(page)).toBe(true);
-    for (const link of await page.locator('.me-navigation a').all()) {
+    for (const link of await menuLinks(page).all()) {
       const box = await link.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -499,12 +497,12 @@ test('with wider letters every section, switch and tab stays in reach at every w
     await page.goto('about:blank');
     await page.goto(path);
     await expect(page.locator(ready).first()).toBeVisible();
-    await expect(page.locator('.me-navigation').getByLabel('Чекають відповіді: 1')).toBeVisible();
+    await expect(profileMenu(page).getByLabel('Чекають відповіді: 1')).toBeVisible();
     await widerText(page);
     for (const width of [1440, 1100, 1081, 1080, 1040, 1000, 900, 780, 761, 760, 390, 320]) {
       await page.setViewportSize({ width, height: 800 });
       expect(await fits(page), `${path} ${width}`).toBe(true);
-      await inReach(page, page.locator('.me-navigation a, .friends-panel .me-seg button'));
+      await inReach(page, menuLinks(page).or(page.locator('.friends-panel .me-seg button')));
       // Nothing is hidden behind a sideways scroll either.
       expect(await page.locator('.me-navigation nav, .friends-panel .me-seg').evaluateAll((list) => list.filter((el) => el.scrollWidth > el.clientWidth + 1).length), `${path} ${width}`).toBe(0);
     }
