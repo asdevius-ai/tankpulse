@@ -1,22 +1,23 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
 import {
-  UNCONFIRMED, UNSENT, adoptSession, call, inviteWayBack, paintSocialIndicators, readOwn, refreshSocialSummary, returnToInvite, send,
+  UNCONFIRMED, UNSENT, adoptSession, authConfig, call, inviteWayBack, paintSocialIndicators, readOwn, refreshSocialSummary, returnToInvite, send,
   viewAccount,
-} from './auth.js?v=my3jzmls';
-import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my3jzmls';
-import { viewRatings } from './boards.js?v=my3jzmls';
-import { readBattle } from './battledata.js?v=my3jzmls';
-import { CONFIG } from './config.js?v=my3jzmls';
-import { tooMany, viewFriends } from './friends.js?v=my3jzmls';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my3jzmls';
-import { viewFriend } from './friend.js?v=my3jzmls';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my3jzmls';
-import { rollingWn8, summarize } from './wn8.js?v=my3jzmls';
+} from './auth.js?v=my3rasp4';
+import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my3rasp4';
+import { viewRatings } from './boards.js?v=my3rasp4';
+import { readBattle } from './battledata.js?v=my3rasp4';
+import { CONFIG } from './config.js?v=my3rasp4';
+import { tooMany, viewFriends } from './friends.js?v=my3rasp4';
+import { viewModeration } from './moderation.js?v=my3rasp4';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my3rasp4';
+import { viewFriend } from './friend.js?v=my3rasp4';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my3rasp4';
+import { rollingWn8, summarize } from './wn8.js?v=my3rasp4';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my3jzmls';
+} from './ui.js?v=my3rasp4';
 
 const SECTIONS = [
   ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
@@ -24,7 +25,8 @@ const SECTIONS = [
   ['security', 'Безпека', 'shield'],
 ];
 // The bell of the header leads to the notifications, the card of «Огляд» to the rewards: sections without a tab.
-const SECTION_IDS = [...SECTIONS.map(([key]) => key), 'notifications', 'achievements'];
+// The shield of the header leads to moderation, for a role only.
+const SECTION_IDS = [...SECTIONS.map(([key]) => key), 'notifications', 'achievements', 'moderation'];
 // Sections about other people: no account in the address, and app.js refreshes them when the person returns.
 const SOCIAL = ['friends', 'ratings'];
 const PRIVACY = {
@@ -588,6 +590,7 @@ async function settings(panel, root, signal) {
     try {
       updated = await save('profile', data, 'профілю');
     } catch (error) {
+      if (['name_locked', 'bio_locked'].includes(error.message)) return lockedProfile(form, data, error);
       // Without a name the rating ends in the same step, and only the answer may be lost.
       void readLevels();
       throw error;
@@ -606,6 +609,31 @@ async function settings(panel, root, signal) {
       showLevels(Object.entries({ ...levels, leaderboard: 'private' }).map(([category, level]) => ({ category, level })));
     }
     return `Зміни збережено.${left ? ' Вас прибрано з рейтингу всіх гравців.' : ''}${typed() === before ? '' : ` ${UNSENT}`}`;
+  }
+
+  // A sanction holds the name or the description: the server has saved the rest and says until when.
+  // What is held shows what the server has, so that the form does not pretend.
+  async function lockedProfile(form, sent, error) {
+    let stored;
+    try {
+      ({ profile: stored } = await api('profile', null, signal));
+    } catch {
+      return error.until === undefined ? '' : 'Ім’я чи опис зараз не можна змінити. Оновіть сторінку, щоб побачити збережене.';
+    }
+    if (!live()) return '';
+    root.ctx.profile = stored;
+    drawStrip(root);
+    // The answer names the first of the two that are held: the description may be the second.
+    const held = error.message === 'name_locked' ? [['display_name', 'ім’я']] : [];
+    if (!held.length || sent.bio.replace(/\r\n/g, '\n').trim() !== (stored.bio ?? '')) held.push(['bio', 'опис']);
+    for (const [name] of held) {
+      const input = form.querySelector(`[name=${name}]`);
+      input.value = stored[name] ?? '';
+      input.dispatchEvent(new Event('input'));
+    }
+    const what = held.map(([, word]) => word).join(' і ');
+    const rule = error.until ? `не можна змінити до ${esc(fmtDate(error.until))}` : 'більше не можна змінювати';
+    return { html: `Не збережено: ${what} ${rule} (<a href="#/rules">правила</a>). Решту змін збережено.` };
   }
 
   privacy.addEventListener('change', ({ target }) => {
@@ -630,7 +658,9 @@ async function settings(panel, root, signal) {
       button.disabled = true;
       status.textContent = '';
       try {
-        status.textContent = await (form === privacy ? savePrivacy() : saveProfile(form));
+        const said = await (form === privacy ? savePrivacy() : saveProfile(form));
+        if (said?.html) status.innerHTML = said.html;
+        else status.textContent = said;
       } catch (error) {
         status.textContent = ['invalid_display_name', 'invalid_bio'].includes(error.message)
           ? 'Перевірте довжину й символи в імені та описі.'
@@ -647,6 +677,15 @@ async function settings(panel, root, signal) {
 // `requestedGame` is an account id, the public id of a friend after #/me/friends/, or `all` after #/me/ratings/.
 export async function viewProfile(root, section, requestedGame, state, signal) {
   if (!SECTION_IDS.includes(section)) section = 'overview';
+  // Without a role the address is like any other unknown one of the profile.
+  let me = null;
+  if (section === 'moderation') {
+    try {
+      me = authConfig()?.moderation ? await call('/api/auth/me', { signal }) : null;
+    } catch { /* signed out or no answer: the profile below tells */ }
+    if (signal.aborted) return;
+    if (!me?.staff) section = 'overview';
+  }
   const publicId = section === 'friends' && requestedGame && !/^\d+$/.test(requestedGame) ? requestedGame : null;
   root.className = 'me-view';
   root.dataset.section = section;
@@ -670,7 +709,7 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     };
     const game = games.find((g) => String(g.account_id) === requestedGame) || games.find((g) => g.is_primary) || games[0];
     // Ratings and the page of a friend show main accounts only, so there is nothing to switch.
-    root.ctx = { profile, games, game, section, switchable: !publicId && !['ratings', 'notifications'].includes(section) };
+    root.ctx = { profile, games, game, section, switchable: !publicId && !['ratings', 'notifications', 'moderation'].includes(section) };
     root.innerHTML = `<header class="me-strip me-identity rise"></header>
       <div class="me-navigation rise" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
     `<a href="${route(key, SOCIAL.includes(key) ? null : game?.account_id)}" ${key === (section === 'achievements' ? 'overview' : section) ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
@@ -684,6 +723,10 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
     else if (section === 'notifications') {
       root.refreshFriends = () => panel.refreshFriends?.();
       viewNotifications(panel, { signal, renderAvatar: avatar, reveal, onSocialChange: refreshSocialSummary });
+    }
+    else if (section === 'moderation') {
+      root.refreshFriends = () => panel.refreshFriends?.();
+      viewModeration(panel, { me, signal, renderAvatar: avatar, reveal, onSocialChange: refreshSocialSummary });
     }
     else if (SOCIAL.includes(section)) {
       root.refreshFriends = () => panel.refreshFriends?.();

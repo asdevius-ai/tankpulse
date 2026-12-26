@@ -1,6 +1,6 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my3jzmls';
-import { openReport, reportsOn } from './report.js?v=my3jzmls';
-import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3jzmls';
+import { INVITE_CODE, call, send } from './auth.js?v=my3rasp4';
+import { openReport, reportsOn } from './report.js?v=my3rasp4';
+import { appear, ease, esc, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3rasp4';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
@@ -54,6 +54,10 @@ export function failure(title, retry = '') {
 }
 
 export function errorMessage(error) {
+  // A sanction on requests (Phase 11): until when, and where the rules are.
+  if (error?.message === 'social_restricted') {
+    return `Нові запити в друзі й запрошення вам недоступні ${error.until ? `до ${esc(fmtDate(error.until))}` : 'без обмеження строку.'} <a href="#/rules">Правила</a>`;
+  }
   if (error?.message === 'profile_name_required') {
     return `<a href="#/me/settings">${errors.profile_name_required}</a>`;
   }

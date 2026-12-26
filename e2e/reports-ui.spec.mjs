@@ -1,5 +1,5 @@
-// Phase 11.2: «Поскаржитись» from every place. Only the two things the server does not have yet are
-// made up: POST /api/me/reports and the `moderation` flag of /api/auth/config.
+// Phase 11.2: «Поскаржитись» from every place, sent to the real server. An answer is made up only
+// where the server cannot be brought to it in a few steps (daily limits, a lost answer, a failure).
 import { test, expect } from './fixtures.mjs';
 import { addBattles, apiGet, apiSend, befriend, count, fits, setHidden, setLevels, setProfile } from './support/helpers.mjs';
 
@@ -15,23 +15,23 @@ const submit = (page) => dialog(page).getByRole('button', { name: 'Надісл�
 const alsoBlock = (page) => dialog(page).getByRole('button', { name: 'Також заблокувати' });
 const feedback = (page) => page.locator('.me-view .me-feedback');
 
-async function moderation(page, on = true) {
-  await page.route('**/api/auth/config', async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), moderation: on } });
-  });
-}
-// The reports the page sends. `answer` gets the number of the report, from 1.
-async function reports(page, answer = () => ({})) {
+// The reports the page sends. They reach the server unless `answer` (it gets the number of the report,
+// from 1) makes up another one.
+async function reports(page, answer = () => null) {
   const sent = [];
   await page.route('**/api/me/reports', async (route) => {
     sent.push({ body: route.request().postDataJSON(), headers: route.request().headers(), method: route.request().method() });
-    const { status = 202, body = { ok: true }, abort } = await answer(sent.length);
-    if (abort) return route.abort('connectionfailed');
-    return route.fulfill({ status, json: body }).catch(() => {});
+    const made = await answer(sent.length);
+    if (!made) return route.continue().catch(() => {});
+    if (made.abort) return route.abort('connectionfailed');
+    return route.fulfill({ status: made.status, json: made.body }).catch(() => {});
   });
   return sent;
 }
+// What the server has kept, oldest first.
+const filed = (app) => app.db.prepare(`SELECT u.public_id AS about, r.rule, coalesce(r.text, '') AS text
+  FROM reports r JOIN moderation_cases c ON c.id = r.case_id JOIN users u ON u.id = c.user_id ORDER BY r.created_at, r.n`).all()
+  .map((row) => ({ ...row }));
 const gate = () => { let release; const held = new Promise((resolve) => { release = resolve; }); return { held, release }; };
 
 let nextGame = 0;
@@ -57,9 +57,8 @@ async function company(app, seed, name = 'Birch') {
   const birch = await person(app, seed, name, { battles: [{ battles: 140, damage: 2000, wins: 70 }], member: true });
   return { aster, birch };
 }
-async function visit(open, user, path, on = true) {
+async function visit(open, user, path) {
   const { page, context } = await open(user);
-  await moderation(page, on);
   const sent = await reports(page);
   await page.goto(path);
   return { page, context, sent };
@@ -108,6 +107,7 @@ test('a friend in the list: the form, what it sends, and the block offered after
   expect(sent[0].method).toBe('POST');
   expect(sent[0].body).toEqual({ to: birch.publicId, rule: 5, text: 'Просить код' });
   expect(sent[0].headers['x-csrf-token']).toBeTruthy();
+  expect(filed(app)).toEqual([{ about: birch.publicId, rule: 5, text: 'Просить код' }]);
   // The existing block, with its own question.
   await alsoBlock(page).click();
   await expect(dialog(page)).toHaveCount(0);
@@ -127,6 +127,7 @@ test('the page of a friend: report, then block', async ({ app, seed, open }) => 
   await send(page, '2');
   await accepted(page);
   expect(sent[0].body).toEqual({ to: birch.publicId, rule: 2, text: '' });
+  expect(filed(app)).toEqual([{ about: birch.publicId, rule: 2, text: '' }]);
   await alsoBlock(page).click();
   await page.getByRole('button', { name: 'Підтвердити', exact: true }).click();
   await expect(page.locator('.friend-page')).toContainText('Профіль недоступний');
@@ -155,6 +156,8 @@ test('an incoming request, in «Друзі» and in the notifications, before th
   await page.getByRole('button', { name: 'Підтвердити', exact: true }).click();
   await expect(feedback(page)).toHaveText('Профіль заблоковано');
   expect(sent.map((s) => s.body)).toEqual([{ to: birch.publicId, rule: 3, text: '' }, { to: birch.publicId, rule: 3, text: '' }]);
+  // The second one was accepted with the same words and not added.
+  expect(filed(app)).toEqual([{ about: birch.publicId, rule: 3, text: '' }]);
 });
 
 test('the list of blocked people: no name and no block offered', async ({ app, seed, open }) => {
@@ -169,6 +172,7 @@ test('the list of blocked people: no name and no block offered', async ({ app, s
   await accepted(page);
   await expect(alsoBlock(page)).toHaveCount(0);
   expect(sent[0].body).toEqual({ to: birch.publicId, rule: 4, text: '' });
+  expect(filed(app)).toEqual([{ about: birch.publicId, rule: 4, text: '' }]);
 });
 
 test('the rating of all players: a row of somebody else, sent as the board was asked for', async ({ app, seed, open }) => {
@@ -193,6 +197,7 @@ test('the rating of all players: a row of somebody else, sent as the board was a
   const row = board.rows.find((r) => r.name === 'Birch');
   expect(sent[0].body).toEqual({ board: { period: 'd7', sort: 'damage', place: row.place, name: 'Birch' }, rule: 1, text: 'Лайка в імені' });
   expect(JSON.stringify(sent[0].body)).not.toContain(birch.publicId);
+  expect(filed(app)).toEqual([{ about: birch.publicId, rule: 1, text: 'Лайка в імені' }]);
   await dialog(page).getByRole('button', { name: 'Закрити' }).click();
   await expect(panel.getByRole('button', { name: 'Поскаржитись на ім’я' })).toBeFocused();
 });
@@ -205,12 +210,13 @@ test('a rating with nobody but oneself offers nothing to report', async ({ app, 
 });
 
 test('without moderation there is no button anywhere', async ({ app, seed, open }) => {
+  app.env.MODERATION = 'disabled';
   const { aster, birch } = await company(app, seed);
   const cedar = await person(app, seed, 'Cedar');
   const dahlia = await person(app, seed, 'Dahlia');
   befriend(app, aster, birch);
   asks(app, cedar, aster);
-  const { page } = await visit(open, aster, '/#/me/friends', false);
+  const { page } = await visit(open, aster, '/#/me/friends');
   expect((await apiSend(page, 'PUT', '/api/me/blocks/' + dahlia.publicId, {})).status).toBe(200);
   const friends = page.locator('.friends-panel');
   await expect(more(page, 'Birch')).toBeVisible();
@@ -236,7 +242,6 @@ test('the flag is read once, however many pages are opened', async ({ app, seed,
   const { aster, birch } = await company(app, seed);
   befriend(app, aster, birch);
   const { page } = await open(aster);
-  await moderation(page);
   let asked = 0;
   page.on('request', (r) => { if (r.url().endsWith('/api/auth/config')) asked++; });
   await page.goto('/#/me/friends');
@@ -255,7 +260,6 @@ async function friendForm(app, seed, open, answer) {
   const { aster, birch } = await company(app, seed);
   befriend(app, aster, birch);
   const { page } = await open(aster);
-  await moderation(page);
   const sent = await reports(page, answer);
   await page.goto('/#/me/friends');
   await openFor(page, 'Birch');
@@ -266,7 +270,6 @@ for (const [error, more_, heading, detail] of [
   ['rate_limited', { status: 429 }, 'На сьогодні досить', 'Можна надіслати 5 скарг на добу. Заблокувати людину можна будь-коли'],
   ['reports_full', { status: 429 }, 'Сьогодні скарг забагато', 'Спробуйте завтра. Заблокувати людину можна вже зараз'],
   ['reports_off', { status: 403, until: Date.UTC(2027, 0, 24, 12) / 1000 }, /^Скарги вимкнено до 24 .*2027/, 'Три ваші скарги за рік виявились неправдивими. Блокувати людей можна й далі'],
-  ['board_changed', { status: 409 }, 'Рейтинг оновився, відкрийте його знову', 'Скаргу не надіслано'],
 ]) {
   test(`the answer ${error} ends the form with its reason`, async ({ app, seed, open }) => {
     const { status, ...body } = more_;
@@ -283,23 +286,24 @@ for (const [error, more_, heading, detail] of [
   });
 }
 
-test('a changed rating is read again', async ({ app, seed, open }) => {
-  const { aster } = await company(app, seed);
-  const { page } = await open(aster);
-  await moderation(page);
-  await reports(page, () => ({ status: 409, body: { error: 'board_changed' } }));
+test('a changed rating: the server says so, and it is read again', async ({ app, seed, open }) => {
+  const { aster, birch } = await company(app, seed);
+  const { page, sent } = await visit(open, aster, '/#/me/ratings/all');
   let read = 0;
   page.on('request', (r) => { if (r.url().includes('/api/me/ratings/global')) read++; });
-  await page.goto('/#/me/ratings/all');
   await page.getByRole('button', { name: 'Поскаржитись на ім’я' }).click();
+  setProfile(app, birch, { name: 'Maple' }); // the place no longer shows the chosen name
   const before = read;
   await send(page);
-  await expect(dialog(page)).toContainText('Рейтинг оновився, відкрийте його знову');
+  await expect(dialog(page).locator('[data-report-result] b')).toHaveText('Рейтинг оновився, відкрийте його знову');
+  await expect(dialog(page).locator('[data-report-result] p')).toHaveText('Скаргу не надіслано');
   await expect.poll(() => read).toBeGreaterThan(before);
+  expect(sent).toHaveLength(1);
+  expect(filed(app)).toEqual([]);
 });
 
 test('a lost answer and a server failure keep the form, and a repeat goes through', async ({ app, seed, open }) => {
-  const answers = [{ abort: true }, { status: 500, body: {} }, { status: 400, body: { error: 'bad_request' } }, {}];
+  const answers = [{ abort: true }, { status: 500, body: {} }, { status: 400, body: { error: 'bad_request' } }, null];
   const { page, sent } = await friendForm(app, seed, open, (n) => answers[n - 1]);
   await send(page, '1', 'Текст лишається');
   const problem = dialog(page).getByRole('alert');
@@ -312,6 +316,7 @@ test('a lost answer and a server failure keep the form, and a repeat goes throug
   await submit(page).click();
   await accepted(page);
   expect(sent).toHaveLength(4);
+  expect(filed(app)).toHaveLength(1);
 });
 
 test('an ended session leads to the sign-in page', async ({ app, seed, open }) => {
@@ -335,11 +340,12 @@ test('«Інше» needs words', async ({ app, seed, open }) => {
   await submit(page).click();
   await accepted(page);
   expect(sent.map((s) => s.body)).toEqual([{ to: birch.publicId, rule: 0, text: 'Пояснення' }]);
+  expect(filed(app)).toEqual([{ about: birch.publicId, rule: 0, text: 'Пояснення' }]);
 });
 
 test('a double click sends once and does not press what comes after', async ({ app, seed, open }) => {
   const held = gate();
-  const { page, sent } = await friendForm(app, seed, open, () => held.held.then(() => ({})));
+  const { page, sent } = await friendForm(app, seed, open, () => held.held.then(() => null));
   await reason(page).selectOption('1');
   await submit(page).dblclick();
   await expect(submit(page)).toBeDisabled();
@@ -353,7 +359,7 @@ test('a double click sends once and does not press what comes after', async ({ a
 
 test('closed before the answer: the section says what came', async ({ app, seed, open }) => {
   const held = gate();
-  const { page } = await friendForm(app, seed, open, () => held.held.then(() => ({})));
+  const { page } = await friendForm(app, seed, open, () => held.held.then(() => null));
   await send(page);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
@@ -426,8 +432,6 @@ for (const width of [390, 320]) {
     befriend(app, aster, birch);
     const { page } = await open(aster);
     await page.setViewportSize({ width, height: 760 });
-    await moderation(page);
-    await reports(page);
     await page.goto('/#/me/friends');
     await openFor(page, name);
     // It comes in slightly smaller than it is.

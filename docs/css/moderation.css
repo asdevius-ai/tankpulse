@@ -1,0 +1,21 @@
+/* Phase 11: the panel of moderation and the card «Від модерації». Everything else is in profile.css
+   and friends.css; only what no other section needs is here. */
+
+/* Words that somebody else has written: as typed, set off from the words of the site around them. */
+.me-view .md-quote { margin: 4px 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--line2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.me-view :is(.mod-panel, .mod-mine) .rows li { flex-wrap: wrap; }
+.me-view .mod-panel .rows li > :is(.me-who, a.me-who) { flex: 1 1 140px; }
+/* A switch «Неправда» once it is on. */
+.me-view .me-acts [data-false][aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+.me-view .mod-effects { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13.5px; }
+.me-view .mod-panel [data-mod-foot] { display: grid; gap: 12px; }
+.me-view .mod-panel form select { width: 100%; }
+.me-view .mod-panel form .btn { white-space: normal; max-width: 100%; }
+.me-view .mod-panel [data-mod-more] { justify-self: start; }
+.me-view .mod-mine .me-form { flex: 1 0 100%; max-width: none; }
+.me-view .mod-rule { display: inline-flex; align-items: center; min-height: 24px; text-align: start; }
+/* Switches of a decision under a finger, as «Приватність» of the settings; a mouse keeps the small ones. */
+@media (max-width: 760px), (pointer: coarse) {
+  .me-view .me-touch .me-priv .me-seg label { min-height: 44px; }
+  .me-view .mod-rule { min-height: 44px; }
+}

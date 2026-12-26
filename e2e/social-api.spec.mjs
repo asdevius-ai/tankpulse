@@ -53,7 +53,7 @@ test('two browser sessions can form and remove a friendship without sharing game
   expect(outcomes.map((outcome) => outcome.status).sort()).toEqual([200, 201]);
   // Whoever asked first learns of the consent.
   const unread = outcomes[0].status === 201 ? 1 : 0;
-  expect(await get(a.page, '/social/summary')).toEqual({ status: 200, body: { incoming: 0, outgoing: 0, friends: 1, unread, waiting: 0 } });
+  expect(await get(a.page, '/social/summary')).toEqual({ status: 200, body: { incoming: 0, outgoing: 0, friends: 1, unread, waiting: 0, sanctions: 0 } });
   expect((await get(a.page, '/friends')).body.friends.map(({ person }) => person.public_id)).toEqual([b.id]);
   expect((await get(b.page, '/friends')).body.friends.map(({ person }) => person.public_id)).toEqual([a.id]);
   expect(await get(a.page, '/battles?game=970')).toEqual({ status: 404, body: { error: 'not_found' } });

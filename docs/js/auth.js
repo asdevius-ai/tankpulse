@@ -1,8 +1,8 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my3jzmls';
-import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my3jzmls';
+import { CONFIG } from './config.js?v=my3rasp4';
+import { avatar, esc, icon, play, pop, toast } from './ui.js?v=my3rasp4';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
@@ -11,6 +11,10 @@ let signedIn = false;
 // The bell counts new notifications, «Друзі» the requests seen but not answered: one request, one number.
 let unread = 0;
 let waiting = 0;
+// Phase 11: new sanctions add to the bell. `cases` is what waits for the decision of somebody with a role,
+// null without one: the server names it only for a role, and the shield of the header exists with it.
+let sanctions = 0;
+let cases = null;
 let socialRequest;
 let socialReadings = 0;
 const accountChanges = new BroadcastChannel('tankpulse-account-change');
@@ -81,7 +85,8 @@ export async function call(path, { method = 'GET', body, withCsrf = false, signa
   if (!res.ok) {
     const error = new Error(data.error || (res.status === 401 ? 'login_required' : 'unavailable'));
     if (error.message === 'not_pending') error.relation = data.relation;
-    if (error.message === 'reports_off') error.until = data.until;
+    // Until when: a sanction holds reports, the name, the description or new requests.
+    if (['reports_off', 'name_locked', 'bio_locked', 'social_restricted'].includes(error.message)) error.until = data.until;
     throw error;
   }
   return data;
@@ -129,6 +134,8 @@ const counted = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0
 function forgetCounts() {
   unread = 0;
   waiting = 0;
+  sanctions = 0;
+  cases = null;
   socialRequest = null;
   socialReadings++;
 }
@@ -143,13 +150,31 @@ function changed(element, value) {
 function paintBell() {
   const bell = document.getElementById('bell');
   if (!bell) return;
-  bell.setAttribute('aria-label', unread ? `Сповіщення, нових: ${unread}` : 'Сповіщення');
+  const fresh = unread + sanctions;
+  bell.setAttribute('aria-label', fresh ? `Сповіщення, нових: ${fresh}` : 'Сповіщення');
   if (/^#\/me\/notifications(\/|$)/.test(location.hash)) bell.setAttribute('aria-current', 'page');
   else bell.removeAttribute('aria-current');
   const number = bell.querySelector('b');
-  number.hidden = !unread;
-  number.textContent = unread > 99 ? '99+' : String(unread);
-  changed(number, unread);
+  number.hidden = !fresh;
+  number.textContent = fresh > 99 ? '99+' : String(fresh);
+  changed(number, fresh);
+}
+
+function paintShield() {
+  let shield = document.getElementById('staff-link');
+  const bell = document.getElementById('bell');
+  if (cases === null || !bell) return shield?.remove();
+  if (!shield) {
+    bell.insertAdjacentHTML('beforebegin', `<a class="auth-link top-bell" id="staff-link" href="#/me/moderation">${icon('shield')}<b hidden></b></a>`);
+    shield = bell.previousElementSibling;
+  }
+  shield.setAttribute('aria-label', cases ? `Модерація, чекають рішення: ${cases}` : 'Модерація');
+  if (/^#\/me\/moderation(\/|$)/.test(location.hash)) shield.setAttribute('aria-current', 'page');
+  else shield.removeAttribute('aria-current');
+  const number = shield.querySelector('b');
+  number.hidden = !cases;
+  number.textContent = cases > 99 ? '99+' : String(cases);
+  changed(number, cases);
 }
 
 export function paintSocialIndicators(root = document) {
@@ -161,12 +186,15 @@ export function paintSocialIndicators(root = document) {
     changed(indicator, waiting);
   }
   paintBell();
+  paintShield();
 }
 
 function takeCounts(value) {
   unread = counted(value.unread);
   // A server of before Phase 08 has one number only.
   waiting = counted(value.waiting ?? value.incoming);
+  sanctions = counted(value.sanctions);
+  cases = 'cases' in value ? counted(value.cases) : null;
   paintSocialIndicators();
 }
 
@@ -205,7 +233,8 @@ export async function markNotificationsRead(items) {
   if (asked !== csrf) return;
   // Another reading has begun meanwhile or is under way: which answer is newer is not known.
   if (socialRequest || readings !== socialReadings) void refreshSocialSummary({ afterMutation: true });
-  else takeCounts(answer);
+  // The answer of a reading has the counters of friends only: those of moderation stay.
+  else takeCounts({ ...answer, sanctions, ...(cases !== null && { cases }) });
 }
 
 export const canAddEmail = () => Boolean(config?.email_signup);
@@ -334,6 +363,7 @@ export function adoptSession(token) {
   if (other || !signedIn) {
     forgetCounts();
     document.getElementById('bell')?.remove();
+    document.getElementById('staff-link')?.remove();
   }
   if (link) {
     if (signedIn && !document.getElementById('bell')) {
@@ -667,6 +697,16 @@ function reauthDialog(app, me, action, resume) {
   })));
 }
 
+// The panel of moderation opens only after a sign-in through the Google written in the role. The same way
+// back as for the other confirmations: to the address that asked.
+export async function confirmByGoogle(identity, user) {
+  const { url } = await call('/api/auth/reauth/google/start', { method: 'POST', withCsrf: true, body: { identity_id: identity } });
+  try {
+    sessionStorage.setItem(REAUTH_CONTEXT, JSON.stringify({ at: Date.now(), user, route: location.hash, action: '' }));
+  } catch { /* a blocked storage: the result page leads to the profile */ }
+  location.assign(url);
+}
+
 let returnedAction;
 export async function viewAccount(app, section, freshToken = null) {
   let me;
@@ -864,8 +904,9 @@ export async function viewAuthRoute(app, section, arg) {
     if (signedIn && pending) {
       let context;
       try { context = JSON.parse(pending); } catch { /* Discard an invalid continuation. */ }
-      if (context && Date.now() - context.at < 600_000 && /^#\/me\/(games|security)(\/\d+)?$/.test(context.route)) {
-        if (arg === 'reauthenticated') returnedAction = context;
+      if (context && Date.now() - context.at < 600_000 && /^#\/me\/((games|security)(\/\d+)?|moderation(\/case\/[0-9a-f]{10})?)$/.test(context.route)) {
+        // The panel of moderation has no action to repeat: the person presses again after looking.
+        if (arg === 'reauthenticated' && !context.route.startsWith('#/me/moderation')) returnedAction = context;
         else toast(esc(message(arg)));
         location.replace(context.route);
         return;

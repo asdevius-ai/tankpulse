@@ -1,12 +1,13 @@
 // Notifications (Phase 08.2): the screen behind the bell at #/me/notifications and the card of
 // «Налаштування». The rows, their buttons and their motion are those of friends.js.
-import { UNCONFIRMED, UNSENT, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my3jzmls';
+import { UNCONFIRMED, UNSENT, authConfig, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my3rasp4';
 import {
   actOn, actsHtml, announce, apiFor, askInPlace, cardName, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick, sectionKeys,
   settleGone,
-} from './friends.js?v=my3jzmls';
-import { openReport } from './report.js?v=my3jzmls';
-import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my3jzmls';
+} from './friends.js?v=my3rasp4';
+import { moderationCard } from './moderation-mine.js?v=my3rasp4';
+import { openReport } from './report.js?v=my3rasp4';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my3rasp4';
 
 const TEXT = {
   friend_request: 'Хоче додати вас у друзі',
@@ -28,6 +29,9 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
   const alert = shell.querySelector('[data-friends-alert]');
   const live = () => !signal.aborted && shell.isConnected;
   const api = apiFor(signal, live);
+  const sanctions = authConfig()?.moderation ? moderationCard(shell.firstElementChild, {
+    api, live, onSocialChange, say: (text) => announce(feedback, text), alert: (text) => { alert.innerHTML = text ? failure(text) : ''; },
+  }) : null;
   const fresh = new Set(); // shown as new during this visit: the label stays until the person leaves
   let items = [];
   let drawn = null; // keys of the rows on screen, null while there is a skeleton or an error instead
@@ -149,7 +153,7 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
 
   shell.addEventListener('click', (event) => {
     const button = event.target.closest('button');
-    if (!button || busy) return;
+    if (!button || busy || button.closest('.mod-mine')) return;
     if (button.dataset.friendsRetry) return void load({ focusIndex: 0 });
     const row = button.closest('[data-friends-row]');
     if (!row) return;
@@ -162,6 +166,7 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
   const refresh = () => {
     if (!live() || busy) return;
     void onSocialChange();
+    void sanctions?.load({ quiet: true });
     // An open menu or question keeps the list as it is; what it shows is seen now.
     if (interacting()) return mark();
     return load({ quiet: true });
@@ -171,6 +176,7 @@ export function viewNotifications(root, { signal, onSocialChange, renderAvatar, 
     if (root.refreshFriends === refresh) delete root.refreshFriends;
   }, { once: true });
   reveal(root);
+  void sanctions?.load();
   void load();
 }
 

@@ -2,12 +2,12 @@
 // GET /api/me/ratings/global, joining and leaving. Places and order come from the server. The rows lead
 // nowhere and carry nothing that tells who a person is to the viewer. The answer lives in this closure
 // only; another period or order drops it, so nobody who has left comes back from an earlier one.
-import { laterNotice } from './auth.js?v=my3jzmls';
-import { apiFor, errorMessage, failure, loading } from './friends.js?v=my3jzmls';
-import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my3jzmls';
-import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my3jzmls';
-import { openReport, reportsOn } from './report.js?v=my3jzmls';
-import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my3jzmls';
+import { laterNotice } from './auth.js?v=my3rasp4';
+import { apiFor, errorMessage, failure, loading } from './friends.js?v=my3rasp4';
+import { missing, reader, rowKeys, sortsOf, standsApart } from './ranking.js?v=my3rasp4';
+import { basis, freshHtml, headHtml, loadFailure, markPeriod, noteHtml, personHtml, put, putRows, rowHtml, tableHtml } from './ratings.js?v=my3rasp4';
+import { openReport, reportsOn } from './report.js?v=my3rasp4';
+import { appear, emptyHtml, esc, fmt0, icon, play } from './ui.js?v=my3rasp4';
 
 const settings = (text) => `<a href="#/me/settings">${text}</a>`;
 const LEAVING = `Вийти можна будь-коли, це діє одразу. Статистика для друзів лишиться відкритою, закрити її можна в ${settings('налаштуваннях')}.`;

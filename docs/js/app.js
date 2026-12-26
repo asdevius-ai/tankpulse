@@ -1,16 +1,16 @@
-import { CONFIG } from './config.js?v=my3jzmls';
-import { rollingWn8, summarize } from './wn8.js?v=my3jzmls';
+import { CONFIG } from './config.js?v=my3rasp4';
+import { rollingWn8, summarize } from './wn8.js?v=my3rasp4';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my3jzmls';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3jzmls';
-import { viewBattle } from './battle.js?v=my3jzmls';
-import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3jzmls';
-import { viewProfile } from './profile.js?v=my3jzmls';
-import { viewInvite } from './invite.js?v=my3jzmls';
-import { viewUnsubscribe } from './unsubscribe.js?v=my3jzmls';
-import { viewRules } from './rules-page.js?v=my3jzmls';
+} from './ui.js?v=my3rasp4';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3rasp4';
+import { viewBattle } from './battle.js?v=my3rasp4';
+import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3rasp4';
+import { viewProfile } from './profile.js?v=my3rasp4';
+import { viewInvite } from './invite.js?v=my3rasp4';
+import { viewUnsubscribe } from './unsubscribe.js?v=my3rasp4';
+import { viewRules } from './rules-page.js?v=my3rasp4';
 
 const app = document.getElementById('app');
 const state = {
@@ -871,7 +871,7 @@ function resumeProfile(root) {
 
 window.addEventListener('focus', () => {
   if (document.hidden) return;
-  const root = app.querySelector('.me-view:is([data-section="friends"], [data-section="ratings"], [data-section="settings"], [data-section="notifications"])');
+  const root = app.querySelector('.me-view:is([data-section="friends"], [data-section="ratings"], [data-section="settings"], [data-section="notifications"], [data-section="moderation"])');
   if (root?.revalidate) void resumeProfile(root);
   else if (app.querySelector('.me-view')) void syncSession();
   else void refreshSocialSummary();
