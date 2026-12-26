@@ -1,6 +1,6 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my3u5p0i';
-import { openReport, reportsOn } from './report.js?v=my3u5p0i';
-import { appear, ease, esc, flashCopied, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3u5p0i';
+import { INVITE_CODE, call, send } from './auth.js?v=my3uqjon';
+import { openReport, reportsOn } from './report.js?v=my3uqjon';
+import { appear, ease, esc, flashCopied, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3uqjon';
 
 const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {

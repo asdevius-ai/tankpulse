@@ -1,7 +1,7 @@
 // Words about a sanction and its appeal, the same for the person («Від модерації» and #/suspended) and for
 // the team. `s` is a sanction of project-docs/MODERATION_API.md.
-import { RULES } from './rules.js?v=my3u5p0i';
-import { esc, fmtDate, fmtTime } from './ui.js?v=my3u5p0i';
+import { RULES } from './rules.js?v=my3uqjon';
+import { esc, fmtDate, fmtTime } from './ui.js?v=my3uqjon';
 
 export const APPEAL_MAX = 1000;
 const STEPS = ['Уперше', 'Удруге', 'Утретє'];

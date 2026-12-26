@@ -235,6 +235,7 @@ test('two suspended people in one browser: nothing of one is sent in the name of
   await expect(said(page)).toContainText('Тут тепер інше блокування');
   await expect(form(page)).toHaveAttribute('data-appeal-form', codeOf(other));
   await expect(words(page)).toHaveValue('');
+  await expect(page.getByRole('heading', { name: 'Профіль заблоковано' })).toBeFocused();
   expect(appeals()).toBe(0);
   // «Вийти» of a page that shows somebody else's sanction does not end this pass without a look.
   await signIn(second, first);

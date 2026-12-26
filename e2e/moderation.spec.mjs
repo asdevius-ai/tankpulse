@@ -478,6 +478,17 @@ test('the administrator dismisses with a mark, sees the decided case and takes t
   await expect(question).toHaveCount(0);
   await expect(clear).toBeFocused();
   expect(count(app, 'SELECT count(*) n FROM reports WHERE false_at IS NOT NULL')).toBe(1);
+  // The server has done it but the case cannot be read again: a new try asks nothing.
+  const staffCase = '**/api/staff/cases/**';
+  await page.route(staffCase, (route) => route.fulfill(route.request().method() === 'GET'
+    ? { status: 500, json: { error: 'internal' } } : { json: { ok: true } }));
+  await clear.click();
+  await question.getByRole('button', { name: 'Підтвердити' }).click();
+  await expect(panel(page)).toContainText('Не вдалося завантажити справу');
+  await page.unroute(staffCase);
+  await page.getByRole('button', { name: 'Спробувати ще раз' }).click();
+  await expect(clear).toBeVisible();
+  await expect(question).toHaveCount(0);
   await clear.click();
   await question.getByRole('button', { name: 'Підтвердити' }).click();
   await expect(feedback(page)).toHaveText('Позначку знято');

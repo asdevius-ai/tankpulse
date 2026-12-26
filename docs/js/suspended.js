@@ -1,9 +1,9 @@
 // The page of a suspended person at #/suspended (Phase 11.4, project-docs/MODERATION_API.md). Sign-in has
 // given a pass instead of a session: half an hour, and it opens only what is shown here. Nothing of the
 // profile is asked for, and no name is in the address, the title or a storage.
-import { authPage, call, forgetSignedIn } from './auth.js?v=my3u5p0i';
-import { appealFormHtml, appealHtml, appealOver, appealProblem, countAppeal, day, ruleLink, stepWord, untilWords } from './moderation-terms.js?v=my3u5p0i';
-import { esc, icon } from './ui.js?v=my3u5p0i';
+import { authPage, call, forgetSignedIn } from './auth.js?v=my3uqjon';
+import { appealFormHtml, appealHtml, appealOver, appealProblem, countAppeal, day, ruleLink, stepWord, untilWords } from './moderation-terms.js?v=my3uqjon';
+import { esc, icon } from './ui.js?v=my3uqjon';
 
 // The words of an appeal that could not be sent, for the same sanction after another sign-in.
 let kept = { code: '', text: '' };
@@ -61,6 +61,9 @@ export async function viewSuspended(app) {
     if (!answer.ended && answer.sanction.code === shown) return false;
     kept = { code: '', text: '' };
     show(answer);
+    const title = root.querySelector('h1, h2');
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true }); // the button that was pressed is gone
     say(answer.ended ? 'Нічого не надіслано' : 'Тут тепер інше блокування, тому нічого не надіслано');
     return true;
   }

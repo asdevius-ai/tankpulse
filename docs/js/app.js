@@ -1,17 +1,17 @@
-import { CONFIG } from './config.js?v=my3u5p0i';
-import { rollingWn8, summarize } from './wn8.js?v=my3u5p0i';
+import { CONFIG } from './config.js?v=my3uqjon';
+import { rollingWn8, summarize } from './wn8.js?v=my3uqjon';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my3u5p0i';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3u5p0i';
-import { viewBattle } from './battle.js?v=my3u5p0i';
-import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3u5p0i';
-import { viewProfile } from './profile.js?v=my3u5p0i';
-import { viewInvite } from './invite.js?v=my3u5p0i';
-import { viewUnsubscribe } from './unsubscribe.js?v=my3u5p0i';
-import { viewRules } from './rules-page.js?v=my3u5p0i';
-import { viewSuspended } from './suspended.js?v=my3u5p0i';
+} from './ui.js?v=my3uqjon';
+import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3uqjon';
+import { viewBattle } from './battle.js?v=my3uqjon';
+import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3uqjon';
+import { viewProfile } from './profile.js?v=my3uqjon';
+import { viewInvite } from './invite.js?v=my3uqjon';
+import { viewUnsubscribe } from './unsubscribe.js?v=my3uqjon';
+import { viewRules } from './rules-page.js?v=my3uqjon';
+import { viewSuspended } from './suspended.js?v=my3uqjon';
 
 const app = document.getElementById('app');
 const state = {

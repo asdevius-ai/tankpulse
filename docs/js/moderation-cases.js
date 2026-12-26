@@ -1,10 +1,10 @@
 // «Скарги» of the panel of moderation (Phase 11.3): the queue, a case and its decision. What may be done
 // comes from rules.js only; the server checks it again. No answer here ever names a reporter.
-import { MODERATOR_SUSPENSION } from './rules.js?v=my3u5p0i';
-import { STATE, askHtml, decisionForm, effects, initials, note, personName, readDraft, sanctionText, saveDraft, until } from './moderation-decision.js?v=my3u5p0i';
-import { ruleName, stepWord } from './moderation-terms.js?v=my3u5p0i';
-import { failure, loading, moveRows } from './friends.js?v=my3u5p0i';
-import { appear, emptyHtml, esc, fmtDate, fmtTime, icon, play } from './ui.js?v=my3u5p0i';
+import { MODERATOR_SUSPENSION } from './rules.js?v=my3uqjon';
+import { STATE, askHtml, decisionForm, effects, initials, note, personName, readDraft, sanctionText, saveDraft, until } from './moderation-decision.js?v=my3uqjon';
+import { ruleName, stepWord } from './moderation-terms.js?v=my3uqjon';
+import { failure, loading, moveRows } from './friends.js?v=my3uqjon';
+import { appear, emptyHtml, esc, fmtDate, fmtTime, icon, play } from './ui.js?v=my3uqjon';
 
 export const casesSection = {
   key: 'cases', title: 'Скарги', admin: false, paths: ['', 'cases', 'case'], bare: ['case'],
@@ -343,7 +343,10 @@ function openCase(view, ctx) {
       if (error.message === 'staff_confirm') gate();
       else if (error.message === 'not_found') missing();
       else {
+        // The action behind an open question may have been done: it is not asked again.
         data = null;
+        confirming = '';
+        clearing = 0;
         view.innerHTML = only(failure('Не вдалося завантажити справу', 'case'));
         play(view.firstElementChild, appear);
       }
