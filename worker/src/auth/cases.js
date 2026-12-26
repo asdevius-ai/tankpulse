@@ -252,11 +252,12 @@ export async function caseDecision(req, env, s, _url, [code], role) {
     const follows = measures.some((m) => m.kind === 'suspension');
     const interim = `case_id = ?3 AND kind = 'suspension'`;
     statements.push(
-      env.DB.prepare(`UPDATE appeals SET decided_at = ?1, decided_by = ?2, outcome = ?4
+      // Never a time before the row's own, should the clock of this isolate be behind.
+      env.DB.prepare(`UPDATE appeals SET decided_at = max(?1, created_at), decided_by = ?2, outcome = ?4
         WHERE decided_at IS NULL AND sanction_id IN (SELECT id FROM sanctions WHERE ${interim})`)
         .bind(time, s.userId, c.id, follows ? 'kept' : 'lifted'),
       // One whose term is over can only be lifted, so that it no longer counts.
-      env.DB.prepare(`UPDATE sanctions SET closed_at = coalesce(closed_at, ?1), closed_by = ?2, outcome = ?4
+      env.DB.prepare(`UPDATE sanctions SET closed_at = coalesce(closed_at, max(?1, created_at)), closed_by = ?2, outcome = ?4
         WHERE ${interim} AND ${follows ? 'closed_at IS NULL' : `(closed_at IS NULL OR outcome = 'expired')`}`)
         .bind(time, s.userId, c.id, follows ? 'replaced' : 'lifted'),
     );

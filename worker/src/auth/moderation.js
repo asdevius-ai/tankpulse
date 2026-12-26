@@ -7,7 +7,7 @@ import { boardRows, isBoard } from './compare.js';
 import { counter, limit } from './guard.js';
 import { readsLeft } from './quota.js';
 import { body } from './request.js';
-import { CODE, DAY, MONTH, SHAPE, YEAR, refusal, refusedBy, shape } from './sanctions.js';
+import { CODE, DAY, DECIDED_AGAIN, MONTH, SHAPE, YEAR, refusal, refusedBy, shape } from './sanctions.js';
 import { PUBLIC_ID } from './social.js';
 
 const REPORT_TEXT = 500;
@@ -165,7 +165,8 @@ async function report(req, env, s) {
 async function mine(req, env, s) {
   const time = now();
   const [sanctions] = await env.DB.batch([env.DB.prepare(`SELECT ${SHAPE(2)}, s.seen_at, s.by_role,
-      a.created_at AS asked, a.outcome AS answer, a.decided_at AS answered
+      a.created_at AS asked, a.outcome AS answer, a.decided_at AS answered,
+      ${DECIDED_AGAIN('s')} AS again
     FROM sanctions s LEFT JOIN appeals a ON a.sanction_id = s.id
     WHERE s.user_id = ?1 AND s.outcome IS NOT 'replaced' ORDER BY s.id DESC LIMIT 50`).bind(s.userId, time)]);
   return reply(200, {
@@ -174,7 +175,7 @@ async function mine(req, env, s) {
       seen: r.seen_at !== null,
       final: r.by_role === 'admin',
       // The same words as the trigger appeal_insert: while it holds, or 30 days after it was given.
-      can_appeal: r.by_role === 'moderator' && r.asked === null && r.state !== 'lifted'
+      can_appeal: r.by_role === 'moderator' && !r.again && r.asked === null && r.state !== 'lifted'
         && (r.state === 'active' || r.created_at > time - MONTH),
       appeal: r.asked === null ? null : { created_at: r.asked, answer: r.answer, answered_at: r.answered },
     })),
@@ -201,10 +202,10 @@ async function appeal(req, env, s, _url, code) {
   if (!text) fail('bad_request');
   if (!CODE.test(code)) fail('not_found', 404);
   await limit(env, req, [['appeal:user', s.userId]]);
-  const own = await env.DB.prepare('SELECT by_role FROM sanctions WHERE code = ? AND user_id = ?')
-    .bind(code, s.userId).first();
+  const own = await env.DB.prepare(`SELECT by_role, ${DECIDED_AGAIN('sanctions')} AS again FROM sanctions
+    WHERE code = ? AND user_id = ?`).bind(code, s.userId).first();
   if (!own) fail('not_found', 404);
-  if (own.by_role === 'admin') fail('decision_final', 409);
+  if (own.by_role === 'admin' || own.again) fail('decision_final', 409);
   // The trigger appeal_insert refuses a second one and a late one.
   await env.DB.prepare(`INSERT INTO appeals(sanction_id, text, created_at)
     SELECT id, ?3, ?4 FROM sanctions WHERE code = ?1 AND user_id = ?2 AND by_role = 'moderator'`)

@@ -11,7 +11,7 @@ ALTER TABLE sessions ADD COLUMN staff_at INTEGER;
 -- One row per term of office. An administrator is granted from the D1 console only: granted_by is empty.
 -- identity_id is the only Google identity that opens the panel: one linked later, with a stolen password, does not.
 CREATE TABLE staff (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
   role TEXT NOT NULL CHECK (role IN ('moderator','admin')),
   identity_id TEXT NOT NULL,
@@ -27,7 +27,7 @@ CREATE UNIQUE INDEX staff_live ON staff(user_id) WHERE revoked_at IS NULL;
 -- --- cases and reports -------------------------------------------------------------------------
 -- One open case per person. `version` grows with every report, so nobody decides on a stale page.
 CREATE TABLE moderation_cases (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
   -- What staff see. The row number would show how many cases are hidden from them.
   code TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(5)))) CHECK (length(code) = 10),
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -88,7 +88,7 @@ CREATE INDEX staff_ties_time ON staff_ties(ended_at);
 -- Active: closed_at IS NULL and the term is not over. A warning, and a name or a description that is only
 -- taken away, are closed at once ('done'). ends_at NULL while open means without a term.
 CREATE TABLE sanctions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
   -- What leaves the server: the row number would tell how many sanctions there are.
   code TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(5)))) CHECK (length(code) = 10),
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -141,8 +141,9 @@ CREATE INDEX suspended_visits_expiry ON suspended_visits(expires_at);
 -- --- the log -----------------------------------------------------------------------------------
 -- Ids only: no names, no texts, no reporter. Rows cannot be changed, and are deleted only after two years.
 -- AUTOINCREMENT: a number missing between two rows shows that something was taken out.
+-- The ids of all four tables are positive: a trigger sees -1 for "not given", so a stored -1 would block every insert.
 CREATE TABLE moderation_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
   at INTEGER NOT NULL DEFAULT (unixepoch()),
   actor_id TEXT,
   subject_id TEXT,
@@ -174,6 +175,7 @@ CREATE TRIGGER staff_insert BEFORE INSERT ON staff BEGIN
     OR NEW.id > 1 + (SELECT coalesce(max(id), 0) FROM staff)
     OR NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND status = 'active')
     OR EXISTS (SELECT 1 FROM sanctions WHERE user_id = NEW.user_id AND closed_at IS NULL);
+  SELECT RAISE(ABORT, 'staff_inactive') WHERE abs(NEW.granted_at - unixepoch()) > 60;
   -- Exactly one Google identity: with two nobody can say which of them is the person's own.
   SELECT RAISE(ABORT, 'staff_identity') WHERE (SELECT count(*) FROM auth_identities
       WHERE user_id = NEW.user_id AND provider = 'google' AND disabled_at IS NULL) <> 1
@@ -190,6 +192,7 @@ CREATE TRIGGER staff_update BEFORE UPDATE ON staff BEGIN
     OR (NEW.id, NEW.user_id, NEW.role, NEW.identity_id, NEW.granted_at)
       IS NOT (OLD.id, OLD.user_id, OLD.role, OLD.identity_id, OLD.granted_at)
     OR NEW.granted_by IS NOT OLD.granted_by;
+  SELECT RAISE(ABORT, 'staff_fixed') WHERE abs(NEW.revoked_at - unixepoch()) > 60;
   SELECT RAISE(ABORT, 'staff_forbidden') WHERE NEW.revoked_by IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM staff WHERE user_id = NEW.revoked_by AND role = 'admin' AND revoked_at IS NULL);
   SELECT RAISE(ABORT, 'last_admin') WHERE OLD.role = 'admin' AND NOT EXISTS (
@@ -229,13 +232,14 @@ END;
 CREATE TRIGGER case_insert BEFORE INSERT ON moderation_cases BEGIN
   SELECT RAISE(ABORT, 'case_exists') WHERE EXISTS (SELECT 1 FROM moderation_cases
     WHERE id = NEW.id OR code = NEW.code OR (user_id = NEW.user_id AND decided_at IS NULL));
-  SELECT RAISE(ABORT, 'case_level') WHERE (NEW.level = 'admin')
+  -- IS, not =: OR REPLACE turns a NULL level into the default only after this trigger.
+  SELECT RAISE(ABORT, 'case_level') WHERE (NEW.level IS 'admin')
     <> EXISTS (SELECT 1 FROM staff WHERE user_id = NEW.user_id AND revoked_at IS NULL);
   SELECT RAISE(ABORT, 'case_fixed') WHERE abs(NEW.opened_at - unixepoch()) > 60 OR NEW.version <> 1
     OR NEW.escalated_at IS NOT NULL OR NEW.decided_at IS NOT NULL OR NEW.note IS NOT NULL
     OR NEW.id > 1 + (SELECT coalesce(max(id), 0) FROM moderation_cases);
 END;
--- A decided case never changes again, only its note goes with the other texts.
+-- A decided case never changes again, only its note goes with the other texts, and not before.
 CREATE TRIGGER case_update BEFORE UPDATE ON moderation_cases
 WHEN OLD.decided_at IS NULL OR NEW.note IS NOT NULL OR (NEW.id, NEW.code, NEW.user_id, NEW.level, NEW.version, NEW.opened_at,
     NEW.escalated_at, NEW.escalated_by, NEW.decided_at, NEW.decided_by, NEW.outcome)
@@ -245,7 +249,9 @@ WHEN OLD.decided_at IS NULL OR NEW.note IS NOT NULL OR (NEW.id, NEW.code, NEW.us
     OR (NEW.id, NEW.code, NEW.user_id, NEW.opened_at) IS NOT (OLD.id, OLD.code, OLD.user_id, OLD.opened_at)
     OR (NEW.level <> OLD.level AND NEW.escalated_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM staff WHERE user_id = OLD.user_id AND revoked_at IS NULL))
-    OR NEW.version <> OLD.version + 1 OR (OLD.level = 'admin' AND NEW.level <> 'admin')
+    OR NEW.version IS NOT OLD.version + 1 OR (OLD.level = 'admin' AND NEW.level IS NOT 'admin')
+    -- A note goes only after the decision.
+    OR (OLD.note IS NOT NULL AND NEW.note IS NULL)
     OR (OLD.escalated_at IS NOT NULL AND (NEW.escalated_at, NEW.escalated_by) IS NOT (OLD.escalated_at, OLD.escalated_by));
 END;
 -- Who may decide a case or pass it on: a live role, never about oneself; a moderator neither in a case of the
@@ -264,6 +270,9 @@ WHEN OLD.decided_at IS NULL AND (NEW.decided_at IS NOT NULL OR (OLD.escalated_at
         AND ended_at > unixepoch() - 7776000)
       OR EXISTS (SELECT 1 FROM friendships WHERE user_lo = min(coalesce(NEW.decided_by, NEW.escalated_by), OLD.user_id)
         AND user_hi = max(coalesce(NEW.decided_by, NEW.escalated_by), OLD.user_id) AND status IN ('pending','accepted')));
+  -- A moderator acts only on what somebody has reported.
+  SELECT RAISE(ABORT, 'staff_forbidden') WHERE NOT EXISTS (SELECT 1 FROM reports WHERE case_id = OLD.id)
+    AND EXISTS (SELECT 1 FROM staff WHERE user_id = coalesce(NEW.decided_by, NEW.escalated_by) AND revoked_at IS NULL AND role = 'moderator');
   SELECT RAISE(ABORT, 'case_fixed') WHERE abs(coalesce(NEW.decided_at, NEW.escalated_at) - unixepoch()) > 60;
   SELECT RAISE(ABORT, 'staff_daily_limit') WHERE (SELECT count(*) FROM moderation_cases
       WHERE decided_at > unixepoch() - 86400 AND decided_by = coalesce(NEW.decided_by, NEW.escalated_by))
@@ -291,6 +300,10 @@ WHEN EXISTS (SELECT 1 FROM staff WHERE user_id = OLD.blocker_id AND revoked_at I
   AND 2 = (SELECT count(*) FROM users WHERE id IN (OLD.blocker_id, OLD.blocked_id)) BEGIN
   INSERT OR REPLACE INTO staff_ties(staff_id, user_id, ended_at) VALUES (OLD.blocker_id, OLD.blocked_id, unixepoch());
 END;
+-- A tie is remembered for 90 days, unless one of the two is deleted.
+CREATE TRIGGER tie_delete BEFORE DELETE ON staff_ties
+WHEN OLD.ended_at > unixepoch() - 7776000 AND 2 = (SELECT count(*) FROM users WHERE id IN (OLD.staff_id, OLD.user_id))
+BEGIN SELECT RAISE(ABORT, 'tie_fixed'); END;
 CREATE TRIGGER case_logged AFTER UPDATE ON moderation_cases
 WHEN OLD.decided_at IS NULL AND (NEW.decided_at IS NOT NULL OR (OLD.escalated_at IS NULL AND NEW.escalated_at IS NOT NULL)) BEGIN
   INSERT INTO moderation_log(actor_id, subject_id, action, ref, detail)
@@ -314,13 +327,16 @@ END;
 CREATE TRIGGER report_added AFTER INSERT ON reports BEGIN
   UPDATE moderation_cases SET version = version + 1 WHERE id = NEW.case_id;
 END;
--- Only the texts may go, and only to NULL. Only the batch that dismisses the case may call a report false, and
+-- Only the texts may go, and only to NULL, after the decision or after a year without one. Only the batch that dismisses the case may call a report false, and
 -- only an administrator may take that back.
 CREATE TRIGGER report_update BEFORE UPDATE ON reports
 WHEN (NEW.case_id, NEW.reporter_id, NEW.n, NEW.rule, NEW.relation, NEW.created_at)
     IS NOT (OLD.case_id, OLD.reporter_id, OLD.n, OLD.rule, OLD.relation, OLD.created_at)
   OR (NEW.text IS NOT NULL AND NEW.text IS NOT OLD.text) OR (NEW.name_seen IS NOT NULL AND NEW.name_seen IS NOT OLD.name_seen)
   OR (NEW.bio_seen IS NOT NULL AND NEW.bio_seen IS NOT OLD.bio_seen)
+  OR (((NEW.text IS NULL AND OLD.text IS NOT NULL) OR (NEW.name_seen IS NULL AND OLD.name_seen IS NOT NULL)
+      OR (NEW.bio_seen IS NULL AND OLD.bio_seen IS NOT NULL))
+    AND OLD.created_at > unixepoch() - 31536000 AND EXISTS (SELECT 1 FROM moderation_cases WHERE id = OLD.case_id AND decided_at IS NULL))
   OR ((NEW.false_at, NEW.false_by) IS NOT (OLD.false_at, OLD.false_by) AND NOT CASE WHEN NEW.false_at IS NULL
     THEN EXISTS (SELECT 1 FROM staff WHERE user_id = NEW.false_by AND role = 'admin' AND revoked_at IS NULL)
     ELSE OLD.false_at IS NULL AND abs(NEW.false_at - unixepoch()) <= 60 AND EXISTS (SELECT 1 FROM moderation_cases
@@ -360,7 +376,14 @@ CREATE TRIGGER sanction_insert BEFORE INSERT ON sanctions BEGIN
     OR (NEW.by_role = 'moderator' AND NOT EXISTS (SELECT 1 FROM moderation_cases c WHERE c.id = NEW.case_id
       AND ((c.decided_by = NEW.created_by AND c.outcome = 'actioned' AND c.decided_at = NEW.created_at)
         OR (NEW.kind = 'suspension' AND c.decided_at IS NULL
-          AND c.escalated_by = NEW.created_by AND c.escalated_at = NEW.created_at))));
+          AND c.escalated_by = NEW.created_by AND c.escalated_at = NEW.created_at))))
+    -- An administrator beside a case: once it is decided, or with the suspension of passing it on.
+    OR (NEW.by_role = 'admin' AND NEW.case_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM moderation_cases c WHERE c.id = NEW.case_id
+      AND (c.decided_at IS NOT NULL
+        OR (NEW.kind = 'suspension' AND c.escalated_by = NEW.created_by AND c.escalated_at = NEW.created_at))));
+  -- One row of a kind and one rule for what a moderator does about a case, also after a row was lifted.
+  SELECT RAISE(ABORT, 'sanction_exists') WHERE NEW.by_role = 'moderator' AND EXISTS (SELECT 1 FROM sanctions
+    WHERE user_id = NEW.user_id AND offence = NEW.offence AND by_role = 'moderator' AND (kind = NEW.kind OR rule <> NEW.rule));
   -- Offences and not rows: one decision may take a name away and warn. What was lifted or replaced does not count,
   -- and neither does a mere warning for requests, which rule 3 puts before the first time.
   SELECT RAISE(ABORT, 'sanction_step') WHERE NEW.step <> 1 + (SELECT count(DISTINCT offence) FROM sanctions
@@ -377,9 +400,12 @@ CREATE TRIGGER sanction_insert BEFORE INSERT ON sanctions BEGIN
       ELSE EXISTS (SELECT 1 FROM moderation_cases WHERE id = NEW.case_id AND decided_at IS NULL) END
     WHEN 'social' THEN CASE NEW.rule WHEN 1 THEN 0 WHEN 2 THEN 0
       WHEN 3 THEN coalesce(NEW.ends_at <= NEW.created_at + iif(NEW.step = 1, 604800, 2592000), 0)
-        -- Three different people within 30 days, or somebody again after a warning.
+        -- Three different people within 30 days, or somebody again after a warning or a restriction: a report
+        -- made after it, in any case of the person, and not marked false.
         AND (EXISTS (SELECT 1 FROM sanctions WHERE user_id = NEW.user_id AND rule = 3 AND offence <> NEW.offence
-            AND created_at > NEW.created_at - 31536000 AND coalesce(outcome NOT IN ('lifted','replaced'), 1))
+            AND created_at > NEW.created_at - 31536000 AND coalesce(outcome NOT IN ('lifted','replaced'), 1)
+            AND EXISTS (SELECT 1 FROM moderation_cases x JOIN reports f ON f.case_id = x.id WHERE x.user_id = sanctions.user_id
+              AND f.rule = 3 AND f.false_at IS NULL AND f.created_at > sanctions.created_at))
           OR 3 <= (SELECT count(DISTINCT r.reporter_id) FROM moderation_cases c JOIN reports r ON r.case_id = c.id
             WHERE c.user_id = NEW.user_id AND r.rule = 3 AND r.false_at IS NULL AND r.created_at > NEW.created_at - 2592000))
       ELSE coalesce(NEW.ends_at <= NEW.created_at + 2592000, 0) END
@@ -411,11 +437,14 @@ CREATE TRIGGER sanction_update BEFORE UPDATE ON sanctions BEGIN
   SELECT RAISE(ABORT, 'staff_forbidden') WHERE NEW.closed_by IS NOT NULL AND OLD.closed_by IS NULL
     AND (NEW.closed_by = OLD.user_id OR NOT EXISTS (SELECT 1 FROM staff
       WHERE user_id = NEW.closed_by AND role = 'admin' AND revoked_at IS NULL));
+  SELECT RAISE(ABORT, 'sanction_fixed') WHERE NEW.outcome = 'lifted' AND NEW.closed_at IS NOT OLD.closed_at
+    AND abs(NEW.closed_at - unixepoch()) > 60;
   SELECT RAISE(ABORT, 'appeal_open') WHERE NEW.closed_by IS NOT NULL AND OLD.closed_by IS NULL
     AND EXISTS (SELECT 1 FROM appeals WHERE sanction_id = OLD.id AND decided_at IS NULL);
 END;
 CREATE TRIGGER sanction_delete BEFORE DELETE ON sanctions
 WHEN OLD.closed_at IS NULL OR OLD.closed_at > unixepoch() - 31536000
+  OR EXISTS (SELECT 1 FROM appeals WHERE sanction_id = OLD.id AND decided_at IS NULL)
 BEGIN SELECT RAISE(ABORT, 'sanction_fixed'); END;
 
 CREATE TRIGGER sanction_applied AFTER INSERT ON sanctions BEGIN
@@ -441,12 +470,16 @@ WHEN NEW.outcome IS NOT OLD.outcome BEGIN
     WHERE id = NEW.user_id AND status = 'suspended' AND NEW.kind = 'suspension' AND OLD.closed_at IS NULL;
 END;
 
--- What an administrator has decided, or put in the place of a moderator's decision, takes no appeal.
+-- What an administrator has decided, or put in the place of a moderator's decision, takes no appeal. That
+-- also holds for the moderator's row of an offence the administrator has decided again (moderation.js asks the same).
 CREATE TRIGGER appeal_insert BEFORE INSERT ON appeals
 WHEN EXISTS (SELECT 1 FROM appeals WHERE sanction_id = NEW.sanction_id) OR NEW.decided_at IS NOT NULL
   OR abs(NEW.created_at - unixepoch()) > 60
   OR NOT EXISTS (SELECT 1 FROM sanctions WHERE id = NEW.sanction_id AND by_role = 'moderator' AND coalesce(outcome, 'open') IN ('open','done','expired')
-    AND ((closed_at IS NULL AND coalesce(ends_at > unixepoch(), 1)) OR created_at > unixepoch() - 2592000))
+    AND ((closed_at IS NULL AND coalesce(ends_at > unixepoch(), 1)) OR created_at > unixepoch() - 2592000)
+    AND NOT EXISTS (SELECT 1 FROM sanctions a WHERE a.user_id = sanctions.user_id AND a.offence = sanctions.offence
+      AND a.by_role = 'admin' AND coalesce(a.outcome <> 'lifted', 1)
+      AND (sanctions.closed_at IS NOT NULL OR coalesce(sanctions.ends_at <= unixepoch(), 0) OR a.kind = sanctions.kind)))
 BEGIN SELECT RAISE(ABORT, 'appeal_closed'); END;
 -- An administrator answers, once and finally.
 CREATE TRIGGER appeal_update BEFORE UPDATE ON appeals BEGIN
@@ -457,11 +490,12 @@ CREATE TRIGGER appeal_update BEFORE UPDATE ON appeals BEGIN
   SELECT RAISE(ABORT, 'staff_forbidden') WHERE OLD.decided_at IS NULL AND NEW.decided_at IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM staff WHERE user_id = NEW.decided_by AND role = 'admin' AND revoked_at IS NULL
       AND user_id <> (SELECT user_id FROM sanctions WHERE id = OLD.sanction_id));
+  SELECT RAISE(ABORT, 'appeal_fixed') WHERE OLD.decided_at IS NULL AND abs(NEW.decided_at - unixepoch()) > 60;
 END;
 CREATE TRIGGER appeal_decided AFTER UPDATE ON appeals WHEN OLD.decided_at IS NULL AND NEW.decided_at IS NOT NULL BEGIN
   INSERT INTO moderation_log(actor_id, subject_id, action, ref, detail)
     SELECT NEW.decided_by, user_id, 'appeal_decided', id, NEW.outcome FROM sanctions WHERE id = NEW.sanction_id;
-  UPDATE sanctions SET closed_at = coalesce(closed_at, NEW.decided_at), closed_by = NEW.decided_by, outcome = 'lifted'
+  UPDATE sanctions SET closed_at = coalesce(closed_at, max(NEW.decided_at, created_at)), closed_by = NEW.decided_by, outcome = 'lifted'
     WHERE id = NEW.sanction_id AND NEW.outcome = 'lifted' AND (outcome IS NULL OR outcome IN ('done','expired'));
 END;
 CREATE TRIGGER appeal_delete BEFORE DELETE ON appeals WHEN EXISTS (SELECT 1 FROM sanctions WHERE id = OLD.sanction_id)
@@ -473,6 +507,11 @@ BEGIN SELECT RAISE(ABORT, 'appeal_fixed'); END;
 CREATE TRIGGER sanction_name_lock BEFORE UPDATE OF display_name ON user_profiles
 WHEN NEW.display_name IS NOT NULL AND NEW.display_name IS NOT OLD.display_name
   AND EXISTS (SELECT 1 FROM sanctions WHERE user_id = OLD.user_id AND kind = 'name' AND closed_at IS NULL
+    AND coalesce(ends_at > unixepoch(), 1))
+BEGIN SELECT RAISE(IGNORE); END;
+-- An upsert or OR REPLACE with a name. A locked person has none, so a row without a name passes.
+CREATE TRIGGER sanction_name_lock_insert BEFORE INSERT ON user_profiles
+WHEN NEW.display_name IS NOT NULL AND EXISTS (SELECT 1 FROM sanctions WHERE user_id = NEW.user_id AND kind = 'name' AND closed_at IS NULL
     AND coalesce(ends_at > unixepoch(), 1))
 BEGIN SELECT RAISE(IGNORE); END;
 CREATE TRIGGER sanction_search_lock BEFORE UPDATE OF search_key ON user_social_settings
@@ -488,7 +527,7 @@ WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM sanctions WHERE user_id = 
     AND closed_at IS NULL AND coalesce(ends_at > unixepoch(), 1))
 BEGIN SELECT RAISE(ABORT, 'social_restricted'); END;
 CREATE TRIGGER sanction_social_update BEFORE UPDATE ON friendships
-WHEN NEW.status = 'pending' AND OLD.status <> 'pending' AND EXISTS (SELECT 1 FROM sanctions
+WHEN NEW.status = 'pending' AND (OLD.status <> 'pending' OR NEW.requested_by IS NOT OLD.requested_by) AND EXISTS (SELECT 1 FROM sanctions
     WHERE user_id = NEW.requested_by AND kind = 'social' AND closed_at IS NULL AND coalesce(ends_at > unixepoch(), 1))
 BEGIN SELECT RAISE(ABORT, 'social_restricted'); END;
 CREATE TRIGGER sanction_social_invite BEFORE INSERT ON invite_links

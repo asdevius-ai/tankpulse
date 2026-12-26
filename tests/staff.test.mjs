@@ -463,3 +463,23 @@ test('staging serves the staff routes and forbids scripts from elsewhere and fra
   const off = await call(t, admin, 'GET', '/api/staff/team', { env: { ...env, MODERATION: 'disabled' }, entry: stagingWorker, headers });
   assert.equal(off.status, 404);
 });
+
+test('a Google that becomes the one of a role while it is being linked answers as one in use', async () => {
+  const t = await setup({ MODERATION: 'enabled' });
+  const admin = await person(t, 'admin');
+  appoint(t, admin);
+  assert.equal(await google(t, 'g-1'), 'registered');
+  const { DB } = t.env;
+  let raced = false;
+  t.env.DB = { ...DB, batch: async (list) => {
+    // Between the look for an owner and the write somebody gets the role with this very Google.
+    if (!raced && list.some((s) => s.sql.includes('INSERT INTO auth_identities'))) {
+      raced = true;
+      appoint(t, await person(t, 'g-raced'), admin);
+    }
+    return DB.batch(list);
+  } };
+  assert.equal(await google(t, 'g-raced', 'link'), 'identity_in_use');
+  t.env.DB = DB;
+  assert.equal(raced, true);
+});

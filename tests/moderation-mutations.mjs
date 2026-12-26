@@ -16,6 +16,7 @@ const suite = fileURLToPath(new URL('./moderation-schema.test.mjs', import.meta.
 const ALLOWED = {
   'unique index staff_live': 'staff_insert refuses a second live row (staff_exists), and staff_update cannot reopen one',
   'unique index sanction_open': 'sanction_insert refuses a second open one of the kind (sanction_exists), and sanction_update cannot reopen one',
+  'condition: appeal against an administrator': 'the row of an administrator is itself a decided offence, which takes no appeal',
   'unique index case_open': 'case_insert refuses a second open case (case_exists), and case_update cannot reopen one',
 };
 
@@ -88,8 +89,8 @@ const conditions = [
   ['step remembers for ever', "created_at > NEW.created_at - 31536000\n      AND coalesce", '1\n      AND coalesce'],
   ['earlier time counts its own offence', 'AND rule = 3 AND offence <> NEW.offence', 'AND rule = 3'],
   ['earlier time of any rule', 'AND rule = 3 AND offence <> NEW.offence', 'AND offence <> NEW.offence'],
-  ['earlier time for ever', "AND created_at > NEW.created_at - 31536000 AND coalesce(outcome NOT IN ('lifted','replaced'), 1))", "AND coalesce(outcome NOT IN ('lifted','replaced'), 1))"],
-  ['earlier time even if lifted', "31536000 AND coalesce(outcome NOT IN ('lifted','replaced'), 1))", '31536000)'],
+  ['earlier time for ever', "AND created_at > NEW.created_at - 31536000 AND coalesce(outcome NOT IN ('lifted','replaced'), 1)\n", "AND coalesce(outcome NOT IN ('lifted','replaced'), 1)\n"],
+  ['earlier time even if lifted', "31536000 AND coalesce(outcome NOT IN ('lifted','replaced'), 1)\n", '31536000\n'],
   ['one reporter counts twice', 'count(DISTINCT r.reporter_id)', 'count(r.reporter_id)'],
   ['false reports count', 'AND r.false_at IS NULL ', ''],
   ['old reports count', ' AND r.created_at > NEW.created_at - 2592000', ''],
@@ -103,13 +104,61 @@ const conditions = [
   ['code of a sanction changed', '(NEW.id, NEW.code, NEW.user_id, NEW.kind,', '(NEW.id, OLD.code, NEW.user_id, NEW.kind,'],
   ['end of a later suspension', "AND NEW.kind = 'suspension' AND OLD.closed_at IS NULL", "AND NEW.kind = 'suspension'"],
   ['done is not lifted', "OLD.outcome NOT IN ('done','expired')", "OLD.outcome <> 'done'"],
-  ['appeal for ever', 'OR created_at > unixepoch() - 2592000))', 'OR 1))'],
+  ['appeal for ever', 'OR created_at > unixepoch() - 2592000)', 'OR 1)'],
   ['appeal only within 30 days', "((closed_at IS NULL AND coalesce(ends_at > unixepoch(), 1)) OR", '('],
   ['administrator answers their own appeal', '\n      AND user_id <> (SELECT user_id FROM sanctions WHERE id = OLD.sanction_id));', ');'],
   ['lifted on appeal although expired', "(outcome IS NULL OR outcome IN ('done','expired'));", "(outcome IS NULL OR outcome = 'done');"],
   ['lifted on appeal only while open', "(outcome IS NULL OR outcome IN ('done','expired'));", '(outcome IS NULL);'],
   ['appeal against expired', "coalesce(outcome, 'open') IN ('open','done','expired')", "coalesce(outcome, 'open') IN ('open','done')"],
+
+  // What the independent look at the migration asked for.
+  ['a decided offence is appealed through the old row', 'AND NOT EXISTS (SELECT 1 FROM sanctions a WHERE', 'AND NOT EXISTS (SELECT 1 FROM sanctions a WHERE 0 AND'],
+  ['another offence decides the row', ' AND a.offence = sanctions.offence', ''],
+  ['any role decides the row', "AND a.by_role = 'admin' AND coalesce", 'AND coalesce'],
+  ['a lifted row decides', " AND coalesce(a.outcome <> 'lifted', 1)", ''],
+  ['a closed row stays appealable', 'sanctions.closed_at IS NOT NULL OR ', ''],
+  ['an overdue row stays appealable', 'coalesce(sanctions.ends_at <= unixepoch(), 0)', '0'],
+  ['the same kind stays appealable', 'OR a.kind = sanctions.kind)', ')'],
+  ['any other row of the offence decides', '(sanctions.closed_at IS NOT NULL OR coalesce(sanctions.ends_at <= unixepoch(), 0) OR a.kind = sanctions.kind)', '1'],
+  ['a kind twice for a moderator', '(kind = NEW.kind OR rule <> NEW.rule)', '(rule <> NEW.rule)'],
+  ['two rules for a moderator', '(kind = NEW.kind OR rule <> NEW.rule)', '(kind = NEW.kind)'],
+  ['administrator rows stand in the way', "AND by_role = 'moderator' AND (kind = NEW.kind", 'AND (kind = NEW.kind'],
+  ['one row binds the administrator', "'sanction_exists') WHERE NEW.by_role = 'moderator' AND", "'sanction_exists') WHERE"],
+  ['administrator beside an undecided case', "OR (NEW.by_role = 'admin' AND NEW.case_id IS NOT NULL", "OR (0 AND NEW.case_id IS NOT NULL"],
+  ['administrator never waits for the decision', 'AND (c.decided_at IS NOT NULL\n', 'AND (1\n'],
+  ['administrator passing on writes any kind', "OR (NEW.kind = 'suspension' AND c.escalated_by", 'OR (c.escalated_by'],
+  ['administrator writes beside another hand-over', "OR (NEW.kind = 'suspension' AND c.escalated_by = NEW.created_by AND", "OR (NEW.kind = 'suspension' AND"],
+  ['administrator writes beside an earlier hand-over', "AND c.escalated_at = NEW.created_at))));\n  --", "))));\n  --"],
+  ['again without a new report', 'WHERE x.user_id = sanctions.user_id\n', 'WHERE x.user_id = sanctions.user_id OR 1\n'],
+  ['again with a false report', ' AND f.false_at IS NULL', ''],
+  ['again with a report of any rule', 'f.rule = 3 AND ', ''],
+  ['again with an older report', ' AND f.created_at > sanctions.created_at', ''],
+  ['a report binds the administrator', "AND revoked_at IS NULL AND role = 'moderator');\n  SELECT RAISE(ABORT, 'case_fixed') WHERE abs", "AND revoked_at IS NULL);\n  SELECT RAISE(ABORT, 'case_fixed') WHERE abs"],
+  ['a note goes before the decision', 'OR (OLD.note IS NOT NULL AND NEW.note IS NULL)', ''],
+  ['a text goes before the decision', '(NEW.text IS NULL AND OLD.text IS NOT NULL) OR', ''],
+  ['a name seen goes before the decision', '(NEW.name_seen IS NULL AND OLD.name_seen IS NOT NULL)', '0'],
+  ['a description seen goes before the decision', 'OR (NEW.bio_seen IS NULL AND OLD.bio_seen IS NOT NULL))', ')'],
+  ['texts of an old open case stay', 'AND OLD.created_at > unixepoch() - 31536000 AND EXISTS', 'AND EXISTS'],
+  ['texts of a decided case stay', 'WHERE id = OLD.case_id AND decided_at IS NULL))', 'WHERE id = OLD.case_id))'],
+  ['old ties stay', 'WHEN OLD.ended_at > unixepoch() - 7776000 AND', 'WHEN'],
+  ['ties of a deleted person stay', ' AND 2 = (SELECT count(*) FROM users WHERE id IN (OLD.staff_id, OLD.user_id))', ''],
+  ['an appealed sanction is deleted', '\n  OR EXISTS (SELECT 1 FROM appeals WHERE sanction_id = OLD.id AND decided_at IS NULL)', ''],
+  ['lifting keeps any time', "'lifted' AND NEW.closed_at IS NOT OLD.closed_at", "'lifted'"],
+  ['lifted on appeal before it was given', 'max(NEW.decided_at, created_at)', 'NEW.decided_at'],
+  ['a NULL level opens a case about staff', "(NEW.level IS 'admin')", "(NEW.level = 'admin')"],
+  ['a NULL version starts a case again', 'NEW.version IS NOT OLD.version + 1', 'NEW.version <> OLD.version + 1'],
+  ['a NULL level takes a case back', "NEW.level IS NOT 'admin')", "NEW.level <> 'admin')"],
+  ['an old answer keeps its text', "'appeal_fixed') WHERE OLD.decided_at IS NULL AND abs", "'appeal_fixed') WHERE abs"],
+  ['the clock binds every end', "WHERE NEW.outcome = 'lifted' AND NEW.closed_at", 'WHERE NEW.closed_at'],
+  ['one row of a kind about every case', 'AND offence = NEW.offence AND by_role', 'AND by_role'],
+  ['a lifted name lock holds the upsert', "user_id = NEW.user_id AND kind = 'name' AND closed_at IS NULL", "user_id = NEW.user_id AND kind = 'name'"],
+  ['an ended name lock holds the upsert', "user_id = NEW.user_id AND kind = 'name' AND closed_at IS NULL\n    AND coalesce(ends_at > unixepoch(), 1))", "user_id = NEW.user_id AND kind = 'name' AND closed_at IS NULL)"],
+  ['a pending request changes its sender', ' OR NEW.requested_by IS NOT OLD.requested_by', ''],
 ];
+for (const table of ['staff', 'moderation_cases', 'sanctions', 'moderation_log']) {
+  const head = `CREATE TABLE ${table} (\n  id INTEGER PRIMARY KEY AUTOINCREMENT`;
+  conditions.push([`${table} takes any id`, `${head} CHECK (id > 0)`, head]);
+}
 for (const [label, from, to] of conditions) add(`condition: ${label}`, swap(up, from, to, label));
 
 // Every copy must differ from the original and load, or a "failure" of the tests would mean nothing.

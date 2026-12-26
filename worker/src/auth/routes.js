@@ -374,8 +374,14 @@ async function linkProvider(req, env, attempt, proof) {
       .bind(proof.accountId).first();
     if (game && game.user_id !== s.userId) throw new AuthError('game_owned');
   }
-  await env.DB.batch([...userStore(env).addIdentity(s.userId, proof),
-    await auditStatement(env, req, { actor: s.userId, action: 'link', provider: proof.provider })]);
+  try {
+    await env.DB.batch([...userStore(env).addIdentity(s.userId, proof),
+      await auditStatement(env, req, { actor: s.userId, action: 'link', provider: proof.provider })]);
+  } catch (e) {
+    // It became the Google of a role after the check above (the trigger staff_identity_insert).
+    if (String(e?.message).includes('staff_identity')) throw new AuthError('identity_in_use');
+    throw e;
+  }
   const cookie = await rotateSession(env, s);
   return result('linked', cookie ? [cookie] : []);
 }

@@ -312,19 +312,34 @@ test('requests are restricted only after three people or an earlier time', () =>
     });
   }
   sandbox(raw, () => { // once more after a warning; still the first time
-    punish(raw, { rule: 3 });
+    punish(raw, { rule: 3, at: now() - 10 });
     yes(['r1']);
     open(raw, 'x', ['r1'], 3);
     refused(/sanction_step/, () => punish(raw, { by: 'mod', rule: 3, kind: 'social', seconds: DAY, step: 2, c: decide(raw, 'x', 'mod') }));
   });
+  sandbox(raw, () => { // no report since the warning
+    punish(raw, { rule: 3, at: now() + 5 });
+    no(['r1']);
+  });
+  // The report since the warning is of another case; the case at hand is about something else.
+  for (const [rule, marked, again] of [[3, false, true], [3, true, false], [4, false, false]]) {
+    sandbox(raw, () => {
+      punish(raw, { rule: 3, at: now() - 10 });
+      open(raw, 'x', ['r2'], rule);
+      const c = decide(raw, 'x', 'boss', 'dismissed');
+      if (marked) run(raw, "UPDATE reports SET false_at=?,false_by='boss' WHERE case_id=?", c.at, c.id);
+      (again ? yes : no)(['r1'], 4);
+    });
+  }
   sandbox(raw, () => { // a warning of this very decision is not an earlier one
     open(raw, 'x', ['r1'], 3);
-    const c = decide(raw, 'x', 'mod');
+    const c = decide(raw, 'x', 'mod', 'actioned', now() - 10);
     punish(raw, { by: 'mod', rule: 3, c });
+    open(raw, 'x', ['r2'], 3);
     refused(/sanction_scale/, () => punish(raw, { by: 'mod', rule: 3, kind: 'social', seconds: DAY, c }));
   });
   sandbox(raw, () => {
-    close(raw, punish(raw, { rule: 3 }), 'boss', 'lifted');
+    close(raw, punish(raw, { rule: 3, at: now() - 10 }), 'boss', 'lifted');
     no(['r1']);
   });
   sandbox(raw, () => {
@@ -332,7 +347,7 @@ test('requests are restricted only after three people or an earlier time', () =>
     no(['r1']);
   });
   sandbox(raw, () => {
-    punish(raw, { rule: 4 });
+    punish(raw, { rule: 4, at: now() - 10 });
     no(['r1']);
   });
 });
@@ -603,6 +618,9 @@ async function story(DB) {
   await no(/staff_forbidden/, ["UPDATE staff SET revoked_at=?, revoked_by='mod' WHERE user_id='mod2'", T]);
   await no(/CHECK/, boss('boss2'), ["UPDATE staff SET revoked_at=?, revoked_by='boss' WHERE user_id='boss2'", T]);
 
+  // Not deletable for 90 days, so they are made old first.
+  const untie = [['UPDATE staff_ties SET ended_at=1'], ['DELETE FROM staff_ties']];
+
   // --- reports and cases
   const openCase = (u, level = 'moderator') => ['INSERT INTO moderation_cases(user_id,level,opened_at) VALUES(?,?,?)', u, level, T];
   const report = (u, by) => [`INSERT INTO reports SELECT id,?2,1+(SELECT coalesce(max(n),0) FROM reports WHERE case_id=c.id),4,'incoming','text','name','bio',?3,NULL,NULL
@@ -644,14 +662,15 @@ async function story(DB) {
   await no(/staff_conflict/, decision('bad', 'mod'));
   await batch(['DELETE FROM friendships']);
   await no(/staff_conflict/, decision('bad', 'mod')); // the tie has ended a moment ago
-  await batch(['DELETE FROM staff_ties'], ["INSERT INTO friendships(user_lo,user_hi,status,requested_by,created_at,updated_at) VALUES('bad','mod','pending','bad',1,1)"],
+  await no(/tie_fixed/, ['DELETE FROM staff_ties']);
+  await batch(...untie, ["INSERT INTO friendships(user_lo,user_hi,status,requested_by,created_at,updated_at) VALUES('bad','mod','pending','bad',1,1)"],
     ["UPDATE friendships SET status='declined',declined_at=2,retry_after=3"]);
   await no(/staff_conflict/, decision('bad', 'mod'));
-  await batch(['DELETE FROM friendships'], ['DELETE FROM staff_ties'], ["INSERT INTO user_blocks VALUES('mod','bad',1)"]);
+  await batch(['DELETE FROM friendships'], ...untie, ["INSERT INTO user_blocks VALUES('mod','bad',1)"]);
   await no(/staff_conflict/, decision('bad', 'mod'));
   await batch(['DELETE FROM user_blocks']);
   await no(/staff_conflict/, decision('bad', 'mod'));
-  await batch(['DELETE FROM staff_ties'], report('bad', 'mod'));
+  await batch(...untie, report('bad', 'mod'));
   await no(/staff_conflict/, decision('bad', 'mod'));
   await batch(["INSERT INTO user_blocks VALUES('ann','bad',1)"], ['DELETE FROM user_blocks']);
   assert.equal((await get('SELECT count(*) n FROM staff_ties')).n, 0); // only of people with a role
@@ -760,7 +779,7 @@ async function story(DB) {
   await no(/staff_forbidden/, decision('ann', 'mod'));
   // --- passing a case on, with a suspension until the administrator decides
   const pass = (u, by) => ["UPDATE moderation_cases SET level='admin',escalated_at=?1,escalated_by=?2,version=version+1 WHERE user_id=?3 AND decided_at IS NULL", T, by, u];
-  await batch(person('dan'), openCase('dan'), ["INSERT INTO user_blocks VALUES('mod','dan',1)"]);
+  await batch(person('dan'), openCase('dan'), report('dan', 'dee'), ["INSERT INTO user_blocks VALUES('mod','dan',1)"]);
   await no(/staff_conflict/, pass('dan', 'mod'));
   await no(/staff_forbidden/, pass('dan', 'cat'));
   await no(/staff_forbidden/, pass('dan', 'mod2'), give('dan', 'mod2', 'social', 7));
@@ -777,18 +796,20 @@ async function story(DB) {
   await no(/sanction_term/, written('created_at,ends_at', "'social',6,'0000000003',1,'admin','boss',1,9"));
   await no(/sanction_term/, written('created_at,closed_at,outcome', "'suspension',6,'0000000004',1,'admin','boss',?1,?1,'done'", T));
   const given = (await get("SELECT count(*) n FROM sanctions WHERE created_by='mod2'")).n;
-  await batch(openCase('bob'), decision('bob', 'mod2'), ...Array.from({ length: 30 - given }, () => give('bob', 'mod2', 'warning', 0)));
-  await no(/staff_daily_limit/, give('bob', 'mod2', 'warning', 0));
+  const warned = () => [openCase('bob'), report('bob', 'dee'), decision('bob', 'mod2'), give('bob', 'mod2', 'warning', 0)];
+  for (let k = given; k < 30; k++) await batch(...warned());
+  await no(/staff_daily_limit/, ...warned());
   await batch(give('bob', 'boss', 'bio', 5, 6, true));
   const [bio] = await batch(["UPDATE user_profiles SET bio='again' WHERE user_id='bob'"]);
   assert.equal(bio.meta.changes, 0);
   // sixty a day, decisions and escalations together
   const acted = (await get("SELECT count(*) FILTER (WHERE decided_by='mod2') + count(*) FILTER (WHERE escalated_by='mod2') n FROM moderation_cases")).n;
   await batch(person('q'));
-  for (let k = acted; k < 60; k++) await batch(openCase('q'), decision('q', 'mod2', 'dismissed'));
-  await no(/staff_daily_limit/, openCase('q'), decision('q', 'mod2', 'dismissed'));
-  await no(/staff_daily_limit/, openCase('q'), pass('q', 'mod2'));
-  await batch(openCase('q'), decision('q', 'boss', 'dismissed'));
+  const q = () => [openCase('q'), report('q', 'dee')];
+  for (let k = acted; k < 60; k++) await batch(...q(), decision('q', 'mod2', 'dismissed'));
+  await no(/staff_daily_limit/, ...q(), decision('q', 'mod2', 'dismissed'));
+  await no(/staff_daily_limit/, ...q(), pass('q', 'mod2'));
+  await batch(...q(), decision('q', 'boss', 'dismissed'));
   await batch(["UPDATE staff SET revoked_at=?, revoked_by='boss' WHERE user_id='mod2'", T]);
   assert.equal((await get("SELECT count(*) n FROM moderation_log WHERE action='role_revoked' AND actor_id='boss'")).n, 2);
   assert.equal((await get("SELECT count(*) n FROM moderation_log WHERE action='case_decided'")).n,
@@ -806,6 +827,270 @@ async function story(DB) {
 
 test('the rules of roles, cases, sanctions, appeals and the log hold in batches', async () => {
   await story(migrated());
+});
+
+// --- findings of the independent look at 0011 ---------------------------------------------------
+// A moderator stops `x` while passing the case on: the row the administrator then decides again.
+function interim(raw) {
+  open(raw, 'x');
+  const c = escalate(raw, 'x', 'mod');
+  return { c, id: punish(raw, { by: 'mod', kind: 'suspension', seconds: 7 * DAY, c }) };
+}
+const sql = (raw, text, ...a) => () => run(raw, text, ...a);
+
+test('a row of an offence the administrator has decided again takes no appeal', () => {
+  const raw = world();
+  const no = (id) => refused(/appeal_closed/, () => appeal(raw, id));
+  const byMod = (shape) => {
+    open(raw, 'x');
+    const c = decide(raw, 'x', 'mod');
+    return { c, id: punish(raw, { by: 'mod', c, ...shape }) };
+  };
+  sandbox(raw, () => { // closed by its term, then decided again with another term
+    const { c, id } = interim(raw);
+    unguarded(raw, ['sanction_update'], () => run(raw, "UPDATE sanctions SET closed_at = created_at, outcome = 'expired' WHERE id = ?", id));
+    decide(raw, 'x', 'boss');
+    punish(raw, { kind: 'suspension', seconds: 30 * DAY, c, at: now() });
+    no(id);
+  });
+  sandbox(raw, () => { // closed, and the administrator has given something else
+    const { c, id } = byMod({});
+    punish(raw, { kind: 'bio', once: true, c });
+    no(id);
+  });
+  sandbox(raw, () => { // over, not yet closed by anybody
+    const { c, id } = byMod({ kind: 'social', seconds: DAY });
+    punish(raw, { c });
+    unguarded(raw, ['sanction_update'], () => run(raw, 'UPDATE sanctions SET created_at = ?1, ends_at = ?2 WHERE id = ?3', now() - 20, now() - 10, id));
+    no(id);
+  });
+  sandbox(raw, () => { // still holding, but the administrator has given the same kind
+    const { c, id } = byMod({ kind: 'name', seconds: DAY });
+    punish(raw, { kind: 'name', once: true, c });
+    no(id);
+  });
+  sandbox(raw, () => { // still holding, the administrator has given something else
+    const { c, id } = byMod({ kind: 'social', seconds: DAY });
+    punish(raw, { c });
+    appeal(raw, id);
+  });
+  sandbox(raw, () => { // what the administrator has lifted again decides nothing
+    const { c, id } = byMod({});
+    close(raw, punish(raw, { kind: 'name', once: true, c }), 'boss', 'lifted');
+    appeal(raw, id);
+  });
+  sandbox(raw, () => { // another offence says nothing about this one
+    const { id } = byMod({});
+    punish(raw, {});
+    appeal(raw, id);
+  });
+});
+
+test('no table takes an id of zero or less, which would block it', () => {
+  const raw = world();
+  const at = now();
+  for (const id of [-1, 0]) {
+    refused(/CHECK/, sql(raw, "INSERT INTO staff(id,user_id,role,identity_id,granted_by,granted_at) VALUES (?,'y','moderator','g-y','boss',?)", id, at));
+    refused(/CHECK/, sql(raw, "INSERT INTO moderation_cases(id,user_id,opened_at) VALUES (?,'y',?)", id, at));
+    refused(/CHECK/, sql(raw, `INSERT INTO sanctions(id,user_id,kind,rule,offence,step,by_role,created_by,created_at,closed_at,outcome)
+      VALUES (?1,'y','warning',4,'free-id000',1,'admin','boss',?2,?2,'done')`, id, at));
+    refused(/CHECK|log_fixed/, sql(raw, "INSERT INTO moderation_log(id,action) VALUES (?,'x')", id));
+  }
+  moderator(raw, 'y');
+  open(raw, 'r1', ['r2']);
+  punish(raw);
+  run(raw, "INSERT INTO moderation_log(action) VALUES ('x')");
+});
+
+test('a moderator writes one row of a kind and one rule about a case', () => {
+  const raw = world();
+  const decided = () => {
+    open(raw, 'x');
+    return decide(raw, 'x', 'mod');
+  };
+  sandbox(raw, () => {
+    const c = decided();
+    punish(raw, { by: 'mod', c });
+    refused(/sanction_exists/, () => punish(raw, { by: 'mod', c }));
+    refused(/sanction_exists/, () => punish(raw, { by: 'mod', c, kind: 'bio', once: true, rule: 5 }));
+    punish(raw, { by: 'mod', c, kind: 'bio', once: true });
+  });
+  sandbox(raw, () => { // the same write again after the administrator has lifted it
+    const c = decided();
+    close(raw, punish(raw, { by: 'mod', c }), 'boss', 'lifted');
+    refused(/sanction_exists/, () => punish(raw, { by: 'mod', c }));
+  });
+  sandbox(raw, () => { // the administrator is not bound, and their rows do not stand in the way
+    const c = decided();
+    punish(raw, { c, rule: 5 });
+    punish(raw, { by: 'mod', c });
+    punish(raw, { c });
+    punish(raw, { c, rule: 6 });
+  });
+});
+
+test('beside a case the administrator writes after the decision, or while passing it on', () => {
+  const raw = world();
+  const no = (shape) => refused(/staff_forbidden/, () => punish(raw, shape));
+  sandbox(raw, () => {
+    open(raw, 'x');
+    const c = { ...caseOf(raw, 'x'), at: now() };
+    no({ c });
+    no({ c, kind: 'suspension' });
+    decide(raw, 'x', 'mod');
+    punish(raw, { c });
+  });
+  sandbox(raw, () => { // passed on by the administrator
+    open(raw, 'x');
+    const c = escalate(raw, 'x', 'boss');
+    no({ c, kind: 'social', seconds: DAY });
+    no({ c, kind: 'suspension', at: c.at - 1 });
+    punish(raw, { c, kind: 'suspension' });
+  });
+  sandbox(raw, () => { // passed on by somebody else
+    open(raw, 'x');
+    no({ c: escalate(raw, 'x', 'mod'), kind: 'suspension' });
+  });
+});
+
+test('a moderator acts only on a case that somebody has reported', () => {
+  const raw = world();
+  run(raw, "INSERT INTO moderation_cases(user_id,opened_at) VALUES ('x',?)", now());
+  refused(/staff_forbidden/, () => decide(raw, 'x', 'mod', 'dismissed'));
+  refused(/staff_forbidden/, () => escalate(raw, 'x', 'mod'));
+  sandbox(raw, () => escalate(raw, 'x', 'boss'));
+  decide(raw, 'x', 'boss', 'dismissed');
+});
+
+test('the times of roles, answers and lifts are those of the clock', () => {
+  const raw = world();
+  for (const off of [-120, 120]) {
+    refused(/staff_inactive/, sql(raw, "INSERT INTO staff(user_id,role,identity_id,granted_by,granted_at) VALUES ('y','moderator','g-y','boss',?)", now() + off));
+    sandbox(raw, () => {
+      unguarded(raw, ['staff_update'], () => run(raw, "UPDATE staff SET granted_at = 1, revoked_at = NULL WHERE user_id = 'mod'"));
+      refused(/staff_fixed/, sql(raw, "UPDATE staff SET revoked_at = ? WHERE user_id = 'mod'", now() + off));
+    });
+  }
+  const given = () => {
+    open(raw, 'x');
+    return punish(raw, { by: 'mod', kind: 'social', seconds: DAY, c: decide(raw, 'x', 'mod') });
+  };
+  sandbox(raw, () => {
+    const id = given();
+    appeal(raw, id);
+    for (const off of [-120, 120]) {
+      refused(/appeal_fixed/, sql(raw, "UPDATE appeals SET decided_at = ?, decided_by = 'boss', outcome = 'kept'", now() + off));
+    }
+  });
+  sandbox(raw, () => {
+    const id = given();
+    unguarded(raw, ['sanction_update'], () => run(raw, 'UPDATE sanctions SET created_at = ? WHERE id = ?', now() - 300, id));
+    for (const off of [-120, 120]) {
+      refused(/sanction_fixed/, sql(raw, "UPDATE sanctions SET closed_at = ?, closed_by = 'boss', outcome = 'lifted' WHERE id = ?", now() + off, id));
+    }
+    close(raw, id, 'boss', 'lifted');
+  });
+  sandbox(raw, () => { // the text of an answer given long ago still goes
+    const id = given();
+    appeal(raw, id);
+    answer(raw, id, 'boss', 'kept');
+    unguarded(raw, ['appeal_update'], () => run(raw, 'UPDATE appeals SET decided_at = 100'));
+    run(raw, 'UPDATE appeals SET text = NULL');
+  });
+  sandbox(raw, () => { // one that ended long ago keeps its time when it is lifted
+    const id = punish(raw, { kind: 'name', once: true });
+    unguarded(raw, ['sanction_update'], () => run(raw, 'UPDATE sanctions SET created_at = 100, closed_at = 100 WHERE id = ?', id));
+    run(raw, "UPDATE sanctions SET closed_by = 'boss', outcome = 'lifted' WHERE id = ?", id);
+  });
+  sandbox(raw, () => { // written by a Worker whose clock runs ahead of the database
+    open(raw, 'x');
+    const id = punish(raw, { by: 'mod', kind: 'social', seconds: DAY, c: decide(raw, 'x', 'mod', 'actioned', now() + 30) });
+    appeal(raw, id);
+    answer(raw, id, 'boss', 'lifted');
+    assert.equal(one(raw, 'SELECT closed_at = created_at AS same FROM sanctions WHERE id = ?', id).same, 1);
+  });
+});
+
+test('texts, notes, ties and appealed sanctions do not go too early', () => {
+  const raw = world();
+  const report = (at) => {
+    run(raw, "INSERT INTO moderation_cases(user_id,opened_at) VALUES ('x',?)", now());
+    unguarded(raw, ['report_insert'], () => run(raw, `INSERT INTO reports(case_id,reporter_id,n,rule,relation,text,name_seen,bio_seen,created_at)
+      VALUES (?,'r1',1,4,'none','t','n','b',?)`, caseOf(raw, 'x').id, at));
+  };
+  sandbox(raw, () => {
+    report(now());
+    for (const column of ['text', 'name_seen', 'bio_seen']) refused(/report_fixed/, sql(raw, `UPDATE reports SET ${column} = NULL`));
+    escalate(raw, 'x', 'mod');
+    run(raw, "UPDATE moderation_cases SET note = 'why', version = version + 1");
+    refused(/case_fixed/, sql(raw, 'UPDATE moderation_cases SET note = NULL, version = version + 1'));
+    decide(raw, 'x', 'boss');
+    run(raw, 'UPDATE moderation_cases SET note = NULL');
+    for (const column of ['text', 'name_seen', 'bio_seen']) run(raw, `UPDATE reports SET ${column} = NULL`);
+  });
+  sandbox(raw, () => { // a year without a decision
+    report(now() - YEAR - 60);
+    run(raw, 'UPDATE reports SET text = NULL, name_seen = NULL, bio_seen = NULL');
+  });
+  run(raw, "INSERT INTO staff_ties VALUES ('mod','y',?)", now() - 89 * DAY);
+  refused(/tie_fixed/, sql(raw, 'DELETE FROM staff_ties'));
+  sandbox(raw, () => { // with the person also the tie
+    addUser(raw, 'z', 0);
+    run(raw, "INSERT INTO staff_ties VALUES ('mod','z',?)", now());
+    for (const t of ['user_profiles', 'user_privacy']) run(raw, `DELETE FROM ${t} WHERE user_id = 'z'`);
+    run(raw, "DELETE FROM users WHERE id = 'z'");
+    assert.equal(one(raw, 'SELECT count(*) n FROM staff_ties').n, 1);
+  });
+  run(raw, 'UPDATE staff_ties SET ended_at = ?', now() - 91 * DAY);
+  run(raw, 'DELETE FROM staff_ties');
+
+  open(raw, 'x');
+  const id = punish(raw, { by: 'mod', kind: 'social', seconds: DAY, c: decide(raw, 'x', 'mod') });
+  appeal(raw, id);
+  unguarded(raw, ['sanction_update'], () => run(raw, "UPDATE sanctions SET created_at = 1, closed_at = 2, outcome = 'expired' WHERE id = ?", id));
+  refused(/sanction_fixed/, sql(raw, 'DELETE FROM sanctions'));
+  answer(raw, id, 'boss', 'kept');
+  run(raw, 'DELETE FROM sanctions');
+});
+
+test('OR REPLACE, an upsert or a change of the sender do not get round the rules', () => {
+  const raw = world();
+  const level = sql(raw, 'UPDATE OR REPLACE moderation_cases SET level = NULL, version = version + 1 WHERE decided_at IS NULL');
+  sandbox(raw, () => {
+    open(raw, 'x');
+    escalate(raw, 'x', 'mod');
+    refused(/case_fixed/, level);
+    refused(/case_fixed/, sql(raw, 'UPDATE OR REPLACE moderation_cases SET version = NULL WHERE decided_at IS NULL'));
+  });
+  sandbox(raw, () => { // the case of a person with a role
+    run(raw, "INSERT INTO moderation_cases(user_id,level,opened_at) VALUES ('mod','admin',?)", now());
+    refused(/case_fixed/, level);
+  });
+  refused(/case_level/, sql(raw, "INSERT OR REPLACE INTO moderation_cases(user_id,level,opened_at) VALUES ('mod',NULL,?)", now()));
+
+  punish(raw, { kind: 'name', seconds: DAY });
+  const profile = () => one(raw, "SELECT display_name, avatar_kind FROM user_profiles WHERE user_id = 'x'");
+  const kept = profile();
+  for (const statement of [
+    "INSERT INTO user_profiles(user_id,display_name,created_at,updated_at) VALUES ('x','New',1,1) ON CONFLICT(user_id) DO UPDATE SET display_name = 'New'",
+    "INSERT OR REPLACE INTO user_profiles(user_id,display_name,created_at,updated_at) VALUES ('x','New',1,1)",
+  ]) run(raw, statement);
+  assert.deepEqual(profile(), kept);
+  run(raw, "INSERT OR IGNORE INTO user_profiles(user_id,created_at,updated_at) VALUES ('x',1,1)");
+  // The lock ends with a lift and with its term.
+  const upsert = "INSERT INTO user_profiles(user_id,display_name,created_at,updated_at) VALUES ('x','New',1,1) ON CONFLICT(user_id) DO UPDATE SET display_name = 'New'";
+  const passes = (end) => sandbox(raw, () => {
+    end();
+    run(raw, upsert);
+    assert.equal(profile().display_name, 'New');
+  });
+  passes(() => run(raw, "UPDATE sanctions SET closed_at = ?, closed_by = 'boss', outcome = 'lifted' WHERE kind = 'name'", now()));
+  passes(() => unguarded(raw, ['sanction_update'], () => run(raw, "UPDATE sanctions SET created_at = 1, ends_at = 2 WHERE kind = 'name'")));
+
+  run(raw, "INSERT INTO friendships(user_lo,user_hi,status,requested_by,created_at,updated_at) VALUES ('r1','x','pending','r1',1,1)");
+  punish(raw, { kind: 'social', seconds: DAY });
+  refused(/social_restricted/, sql(raw, "UPDATE friendships SET requested_by = 'x'"));
+  run(raw, 'UPDATE friendships SET updated_at = 2');
 });
 
 // The two long ones come last: a mutant that anything else notices is finished sooner.

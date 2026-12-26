@@ -31,6 +31,14 @@ export const openTo = (role, me) => (role === 'admin'
     AND NOT EXISTS (SELECT 1 FROM friendships WHERE user_lo = min(?${me}, c.user_id) AND user_hi = max(?${me}, c.user_id)
       AND status IN ('pending','accepted'))`);
 
+// --- appeals ---------------------------------------------------------------------
+
+// Whether the administrator has decided the offence of the row `s` of sanctions again, so that the row
+// takes no appeal: the same words as the trigger appeal_insert.
+export const DECIDED_AGAIN = (s) => `EXISTS (SELECT 1 FROM sanctions a WHERE a.user_id = ${s}.user_id AND a.offence = ${s}.offence
+  AND a.by_role = 'admin' AND coalesce(a.outcome <> 'lifted', 1)
+  AND (${s}.closed_at IS NOT NULL OR coalesce(${s}.ends_at <= unixepoch(), 0) OR a.kind = ${s}.kind))`;
+
 // --- counting ----------------------------------------------------------------------
 
 // What counts against a person within a year, the same words as the trigger sanction_step: offences
@@ -44,13 +52,15 @@ export const OFFENCES = (user, offence, at) => `SELECT rule, count(DISTINCT offe
 export const stepsOf = (rows) => Object.fromEntries([1, 2, 3, 4, 5, 6, 7]
   .map((n) => [n, 1 + (rows.find((r) => r.rule === n)?.n ?? 0)]));
 
-// Rule 3: how many different people complained within 30 days, not marked false, and whether the person
-// has been warned or restricted for it before (the trigger sanction_scale counts the same).
+// Rule 3: how many different people complained within 30 days, not marked false, and whether somebody has
+// complained again after a warning or a restriction for it (the trigger sanction_scale counts the same).
 export const PEOPLE30 = (user, at) => `(SELECT count(DISTINCT r.reporter_id) FROM moderation_cases x
   JOIN reports r ON r.case_id = x.id
   WHERE x.user_id = ${user} AND r.rule = 3 AND r.false_at IS NULL AND r.created_at > ${at} - ${MONTH})`;
 export const WARNED3 = (user, offence, at) => `EXISTS (SELECT 1 FROM sanctions
-  WHERE ${COUNTED(user, offence, at)} AND rule = 3)`;
+  WHERE ${COUNTED(user, offence, at)} AND rule = 3 AND EXISTS (SELECT 1 FROM moderation_cases x
+    JOIN reports f ON f.case_id = x.id WHERE x.user_id = sanctions.user_id AND f.rule = 3 AND f.false_at IS NULL
+      AND f.created_at > sanctions.created_at))`;
 export const readyFor = (people30, warned) => people30 >= 3 || Boolean(warned);
 
 // --- writing -------------------------------------------------------------------------

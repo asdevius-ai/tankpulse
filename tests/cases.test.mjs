@@ -422,6 +422,8 @@ test('a moderator has sixty decisions a day', async (ctx) => {
   // Sixty decided cases of the moderator, as if decided before.
   for (let i = 0; i < 60; i++) {
     w.t.db.prepare('INSERT INTO moderation_cases(user_id, opened_at) VALUES (?, ?)').run(filler.userId, now());
+    w.t.db.prepare("INSERT INTO reports(case_id, reporter_id, n, rule, relation, created_at) VALUES (?, ?, 1, 1, 'none', ?)")
+      .run(caseOf(w, filler).id, w.admin.userId, now());
     w.t.db.prepare("UPDATE moderation_cases SET decided_at = ?, decided_by = ?, outcome = 'dismissed', version = version + 1 WHERE decided_at IS NULL AND user_id = ?")
       .run(now(), i ? w.mod.userId : w.admin.userId, filler.userId);
   }
@@ -560,4 +562,79 @@ test('three different people make requests punishable for a moderator, a mark of
   assert.equal((await view(w, w.mod, ready.code)).json.ready, true);
   answered(await decide(w, w.mod, ready, actioned(3, ['social', 7])), 200, OK);
   assert.deepEqual(sanctionsOf(w, target).map((s) => [s.kind, s.ends_at - s.created_at]), [['social', 7 * DAY]]);
+});
+
+// --- findings of the independent look at 0011 --------------------------------------------------------
+
+test('an offence the administrator has decided again takes no appeal through the old row', async (ctx) => {
+  const { w, target, c } = await stopped(ctx);
+  await later(w, 8 * DAY);
+  await clean(w);
+  answered(await decide(w, w.admin, c, actioned(5, ['suspension', 30])), 200, OK);
+  assert.deepEqual(rows(w, target), [['suspension', 1, 'moderator', 'expired'], ['suspension', 1, 'admin', null]]);
+  // The suspended person's own route is that of the next subphase: here the account is let in again.
+  w.t.db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(target.userId);
+  await login(w, target);
+  const { items } = answered(await own(w, target), 200).json;
+  assert.deepEqual(items.map((s) => [s.state, s.final, s.can_appeal]), [['active', true, false], ['expired', false, false]]);
+  for (const item of items) answered(await appeal(w, target, item.code), 409, { error: 'decision_final' });
+  assert.equal(w.t.db.prepare('SELECT count(*) n FROM appeals').get().n, 0);
+});
+
+test('the administrator who loses the race for a case adds nothing to it', async (ctx) => {
+  // Deciding and passing on with a suspension: the trigger alone would let the first through.
+  for (const send of [(w, c) => decide(w, w.admin, c, actioned(1, ['warning', 0])), (w, c) => escalate(w, w.admin, c, { rule: 1, days: 7 })]) {
+    const w = await world(ctx);
+    const target = await person(w, 'Target');
+    const c = await opened(w, target);
+    const { DB } = w.t.env;
+    let raced = false;
+    w.t.env.DB = { ...DB, batch: async (list) => {
+      if (!raced && list.some((s) => s.sql.includes('UPDATE moderation_cases AS c'))) {
+        raced = true;
+        answered(await decide(w, w.mod, c, { outcome: 'dismissed' }), 200);
+      }
+      return DB.batch(list);
+    } };
+    answered(await send(w, c), 409, { error: 'case_decided' });
+    w.t.env.DB = DB;
+    assert.equal(sanctionsOf(w, target).length, 0);
+  }
+});
+
+test('requests are punishable again only after a report made since the warning', async (ctx) => {
+  const w = await world(ctx);
+  const target = await person(w, 'Target');
+  answered(await decide(w, w.mod, await opened(w, target, { rule: 3 }), actioned(3, ['warning', 0])), 200);
+  await later(w, 2 * DAY, target);
+  const c = await opened(w, target, { rule: 1 });
+  assert.equal((await view(w, w.mod, c.code)).json.ready, false);
+  answered(await decide(w, w.mod, c, actioned(3, ['social', 7])), 409, { error: 'over_scale' });
+  const again = await opened(w, target, { rule: 3 });
+  assert.equal((await view(w, w.mod, again.code)).json.ready, true);
+  answered(await decide(w, w.mod, again, actioned(3, ['social', 7])), 200, OK);
+});
+
+test('the texts of a case nobody decides go after a year', async (ctx) => {
+  const w = await world(ctx);
+  await opened(w, await person(w, 'Target'), { text: 'words' });
+  const texts = () => ({ ...w.t.db.prepare('SELECT text, name_seen FROM reports').get() });
+  w.time.pass(364 * DAY);
+  await clean(w);
+  assert.deepEqual(texts(), { text: 'words', name_seen: 'Target' });
+  w.time.pass(2 * DAY);
+  await clean(w);
+  assert.deepEqual(texts(), { text: null, name_seen: null });
+});
+
+test('a clock behind the rows does not write a time before them', async (ctx) => {
+  // With an appeal the trigger of its answer closes the sanction, without one the route does.
+  for (const appealed of [true, false]) {
+    const { w, target, c } = await stopped(ctx, { appealed });
+    w.time.pass(-30);
+    answered(await decide(w, w.admin, c, { outcome: 'dismissed' }), 200, OK);
+    assert.deepEqual(rows(w, target), [['suspension', 1, 'moderator', 'lifted']]);
+    assert.equal(w.t.db.prepare('SELECT closed_at - created_at AS d FROM sanctions').get().d, 0);
+    if (appealed) assert.equal(w.t.db.prepare('SELECT decided_at - created_at AS d FROM appeals').get().d, 0);
+  }
 });
