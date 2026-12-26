@@ -235,7 +235,7 @@ test('a sign-out elsewhere leads to sign-in, on the screen and at the reading', 
   await expect(expired.page).toHaveURL(/#\/auth\/login/);
 });
 
-test('the card of the overview follows the KPI row and leads to the screen', async ({ app, seed, open }) => {
+test('the card of the overview stands under the place among friends and leads to the screen', async ({ app, seed, open }) => {
   const { page } = await visit(open, seed, { google: 'g-ach-card', games: [814] });
   typical(app, 814);
   let asked = 0;
@@ -243,10 +243,8 @@ test('the card of the overview follows the KPI row and leads to the screen', asy
   await page.goto('/#/me/overview/814');
   await expect(card(page)).toContainText('Рівень 3');
   await expect(card(page)).toContainText('до рівня 4 ще 2 200 XP');
-  expect(await card(page).evaluate((el) => [el.previousElementSibling.className, el.nextElementSibling.querySelector('h2').textContent]))
-    .toEqual(['me-grid', 'WN8 у часі']);
-  await page.getByRole('group', { name: 'Період' }).getByRole('button', { name: '7 днів' }).click();
-  await expect(page.locator('[data-period-label]')).toContainText('7 днів');
+  expect(await card(page).evaluate((el) => [el.previousElementSibling.matches('[data-place]'), el.parentElement.previousElementSibling.querySelector('h2').textContent]))
+    .toEqual([true, 'Останні бої']);
   expect(asked).toBe(1);
   const link = card(page).getByRole('link', { name: 'Усі нагороди' });
   await link.focus();
@@ -267,7 +265,8 @@ for (const [status, body] of [[503, '{"error":"unavailable"}'], [429, '{"error":
     release();
     await expect(card(page)).toHaveCount(0);
     await expect(page.locator('.me-hero .ring')).toBeVisible();
-    await expect(page.locator('.me-chart svg').first()).toBeVisible();
+    await expect(page.locator('[data-today]')).toBeVisible();
+    await expect(page.locator('[data-place]')).toContainText('Поки немає друзів');
     await expect(page.locator('.me-rb-row')).not.toHaveCount(1);
     await expect(page.locator('.me-content')).not.toContainText('Не вдалося');
   });
@@ -284,11 +283,11 @@ for (const [width, height] of WIDTHS) {
     await page.goto('/#/me/overview/816');
     await expect(card(page)).toHaveAttribute('aria-busy', 'true');
     await expect(card(page).getByRole('link')).toBeHidden();
-    await expect(page.locator('[data-kpis] .me-kpi')).toHaveCount(8);
-    await expect(page.locator('[data-latest] .me-rb-row')).toHaveCount(2);
-    await expect(page.locator('[data-daily] .me-daily')).toBeVisible();
+    await expect(page.locator('.me-hero .ring')).toBeVisible();
+    await expect(page.locator('.me-rb-row:not(.me-rb-head)')).toHaveCount(2);
+    await expect(page.locator('[data-place]')).toContainText('Поки немає друзів');
     await still(page);
-    const places = () => page.locator('.me-content > .me-panel, .me-two').evaluateAll((list) => list.map((el) => [el.offsetTop, el.offsetHeight]));
+    const places = () => page.locator('.me-content .me-panel, .me-grid, .me-two').evaluateAll((list) => list.map((el) => [el.offsetTop, el.offsetHeight]));
     const before = await places();
     release();
     await expect(card(page)).toContainText('Рівень 3');
@@ -300,13 +299,14 @@ for (const [width, height] of WIDTHS) {
 test('a card that fails above the window does not move what is being read', async ({ app, seed, open }) => {
   const { page } = await visit(open, seed, { google: 'g-ach-scroll', games: [822] });
   typical(app, 822);
-  await page.setViewportSize({ width: 390, height: 700 });
+  await page.setViewportSize({ width: 390, height: 400 });
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   await routeOnce(page, API, async (route) => { await held; return route.fulfill({ status: 503, json: { error: 'unavailable' } }); });
   await page.goto('/#/me/overview/822');
-  await expect(page.locator('[data-latest] .me-rb-row')).toHaveCount(2);
-  const heading = page.getByRole('heading', { name: 'Останні бої' });
+  await expect(page.locator('.me-rb-row:not(.me-rb-head)')).toHaveCount(2);
+  await expect(page.locator('[data-place]')).toContainText('Поки немає друзів');
+  const heading = page.getByRole('heading', { name: 'Збір статистики' });
   await heading.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
   await still(page);
   await settle(page);

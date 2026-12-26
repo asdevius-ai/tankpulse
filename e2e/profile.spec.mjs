@@ -110,13 +110,13 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
   await a.page.goto('/#/me/overview/990');
   await expect(a.page.getByRole('alert')).toHaveText('Не вдалося завантажити профіль.');
   await a.page.getByRole('button', { name: 'Спробувати ще раз' }).click();
-  await expect(a.page.getByRole('heading', { name: 'WN8 у часі' })).toBeVisible();
+  await expect(a.page.getByRole('heading', { name: 'Останні бої' })).toBeVisible();
   for (const width of [360, 390, 768, 1024, 1440, 1920]) {
     await a.page.setViewportSize({ width, height: 900 });
     expect(await a.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   const sections = {
-    overview: 'WN8 у часі', stats: 'WN8 у часі', battles: 'Історія боїв',
+    overview: 'Останні бої', stats: 'WN8 у часі', battles: 'Історія боїв',
     games: 'WG-акаунти', settings: 'Приватність', security: 'Безпека',
   };
   for (const width of [1440, 390]) {
@@ -124,7 +124,7 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
     for (const [section, title] of Object.entries(sections)) {
       await a.page.goto(`/#/me/${section}/990`);
       await expect(a.page.getByRole('heading', { name: title, exact: true, level: 2 })).toBeVisible();
-      if (section === 'overview' || section === 'stats') {
+      if (section === 'stats') {
         await expect(a.page.locator('.me-chart')).toHaveCount(2);
       }
       if (section === 'battles') await expect(a.page.locator('.me-battle').first()).toBeVisible();

@@ -1,15 +1,15 @@
 // Notifications (Phase 08.2): the screen behind the bell at #/me/notifications and the card of
 // «Налаштування». The rows, their buttons and their motion are those of friends.js.
-import { UNCONFIRMED, UNSENT, authConfig, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my4brhta';
+import { UNCONFIRMED, UNSENT, authConfig, canAddEmail, markNotificationsRead, readOwn, send, syncSession } from './auth.js?v=my4c4f3d';
 import {
   actOn, actsHtml, announce, apiFor, askInPlace, cardName, destructive, failure, friendHref, loading, moveRows, restoreActs, rowClick, sectionKeys,
   settleGone,
-} from './friends.js?v=my4brhta';
-import { moderationCard } from './moderation-mine.js?v=my4brhta';
-import { openReport } from './report.js?v=my4brhta';
-import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my4brhta';
+} from './friends.js?v=my4c4f3d';
+import { moderationCard } from './moderation-mine.js?v=my4c4f3d';
+import { openReport } from './report.js?v=my4c4f3d';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my4c4f3d';
 
-const TEXT = {
+export const TEXT = {
   friend_request: 'Хоче додати вас у друзі',
   friend_accepted: 'Ваш запит у друзі прийнято',
   invite_joined: 'Тут за вашим запрошенням, хоче додати вас у друзі',

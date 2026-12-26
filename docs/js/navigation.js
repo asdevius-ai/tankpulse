@@ -1,6 +1,6 @@
 // The menu of the site (ADR-034): which address opens which tab, the five tabs, the row of sections under
 // the header and the menu of the avatar. Nothing here asks the server; the numbers come from auth.js.
-import { esc, icon, placeIndicator } from './ui.js?v=my4brhta';
+import { esc, icon, placeIndicator } from './ui.js?v=my4c4f3d';
 
 // key, title, short title, icon, address
 const TABS = [

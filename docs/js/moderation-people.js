@@ -1,9 +1,9 @@
 // «Люди» of the panel (Phase 11.4), for administrators: find a person by exact name, public id or friend
 // code, punish or replace a punishment without a case, and lift one. What is typed is never in an address.
-import { STATE, askHtml, decisionForm, effects, initials, liftWords, note, personName, readDraft, sanctionText, saveDraft } from './moderation-decision.js?v=my4brhta';
-import { day, ruleLink, ruleName, stepWord } from './moderation-terms.js?v=my4brhta';
-import { failure, loading } from './friends.js?v=my4brhta';
-import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my4brhta';
+import { STATE, askHtml, decisionForm, effects, initials, liftWords, note, personName, readDraft, sanctionText, saveDraft } from './moderation-decision.js?v=my4c4f3d';
+import { day, ruleLink, ruleName, stepWord } from './moderation-terms.js?v=my4c4f3d';
+import { failure, loading } from './friends.js?v=my4c4f3d';
+import { appear, emptyHtml, esc, icon, play } from './ui.js?v=my4c4f3d';
 
 export const peopleSection = { key: 'people', title: 'Люди', admin: true, paths: ['people'], open };
 

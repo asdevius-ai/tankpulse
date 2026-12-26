@@ -1,6 +1,6 @@
 // One search for players and tanks (ADR-034), in the header and on the first page of a guest. Tanks are
 // found in the browser. Wargaming gets only what can be a nick, never a friend code.
-import { avatar, className, esc, icon, tankHtml } from './ui.js?v=my4brhta';
+import { avatar, className, esc, icon, tankHtml } from './ui.js?v=my4c4f3d';
 
 const plain = (text) => text.toLowerCase().replace(/[\s.\-_/()«»]/g, '');
 // Cyrillic letters that people type for the same tank names.

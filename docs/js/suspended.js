@@ -1,9 +1,9 @@
 // The page of a suspended person at #/suspended (Phase 11.4, project-docs/MODERATION_API.md). Sign-in has
 // given a pass instead of a session: half an hour, and it opens only what is shown here. Nothing of the
 // profile is asked for, and no name is in the address, the title or a storage.
-import { authPage, call, forgetSignedIn } from './auth.js?v=my4brhta';
-import { appealFormHtml, appealHtml, appealOver, appealProblem, countAppeal, day, ruleLink, stepWord, untilWords } from './moderation-terms.js?v=my4brhta';
-import { esc, icon } from './ui.js?v=my4brhta';
+import { authPage, call, forgetSignedIn } from './auth.js?v=my4c4f3d';
+import { appealFormHtml, appealHtml, appealOver, appealProblem, countAppeal, day, ruleLink, stepWord, untilWords } from './moderation-terms.js?v=my4c4f3d';
+import { esc, icon } from './ui.js?v=my4c4f3d';
 
 // The words of an appeal that could not be sent, for the same sanction after another sign-in.
 let kept = { code: '', text: '' };

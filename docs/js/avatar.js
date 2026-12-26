@@ -1,5 +1,5 @@
 // The avatar of a profile: initials or one of the built-in emblems. Shared by Player Center and the header.
-import { esc } from './ui.js?v=my4brhta';
+import { esc } from './ui.js?v=my4c4f3d';
 
 // Sixteen built-in avatars (kind "builtin", id 1..16): flat emblems on a hue-derived gradient. No uploads in Phase 05.
 export const EMBLEMS = [

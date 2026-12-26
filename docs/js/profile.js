@@ -2,23 +2,24 @@
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
 import {
   UNCONFIRMED, UNSENT, adoptSession, authConfig, call, inviteWayBack, readOwn, refreshSocialSummary, returnToInvite, send, showPerson, viewAccount,
-} from './auth.js?v=my4brhta';
-import { EMBLEMS, avatar } from './avatar.js?v=my4brhta';
-import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my4brhta';
-import { viewRatings } from './boards.js?v=my4brhta';
-import { readBattle } from './battledata.js?v=my4brhta';
-import { CONFIG } from './config.js?v=my4brhta';
-import { tooMany, viewFriends } from './friends.js?v=my4brhta';
-import { viewModeration } from './moderation.js?v=my4brhta';
-import { pageTitle } from './navigation.js?v=my4brhta';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my4brhta';
-import { viewFriend } from './friend.js?v=my4brhta';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my4brhta';
-import { rollingWn8, summarize } from './wn8.js?v=my4brhta';
+} from './auth.js?v=my4c4f3d';
+import { EMBLEMS, avatar } from './avatar.js?v=my4c4f3d';
+import { viewAchievements } from './achievements.js?v=my4c4f3d';
+import { viewRatings } from './boards.js?v=my4c4f3d';
+import { readBattle } from './battledata.js?v=my4c4f3d';
+import { CONFIG } from './config.js?v=my4c4f3d';
+import { tooMany, viewFriends } from './friends.js?v=my4c4f3d';
+import { viewModeration } from './moderation.js?v=my4c4f3d';
+import { pageTitle } from './navigation.js?v=my4c4f3d';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my4c4f3d';
+import { syncTag, trackTag, viewOverview } from './overview.js?v=my4c4f3d';
+import { viewFriend } from './friend.js?v=my4c4f3d';
+import { battleHead, battleRows, historySegments, nextSort, option, tankOptions } from './history.js?v=my4c4f3d';
+import { rollingWn8, summarize } from './wn8.js?v=my4c4f3d';
 import {
-  accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
-  tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my4brhta';
+  changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
+  tankHtml, wn8Html,
+} from './ui.js?v=my4c4f3d';
 
 const PRIVACY = {
   profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],
@@ -26,12 +27,8 @@ const PRIVACY = {
   achievements: ['Нагороди', 'Рівень і ступені нагород. З них приблизно видно, скільки ви граєте'], leaderboard: ['Рейтинги', ''],
 };
 const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Усі' };
-const TRACKING = {
-  collecting: ['good', 'Збір увімкнено'], starting: ['warn', 'Збір запускається'], paused: ['warn', 'Збір на паузі'], stopped: ['bad', 'Збір вимкнено'],
-};
 const DAY = 86400;
 const dayShort = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const dayShortLocal = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
 // Staggered entrance for the panels of a section; the site's .rise animation honours prefers-reduced-motion.
 export function reveal(container) {
   container.querySelectorAll(':scope > .me-panel, :scope > form, .me-grid > *, .me-two > .me-panel, .me-two > form, .me-stack > .me-panel').forEach((el, i) => {
@@ -47,24 +44,6 @@ const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + n
 
 export { avatar };
 
-const trackTag = (game) => {
-  const [tone, text] = TRACKING[game.tracking] || ['', game.tracking];
-  return `<span class="tag ${tone}"><i class="dot-s"></i>${esc(text)}</span>`;
-};
-const syncTag = (game) => (game.tokens.length
-  ? `<span class="tag good">${icon('puzzle')}BattleSync: ключ є</span>`
-  : `<span class="tag warn">${icon('puzzle')}BattleSync: немає ключа</span>`);
-const collectNote = (game) => {
-  if (game.tracking === 'paused') return `Збір на паузі${game.paused_at ? ' з ' + fmtDate(game.paused_at) : ''}. Бої, зіграні під час паузи, не записуються.`;
-  if (game.tracking === 'starting') return 'Чекаємо першого знімка Wargaming. Далі нові бої записуватимуться автоматично.';
-  return `Нові бої записуються автоматично.${game.last_battle_time ? ' Останній бій у WG: ' + ago(game.last_battle_time) + '.' : ''}`;
-};
-const syncNote = (game) => {
-  if (!game.tokens.length) return 'Ключа немає: мод BattleSync не може надсилати бої цього акаунта.';
-  const used = Math.max(0, ...game.tokens.map((key) => key.last_used_at || 0));
-  return used ? `Ключ востаннє використано ${ago(used)}.` : 'Ключ створено, ще не використовувався.';
-};
-
 function drawStrip(root) {
   const { profile, games, game, section, switchable } = root.ctx;
   const pills = switchable && games.length > 1
@@ -74,7 +53,7 @@ function drawStrip(root) {
   showPerson(profile);
   if (!root.querySelector('.me-identity')) return;
   root.querySelector('.me-identity').innerHTML = `${avatar(profile)}
-    <div class="me-id"><h1>${esc(profile.name || 'Профіль')}</h1><p>${profile.bio ? esc(profile.bio) : 'Опис не заповнено.'}</p>
+    <div class="me-id"><h1 tabindex="-1">${esc(profile.name || 'Профіль')}</h1><p>${profile.bio ? esc(profile.bio) : 'Опис не заповнено.'}</p>
       <div class="me-meta"><span>${icon('calendar')}З нами з ${fmtDate(profile.created_at)}</span>${primary ? `<span>${icon('tank')}${esc(primary.nickname)} · EU</span>` : ''}</div></div>
     <div class="me-side">${pills}${game ? `<div class="me-tags">${trackTag(game)}${syncTag(game)}</div>` : ''}</div>`;
 }
@@ -143,13 +122,6 @@ function drawCharts(panel, rows, expected, from, to) {
     <div class="me-daily-axis"><span>${dayShort.format(first * 1000)}</span><span>${dayShort.format(last * 1000)}</span></div>`;
 }
 
-function recentRows(items, state, game) {
-  return items.map((b, i) => `<a class="me-rb-row" ${idx(i)} href="${route('battles', game)}">
-    <span class="me-rb-t">${dayShortLocal.format(b.ts * 1000)} ${timeShort.format(b.ts * 1000)}</span>${tankHtml(state.veh, b.tank_id, false)}
-    <span class="me-rb-r">${resultHtml(b)}</span><span class="num"><span class="sr-only">Шкода </span>${fmt0(b.damage)}</span>
-    ${wn8Html(summarize([b], state.ev).wn8, '', 'sm')}</a>`).join('');
-}
-
 function tankRows(rows, state, key, ascending) {
   const sort = {
     battles: (r) => r.battles, wn8: (r) => summarize([r], state.ev).wn8 ?? -1, wr: (r) => pct(r.wins, r.battles),
@@ -160,47 +132,21 @@ function tankRows(rows, state, key, ascending) {
     <td class="num">${fmt0(per(r.damage, r.battles))}</td><td class="num">${fmt2(per(r.frags, r.battles))}</td><td class="num">${fmtPct(pct(r.survived, r.battles))}</td></tr>`).join('');
 }
 
-async function statistics(panel, game, state, section, signal) {
-  const overview = section === 'overview';
+async function statistics(panel, game, state, signal) {
   const id = game.account_id;
-  const [recent, lifetime] = overview ? await Promise.all([
-    api('stats', { game: id }, signal),
-    api('lifetime', { game: id }, signal),
-  ]) : [];
-  const base = overview ? null : await api('stats', { game: id, from: 0 }, signal);
+  const base = await api('stats', { game: id, from: 0 }, signal);
   const ui = { range: 30, tank: '', sortKey: 'battles', ascending: false };
   const rangeSegment = () => segment('range', 'Період', [[7, '7 днів'], [30, '30 днів'], [90, '90 днів']], ui.range);
-  let hero = '';
-  if (overview) {
-    const recentWn8 = summarize(recent.tanks, state.ev).wn8;
-    const band = bandInfo(recentWn8);
-    const life = summarize(lifetime.tanks, state.ev);
-    hero = `<section class="me-panel me-hero">${wn8Ring(recentWn8, 'Recent WN8')}
-      <div class="me-hero-txt"><div class="me-eyebrow">Останні 100 боїв · ${fmt0(recent.battles)}</div>
-        ${band?.next ? `<div class="bar" style="--c:${accentFor(recentWn8)}"><i style="--w:${(band.progress * 100).toFixed(0)}%"></i></div>
-          <p class="muted small">до «${esc(band.next.label)}» ще ${fmt0(band.toNext)}</p>` : ''}
-        ${lifetime.tanks.length ? `<div class="me-life"><div><span>WN8 за весь час (WG)</span><b>${wn8Html(life.wn8, '', 'sm')}</b></div>
-          <div><span>Бої (WG)</span><b>${fmt0(life.battles)}</b></div><div><span>Вінрейт (WG)</span><b>${fmtPct(pct(life.wins, life.battles))}</b></div></div>`
-    : '<p class="muted small">Знімок Wargaming ще недоступний.</p>'}
-        <p class="muted small">Recent WN8 і показники поруч — з історії, яку записав TankPulse. «Весь час» — публічні дані Wargaming${CONFIG.WG_APP_ID ? `, як на сторінці <a href="#/overall/${id}">«Загальна статистика»</a>` : ''}.</p></div></section>`;
-  }
-  panel.innerHTML = `${overview ? `<div class="me-grid">${hero}<section class="me-panel"><div class="me-sec"><h2>Динаміка показників</h2><span data-range-box></span></div>
-      <div data-kpis aria-live="polite"></div></section></div>${progressSlot(id)}` : `<section class="me-panel"><div class="me-sec"><h2>Показники</h2><div class="me-filters"><span data-range-box></span>
+  panel.innerHTML = `<section class="me-panel"><div class="me-sec"><h2>Показники</h2><div class="me-filters"><span data-range-box></span>
       <label class="me-field">Танк <select name="tank">${option('', 'Усі танки')}${base.tanks.map((t) => option(t.tank_id, state.veh[t.tank_id]?.n || `Танк #${t.tank_id}`)).join('')}</select></label></div></div>
-      <div data-kpis aria-live="polite"></div></section>`}
+      <div data-kpis aria-live="polite"></div></section>
     <section class="me-panel"><div class="me-sec"><h2>WN8 у часі</h2><span class="muted small" data-period-label></span></div>
       <div class="me-chart me-chart-wrap" data-chart></div></section>
     <section class="me-panel me-chart"><div class="me-sec"><h2>Бої за день</h2></div><div data-daily></div></section>
-    ${overview ? `<div class="me-two"><section class="me-panel"><div class="me-sec"><h2>Останні бої</h2><a class="link-b" href="${route('battles', id)}">Уся історія ${icon('next')}</a></div>
-        <div class="me-rb"><div class="me-rb-row me-rb-head" aria-hidden="true"><span>Дата</span><span>Танк</span><span>Результат</span><span>Шкода</span><span>WN8</span></div><div data-latest></div></div></section>
-      <div class="me-stack"><section class="me-panel"><div class="me-sec"><h2>Найчастіші танки</h2><a class="link-b" href="${route('stats', id)}">Усі ${icon('next')}</a></div><div class="me-tl" data-top></div></section>
-        <section class="me-panel me-status"><div class="me-sec"><h2>Збір статистики</h2></div>
-          <div class="me-status-row">${trackTag(game)}<span class="muted small">${esc(collectNote(game))}</span></div>
-          <div class="me-status-row">${syncTag(game)}<span class="muted small">${esc(syncNote(game))}</span></div>
-          <a class="btn sm" href="${route('games', id)}">Керувати акаунтами</a></section></div></div>` : `<section class="me-panel"><div class="me-sec"><h2>По танках</h2></div><div data-tanks></div></section>`}`;
+    <section class="me-panel"><div class="me-sec"><h2>По танках</h2></div><div data-tanks></div></section>`;
   let request = 0;
   reveal(panel);
-  countUp(panel.querySelector('.me-hero') || panel, 1200);
+  countUp(panel, 1200);
   const drawRange = () => { panel.querySelector('[data-range-box]').innerHTML = rangeSegment(); };
   async function load() {
     const run = ++request;
@@ -219,32 +165,24 @@ async function statistics(panel, game, state, section, signal) {
         kpiBox.innerHTML = empty('search', 'За цей період боїв немає', 'Виберіть довший період або інший танк.');
         panel.querySelector('[data-chart]').innerHTML = '';
         panel.querySelector('[data-daily]').innerHTML = '';
-        const tanksBox = panel.querySelector('[data-tanks]');
-        if (tanksBox) tanksBox.innerHTML = '';
-        const top = panel.querySelector('[data-top]');
-        if (top) top.innerHTML = '<p class="muted small">Боїв за цей період немає.</p>';
+        panel.querySelector('[data-tanks]').innerHTML = '';
         return;
       }
       kpiBox.innerHTML = kpis(current.tanks, state.ev, previous.battles ? previous.tanks : null);
       countUp(kpiBox, 800);
       drawCharts(panel, current.daily, state.ev, from, to);
       const tanks = current.tanks.slice().sort((a, b) => b.battles - a.battles);
-      const top = panel.querySelector('[data-top]');
-      if (top) top.innerHTML = tanks.slice(0, 6).map((r, i) => `<div class="me-tl-row" ${idx(i)}>${tankHtml(state.veh, r.tank_id, false)}
-        <span class="muted small num">${fmt0(r.battles)} боїв</span>${wn8Html(summarize([r], state.ev).wn8, '', 'sm')}</div>`).join('');
       const tanksBox = panel.querySelector('[data-tanks]');
-      if (tanksBox) {
-        const head = (key, label) => `<th scope="col" class="num"${ui.sortKey === key ? ` aria-sort="${ui.ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${key}">${label}${ui.sortKey === key ? (ui.ascending ? ' ▲' : ' ▼') : ''}</button></th>`;
-        tanksBox.innerHTML = `<div class="me-table" tabindex="0" role="region" aria-label="Статистика за танками"><table><thead><tr><th scope="col">Танк</th>
-          ${head('battles', 'Бої')}${head('wn8', 'WN8')}${head('wr', 'Вінрейт')}${head('dmg', 'Шкода')}${head('frags', 'Фраги')}${head('surv', 'Вижив.')}</tr></thead>
-          <tbody>${tankRows(tanks, state, ui.sortKey, ui.ascending)}</tbody></table></div>`;
-        tanksBox.querySelectorAll('[data-sort]').forEach((button) => button.addEventListener('click', () => {
-          const key = button.dataset.sort;
-          ui.ascending = ui.sortKey === key ? !ui.ascending : false;
-          ui.sortKey = key;
-          load();
-        }));
-      }
+      const head = (key, label) => `<th scope="col" class="num"${ui.sortKey === key ? ` aria-sort="${ui.ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-sort="${key}">${label}${ui.sortKey === key ? (ui.ascending ? ' ▲' : ' ▼') : ''}</button></th>`;
+      tanksBox.innerHTML = `<div class="me-table" tabindex="0" role="region" aria-label="Статистика за танками"><table><thead><tr><th scope="col">Танк</th>
+        ${head('battles', 'Бої')}${head('wn8', 'WN8')}${head('wr', 'Вінрейт')}${head('dmg', 'Шкода')}${head('frags', 'Фраги')}${head('surv', 'Вижив.')}</tr></thead>
+        <tbody>${tankRows(tanks, state, ui.sortKey, ui.ascending)}</tbody></table></div>`;
+      tanksBox.querySelectorAll('[data-sort]').forEach((button) => button.addEventListener('click', () => {
+        const key = button.dataset.sort;
+        ui.ascending = ui.sortKey === key ? !ui.ascending : false;
+        ui.sortKey = key;
+        load();
+      }));
     } catch (error) {
       if (run !== request || signal.aborted) return;
       if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
@@ -258,15 +196,9 @@ async function statistics(panel, game, state, section, signal) {
     drawRange();
     load();
   });
-  panel.querySelector('select[name=tank]')?.addEventListener('change', (event) => { ui.tank = event.target.value; load(); });
+  panel.querySelector('select[name=tank]').addEventListener('change', (event) => { ui.tank = event.target.value; load(); });
   drawRange();
-  const latest = panel.querySelector('[data-latest]');
-  await Promise.all([load(), latest && api('battles', { game: id, limit: 8 }, signal).then(({ items }) => {
-    latest.innerHTML = recentRows(items, state, id) || empty('list', 'Боїв немає', 'Записаних боїв ще немає.');
-  }).catch(() => { latest.textContent = 'Не вдалося завантажити останні бої.'; })]);
-  // Read last and not awaited: it spends the same budget of reads, and nothing here may wait for it.
-  const slot = panel.querySelector('[data-progress]');
-  if (slot && !signal.aborted) void loadProgress(slot, id, signal);
+  await load();
 }
 
 // ---------------------------------------------------------------------- history
@@ -691,7 +623,7 @@ export async function viewProfile(root, where, state, signal) {
     root.ctx = { profile, games, game, section: page, switchable: own };
     root.innerHTML = `${own ? '<header class="me-strip me-identity rise"></header>' : `<h1 class="sr-only">${esc(pageTitle(page))}</h1>`}<div class="me-content"></div>`;
     drawStrip(root);
-    if (page !== 'friends' || person) void refreshSocialSummary();
+    const social = page !== 'friends' || person ? refreshSocialSummary() : null;
     const panel = root.querySelector('.me-content');
     if (page === 'games' || page === 'security') { await viewAccount(panel, page); reveal(panel); }
     else if (page === 'settings') await settings(panel, root, signal);
@@ -713,13 +645,16 @@ export async function viewProfile(root, where, state, signal) {
       // Another section of the same page opens in its place (app.js), unless an action is still running.
       root.openSection = (next) => !person && !next.person && next.page === page && !root.inert && !signal.aborted && panel.openSection(next.section);
     }
+    else if (page === 'overview') {
+      await viewOverview(panel, { game, games: games.length, state, signal, api, social, renderAvatar: avatar, reveal, onSocialChange: refreshSocialSummary });
+    }
     else if (!game) {
       panel.innerHTML = `<section class="me-panel">${empty('tank', 'Прив’яжіть WG-акаунт',
         'Профіль поки без гри: статистики й історії боїв немає. Прив’язка підтверджується входом через Wargaming (EU), після неї TankPulse починає збирати бої цього акаунта.',
         `<a class="btn gold" href="#/me/games">${icon('link')}Перейти до WG-акаунтів</a>`)}</section>`;
     } else if (page === 'achievements') await viewAchievements(panel, { game: game.account_id, veh: state.veh, signal, reveal });
     else if (page === 'battles') await history(panel, game.account_id, state, signal);
-    else await statistics(panel, game, state, page, signal);
+    else await statistics(panel, game, state, signal);
     const invite = !signal.aborted && await inviteWayBack(page);
     if (invite && !signal.aborted) panel.insertAdjacentHTML('afterbegin', `<a class="link-b rt-back" href="#/invite/${invite}">${icon('back')}До запрошення</a>`);
   } catch (error) {

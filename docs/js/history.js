@@ -1,10 +1,10 @@
 // The battle history: what the own tab (profile.js) and the one on the page of a friend draw alike,
 // and the list of a friend itself (Phase 07.5). The battles of a friend live in the closure of
 // friendHistory() only and go with the tab.
-import { failure, loading, tooMany } from './friends.js?v=my4brhta';
-import { noteHtml } from './ratings.js?v=my4brhta';
-import { summarize } from './wn8.js?v=my4brhta';
-import { appear, emptyHtml, esc, fmt0, icon, play, segment, tankHtml, wn8Html } from './ui.js?v=my4brhta';
+import { failure, loading, tooMany } from './friends.js?v=my4c4f3d';
+import { noteHtml } from './ratings.js?v=my4c4f3d';
+import { summarize } from './wn8.js?v=my4c4f3d';
+import { appear, emptyHtml, esc, fmt0, icon, play, segment, tankHtml, wn8Html } from './ui.js?v=my4c4f3d';
 
 const DAY = 86400;
 const PAGE = 25;

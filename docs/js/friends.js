@@ -1,6 +1,6 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my4brhta';
-import { openReport, reportsOn } from './report.js?v=my4brhta';
-import { appear, ease, esc, flashCopied, fmtDate, icon, play, pop, reduced } from './ui.js?v=my4brhta';
+import { INVITE_CODE, call, send } from './auth.js?v=my4c4f3d';
+import { openReport, reportsOn } from './report.js?v=my4c4f3d';
+import { appear, ease, esc, flashCopied, fmtDate, icon, play, pop, reduced } from './ui.js?v=my4c4f3d';
 
 const labels = {
   accept: 'Прийняти', decline: 'Відхилити', cancel: 'Скасувати', remove: 'Видалити',

@@ -1,22 +1,22 @@
-import { CONFIG } from './config.js?v=my4brhta';
-import { rollingWn8, summarize } from './wn8.js?v=my4brhta';
+import { CONFIG } from './config.js?v=my4c4f3d';
+import { rollingWn8, summarize } from './wn8.js?v=my4c4f3d';
 import {
   accentFor, ago, avatar, bandBar, countUp, dayLabel, emptyHtml, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my4brhta';
-import { setupSearch } from './search.js?v=my4brhta';
-import { setupServices, viewMods, viewPm, viewTank, viewThresholds } from './services.js?v=my4brhta';
-import { viewBattle } from './battle.js?v=my4brhta';
+} from './ui.js?v=my4c4f3d';
+import { setupSearch } from './search.js?v=my4c4f3d';
+import { setupServices, viewMods, viewPm, viewTank, viewThresholds } from './services.js?v=my4c4f3d';
+import { viewBattle } from './battle.js?v=my4c4f3d';
 import {
   authConfig, initAuth, isGuest, isSignedIn, leaveInvite, onAccountChange, onSession, paintSocialIndicators, readPerson, refreshSocialSummary, setAway, syncSession,
   viewAuthRoute,
-} from './auth.js?v=my4brhta';
-import { drawSections, drawTabs, guestHtml, markTab, place, titleOf } from './navigation.js?v=my4brhta';
-import { viewProfile } from './profile.js?v=my4brhta';
-import { viewInvite } from './invite.js?v=my4brhta';
-import { viewUnsubscribe } from './unsubscribe.js?v=my4brhta';
-import { viewRules } from './rules-page.js?v=my4brhta';
-import { viewSuspended } from './suspended.js?v=my4brhta';
+} from './auth.js?v=my4c4f3d';
+import { drawSections, drawTabs, guestHtml, markTab, place, titleOf } from './navigation.js?v=my4c4f3d';
+import { viewProfile } from './profile.js?v=my4c4f3d';
+import { viewInvite } from './invite.js?v=my4c4f3d';
+import { viewUnsubscribe } from './unsubscribe.js?v=my4c4f3d';
+import { viewRules } from './rules-page.js?v=my4c4f3d';
+import { viewSuspended } from './suspended.js?v=my4c4f3d';
 
 const app = document.getElementById('app');
 const tabs = document.querySelector('.tabs');

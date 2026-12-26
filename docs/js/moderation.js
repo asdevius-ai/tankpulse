@@ -5,14 +5,14 @@
 // `paths` are the words after #/me/moderation/ that lead to it ('' for the address without one). open()
 // draws into `view` and returns { refresh() }; `context` is described at viewModeration. peek() is the number
 // of its tab while another section is shown.
-import { call, confirmByGoogle, send } from './auth.js?v=my4brhta';
-import { appealsSection } from './moderation-appeals.js?v=my4brhta';
-import { casesSection } from './moderation-cases.js?v=my4brhta';
-import { logSection } from './moderation-log.js?v=my4brhta';
-import { peopleSection } from './moderation-people.js?v=my4brhta';
-import { teamSection } from './moderation-team.js?v=my4brhta';
-import { announce, failure, sectionKeys, nextTab } from './friends.js?v=my4brhta';
-import { appear, esc, icon, play } from './ui.js?v=my4brhta';
+import { call, confirmByGoogle, send } from './auth.js?v=my4c4f3d';
+import { appealsSection } from './moderation-appeals.js?v=my4c4f3d';
+import { casesSection } from './moderation-cases.js?v=my4c4f3d';
+import { logSection } from './moderation-log.js?v=my4c4f3d';
+import { peopleSection } from './moderation-people.js?v=my4c4f3d';
+import { teamSection } from './moderation-team.js?v=my4c4f3d';
+import { announce, failure, sectionKeys, nextTab } from './friends.js?v=my4c4f3d';
+import { appear, esc, icon, play } from './ui.js?v=my4c4f3d';
 
 const SECTIONS = [casesSection, appealsSection, peopleSection, logSection, teamSection];
 const ROLE = { admin: ['gold', 'Адміністратор'], moderator: ['', 'Модератор'] };
