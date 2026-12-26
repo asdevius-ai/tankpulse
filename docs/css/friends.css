@@ -1,6 +1,5 @@
 /* Friends is built from the shared Player Center parts (profile.css, reference in DESIGN_05_4.md).
    Only what no other section needs is here. */
-.me-view #friends-tab-requests .count { color: var(--gold); }
 .me-view .friends-panel .me-error p:last-child { margin-bottom: 2px; }
 .me-view .friends-panel :is(.me-acts, .me-error) a { text-decoration: underline; }
 
@@ -14,7 +13,7 @@
 .me-view [data-invite-setting] { min-height: 44px; margin-block: -14px; }
 
 /* Motion: friends.js plays what belongs to one change, this is the leaving row, hover and press. */
-.me-view :is(#friends-tab-panel, .notices-panel) { position: relative; }
+.me-view :is(.friends-view, .notices-panel) { position: relative; }
 .me-view .friends-ghost { position: absolute; inset-inline: 17px; z-index: 1; display: flex; align-items: center; gap: 12px; padding-block: 11px; pointer-events: none; }
 .me-view .friends-panel .btn { transition: background .2s, border-color .2s, transform .15s var(--ease), filter .2s, opacity .2s .15s; }
 .me-view .friends-copied .ico { color: var(--good); }
@@ -23,3 +22,4 @@
   .me-view .friends-person :is(.ava, .r-ico) { transition: transform .3s var(--ease); }
   .me-view .friends-person:hover :is(.ava, .r-ico) { transform: rotate(-4deg) scale(1.05); }
 }
+.friends-panel [data-friends-find][hidden] { display: none; }

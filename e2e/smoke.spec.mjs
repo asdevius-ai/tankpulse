@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.mjs';
-import { registerByEmail, accountLink, expectSignedOut, openSection } from './support/helpers.mjs';
+import { registerByEmail, signInLink, expectSignedOut, openSection } from './support/helpers.mjs';
 
 test('site loads from the isolated origin without console errors', async ({ page, context }) => {
   const errors = [];
@@ -8,7 +8,7 @@ test('site loads from the isolated origin without console errors', async ({ page
   page.on('request', (r) => requested.add(new URL(r.url()).origin));
   await page.goto('/');
   await expect(page.locator('#app')).toBeVisible();
-  await expect(accountLink(page)).toBeVisible();
+  await expect(signInLink(page)).toBeVisible();
   await expectSignedOut(page);
   expect(errors).toEqual([]);
   expect([...requested]).toEqual([new URL(page.url()).origin]);
@@ -68,7 +68,7 @@ test('every page and answer forbids foreign scripts and frames, and the pages ob
     expect(headers['content-security-policy'], path).toContain("frame-ancestors 'none'");
     expect(headers['x-frame-options'], path).toBe('DENY');
   }
-  for (const hash of ['#/', '#/overall', '#/services', '#/rules', '#/me', '#/me/friends', '#/me/ratings', '#/me/settings', '#/me/security']) {
+  for (const hash of ['#/', '#/overall', '#/ratings', '#/mods', '#/rules', '#/me', '#/me/friends', '#/me/ratings', '#/me/settings', '#/me/security']) {
     await page.goto('/' + hash);
     await expect(page.locator('#app')).not.toBeEmpty();
   }

@@ -2,7 +2,7 @@
 // process (as the Worker would create them after a verified sign-in); time is moved by aging
 // stored timestamps, so nothing waits for 15 minutes.
 import { test, expect } from './fixtures.mjs';
-import { RECENT_PLUS, age, apiGet, apiPost, count, extraSession, viaProvider, expectSignedIn, expectSignedOut, bell, openSection } from './support/helpers.mjs';
+import { RECENT_PLUS, age, apiGet, apiPost, count, extraSession, expectSignedIn, expectSignedOut, bell, openSection } from './support/helpers.mjs';
 
 const note = (page) => page.locator('.auth .note');
 const toast = (page) => page.locator('#toasts .toast').last();

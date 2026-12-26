@@ -1,6 +1,4 @@
 /* Player Center (Phase 05, concept D). Every rule is scoped to .me-view so other pages keep their own look. */
-html:has(.me-view:is([data-section="friends"], [data-section="ratings"], [data-section="notifications"])) { scrollbar-gutter: stable; }
-body:has(.me-view) #status { display: none; }
 body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; max-width: 1240px; margin-inline: auto; padding-bottom: 32px; }
 .me-view h1, .me-view h2, .me-view h3, .me-view h4, .me-view p, .me-view dl, .me-view ul { margin: 0; }
@@ -57,7 +55,6 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-navigation nav [aria-current] { color: var(--text); border-bottom-color: var(--gold); }
 .me-navigation nav [aria-current] .ico { color: var(--gold); }
 .me-incoming-count { color: var(--gold); font-variant-numeric: tabular-nums; }
-.auth-incoming-dot:not([hidden]) { display: inline-block; width: 7px; height: 7px; margin-inline-start: 8px; border-radius: 50%; background: var(--gold); vertical-align: middle; }
 
 /* Panels and layout */
 .me-content { display: grid; gap: 16px; min-width: 0; }
@@ -138,9 +135,10 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
 .me-more { text-align: center; }
 .me-status-line { min-height: 1em; color: var(--muted); font-size: 13px; }
 .me-empty { text-align: center; padding: 38px 20px; color: var(--muted); display: grid; justify-items: center; gap: 6px; }
-.me-empty .ico { width: 38px; height: 38px; color: var(--faint); }
+/* The icon of the message, not the one of its button. */
+.me-empty > .ico { width: 38px; height: 38px; color: var(--faint); }
 .me-empty b { color: var(--text); font-size: 16px; }
-.me-empty p { max-width: 460px; font-size: 13.5px; }
+.me-empty p { margin: 0; max-width: 460px; font-size: 13.5px; }
 .me-empty .btn { margin-top: 10px; }
 .me-error { display: flex; gap: 12px; padding: 16px; border-radius: 14px; background: rgba(255, 107, 107, .07); border: 1px solid rgba(255, 107, 107, .28); }
 .me-error > .ico { width: 24px; height: 24px; color: var(--bad); margin-top: 2px; flex: none; }
@@ -241,6 +239,7 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .rules-page .me-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; }
   .rules-page .me-table tr.on { border-color: var(--gold); background: rgba(242, 194, 94, .1); }
   .rules-page .me-table tbody tr.on > * { background: none; }
+  .rules-page .me-table td.none { display: none; }
   .me-view.rules-page .rules-n { margin-block: 0; }
 }
 
@@ -252,15 +251,13 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .me-tags { justify-content: flex-start; }
   .me-view .games { grid-template-columns: minmax(0, 1fr); }
 }
-/* Fonts of other systems are up to a quarter wider than those of Windows, so eight sections side by side are
-   closer below 1200px and stand in two even rows on a tablet. The row can wrap at any width. */
-@media (max-width: 1200px) { .me-navigation nav a { padding-inline: 8px; } }
-@media (max-width: 1080px) { .me-navigation nav a { flex: 1 1 22%; justify-content: center; } }
 @media (max-width: 760px) {
   .me-strip { padding: 12px; gap: 8px 12px; }
   .me-id h1 { font-size: 21px; }
-  .me-navigation nav a { flex: 1 1 31%; justify-content: center; padding: 8px 4px; font-size: 13px; }
-  .me-navigation nav a .ico { display: none; }
+  .me-navigation nav a { justify-content: center; font-size: 13px; }
+  .me-view .me-pills a { display: inline-flex; align-items: center; min-height: 44px; }
+  .me-view .btn, .me-view .me-seg button, .me-view input:not([type=checkbox], [type=radio]) { min-height: 44px; }
+  .me-view .link-b { min-height: 44px; }
   .me-hero { grid-template-columns: auto minmax(0, 1fr); }
   .me-life { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .me-hero .ring { width: 96px; height: 96px; }
@@ -283,14 +280,8 @@ body:has(.me-view) { --faint: #a0a9b5; --muted: #bac2cc; }
   .me-battle .num { text-align: left; }
   .me-battle .l { display: block; font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; }
   .me-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  /* The sections take the second line. Wide letters of another system wrap instead of scrolling sideways. */
-  body:has(.me-view) .top-in { gap: 4px 8px; }
-  body:has(.me-view) .top-in .brand { flex: 1 1 min-content; }
-  body:has(.me-view) .top-in .tabs { position: static; order: 1; flex: 1 0 100%; flex-wrap: wrap; background: transparent; padding: 0; border: 0; box-shadow: none; }
-  body:has(.me-view) .tabs a { flex-direction: row; gap: 4px; min-height: 40px; }
-  body:has(.me-view) .tabs a .ico { width: 16px; height: 16px; }
-  body:has(.me-view) #app, body:has(.me-view) .foot { padding-bottom: 40px; }
-  body:has(.me-view) .toasts { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  /* Above the bar with the tabs. */
+  .me-view .me-feedback:not(:empty), .me-view .me-alert:not(:empty) { bottom: calc(88px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .me-view *, .me-view *::before, .me-view *::after { animation: none !important; transition: none !important; }

@@ -72,11 +72,11 @@ test('the full circle: blocked, the pass by password, an appeal, lifted, and the
   await expect(them.page.locator('.friends-person')).toContainText('Laurel');
   await blockedByModerator(open, app, seed, mod, target);
   await them.page.reload();
-  await expect(them.page).toHaveURL(/#\/auth\/login/);
+  await expectSignedOut(them.page);
+  await expect(them.page.locator('body')).not.toContainText('Laurel');
 
   const page = them.page;
   const paths = [];
-  const documentTitle = await page.title();
   page.on('request', (r) => { if (r.url().includes('/api/')) paths.push(new URL(r.url()).pathname); });
   await signIn(page, target);
   await expectSignedOut(page);
@@ -86,7 +86,7 @@ test('the full circle: blocked, the pass by password, an appeal, lifted, and the
   await expect(view(page).locator('h2').first()).toHaveText(/^До \d+ .+ \d{4} р\., \d\d:\d\d$/);
   await expect(view(page)).toContainText('не видалені');
   expect(paths.filter((p) => p.startsWith('/api/me') || p.startsWith('/api/staff'))).toEqual([]);
-  expect(await page.title()).toBe(documentTitle);
+  expect(await page.title()).toBe('TankPulse — статистика World of Tanks');
   const held = await page.evaluate(() => JSON.stringify([location.href, sessionStorage, localStorage]));
   for (const secret of ['Birchwood', REPORTER, target.email]) {
     expect(held).not.toContain(secret);

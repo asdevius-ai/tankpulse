@@ -1,6 +1,6 @@
 // The bell, the screen «Сповіщення», the card of the settings and the header (Phase 08.2).
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, cookieFor, fits, holdEnter, inReach, readAll, recordMotion, RELATION_LISTS, settle, setHidden, setProfile, still, viaProvider, widerText, bell, bellNumber, accountDot, profileMenu, accountLink, expectSignedOut, headerLinks, statusLine, siteLinks, friendsNumber } from './support/helpers.mjs';
+import { apiGet, apiSend, cookieFor, fits, holdEnter, inReach, readAll, recordMotion, RELATION_LISTS, settle, setHidden, setProfile, still, viaProvider, widerText, bell, bellNumber, expectSignedOut, headerLinks, siteLinks, friendsNumber, accountName } from './support/helpers.mjs';
 
 const route = '/#/me/notifications';
 const panel = (page) => page.locator('.notices-panel');
@@ -55,7 +55,7 @@ async function hold(page, pattern, method = 'GET') {
   };
 }
 
-test('a new request is on the bell, a seen one beside «Друзі», and the answer rings at the other side', async ({ app, seed, open }) => {
+test('a new request rings and is counted at «Друзі» until it is answered, and the answer rings at the other side', async ({ app, seed, open }) => {
   const a = await person(app, seed, open, 'Aster', '/#/me/settings');
   const b = await person(app, seed, open, 'Birch', '/#/me/settings');
   await expect(bell(a.page)).toHaveAttribute('aria-label', 'Сповіщення');
@@ -64,8 +64,7 @@ test('a new request is on the bell, a seen one beside «Друзі», and the an
   await refocus(a.page);
   await expect(bellNumber(a.page)).toHaveText('1');
   await expect(bell(a.page)).toHaveAttribute('aria-label', 'Сповіщення, нових: 1');
-  await expect(friendsNumber(a.page)).toBeHidden();
-  await expect(accountDot(a.page)).toBeHidden();
+  await expect(friendsNumber(a.page)).toHaveText('1');
   await expect(bell(a.page)).not.toHaveAttribute('aria-current');
 
   await bell(a.page).click();
@@ -75,8 +74,7 @@ test('a new request is on the bell, a seen one beside «Друзі», and the an
   await expect(fresh(a.page, 'Birch')).toHaveText('Нове');
   await expect(bellNumber(a.page)).toBeHidden();
   await expect(friendsNumber(a.page)).toHaveText('1');
-  await expect(profileMenu(a.page).getByLabel('Чекають відповіді: 1')).toBeVisible();
-  await expect(accountLink(a.page).getByLabel('Є запити, що чекають відповіді')).toBeVisible();
+  await expect(friendsNumber(a.page)).toHaveAccessibleName('Чекають відповіді: 1');
   // Read now, and still «Нове» for this visit.
   await answered(a.page, '**/api/me/notifications', () => refocus(a.page));
   await expect(fresh(a.page, 'Birch')).toHaveText('Нове');
@@ -185,7 +183,7 @@ test('a request sent again between the list and the mark stays new', async ({ ap
   expect(marks).toHaveLength(1);
   await expect(fresh(a.page, 'Birch')).toHaveText('Нове');
   await expect(bellNumber(a.page)).toHaveText('1');
-  await expect(friendsNumber(a.page)).toBeHidden();
+  await expect(friendsNumber(a.page)).toHaveText('1');
   await refocus(a.page);
   await expect.poll(() => marks.length).toBe(2);
   await expect(bellNumber(a.page)).toBeHidden();
@@ -233,7 +231,7 @@ test('a sign-out in another tab takes the bell away without a reload', async ({ 
   const b = await person(app, seed, open, 'Birch', '/#/me/settings');
   await ask(b, a);
   // A move to a public page reads no counters (as before this phase), a return to the tab does.
-  await a.page.goto('/#/');
+  await a.page.goto('/#/ratings');
   await refocus(a.page);
   await expect(bellNumber(a.page)).toHaveText('1');
   const second = await a.context.newPage();
@@ -249,7 +247,7 @@ test('the numbers go with a sign-out in another tab and never reach another pers
   const c = await seed({ google: 'notices-Cedar' });
   setProfile(app, c, { name: 'Cedar' });
   await ask(b, a);
-  await a.page.goto('/#/');
+  await a.page.goto('/#/ratings');
   await refocus(a.page);
   await expect(bellNumber(a.page)).toHaveText('1');
   const second = await a.context.newPage();
@@ -502,9 +500,8 @@ for (const [status, answer] of Object.entries(STATUSES)) {
     for (const { page, context } of [signedIn, guest]) {
       await context.route('**/api/players', (request) => request.fulfill(answer()));
       await page.route('**/api/me/social/summary', (request) => request.fulfill({ json: { incoming: 2, outgoing: 0, friends: 0, unread: 120, waiting: 2 } }));
-      await page.goto('/#/');
-      await expect(statusLine(page)).not.toBeEmpty();
-      await expect(accountLink(page)).not.toBeEmpty();
+      await page.goto('/#/ratings');
+      await expect(headerLinks(page).last()).not.toBeEmpty();
     }
     await expect(bellNumber(signedIn.page)).toHaveText('99+');
     for (const wide of [false, true]) {
@@ -693,11 +690,11 @@ test('a second try to read the card does not show the choices of somebody else',
     window.mixed = false;
     new MutationObserver(() => {
       const view = document.querySelector('.me-view');
-      if (view?.textContent.includes('Aster') && view.querySelector('[data-notices] input')) window.mixed = true;
+      if (document.querySelector('[data-account-name]')?.textContent === 'Aster' && view.querySelector('[data-notices] input')) window.mixed = true;
     }).observe(document.body, { childList: true, subtree: true });
   });
   await card(a.page).getByRole('button', { name: 'Спробувати ще раз' }).click();
-  await expect(a.page.locator('.me-view')).toContainText('Birch');
+  await expect(accountName(a.page)).toHaveText('Birch');
   await expect(choice(a.page, 'Запити в друзі').getByLabel('На сайті')).toBeChecked();
   expect(await a.page.evaluate(() => window.mixed)).toBe(false);
 });

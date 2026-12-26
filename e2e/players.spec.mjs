@@ -76,12 +76,10 @@ test('the switch leads from the friends to all players and back, with the keyboa
   await order(page, [['1', 'Birch'], ['2', 'Aster']]);
   await expectBoard(page, 'friends');
   await period(page, '7 днів').click();
-  const steps = await page.evaluate(() => history.length);
-
   await openBoard(page, 'all');
   await expect(page).toHaveURL(/#\/me\/ratings\/all$/);
   await expect(page.locator('#ratings-heading')).toHaveText('Рейтинг усіх гравців');
-  await expect(panel(page).getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'ratings-tab-all');
+  await expect(ratingsTab(page, 'all')).toBeFocused();
   await expect(period(page, '7 днів')).toHaveAttribute('aria-pressed', 'true');
   await expect(people(page)).toHaveCount(3);
   await expectSection(page, 'ratings');
@@ -89,21 +87,18 @@ test('the switch leads from the friends to all players and back, with the keyboa
   await expect(people(page)).toHaveCount(2); // thirty days again
   await expectBoard(page, 'all');
 
-  // One stop of the keyboard, arrows between the two.
+  // Links as in every tab of the site: Tab goes between them, the focus stays on the one that was pressed.
   await ratingsTab(page, 'all').focus();
-  await expect(ratingsTab(page, 'friends')).toHaveAttribute('tabindex', '-1');
-  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Shift+Tab');
+  await expect(ratingsTab(page, 'friends')).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(ratingsTab(page, 'friends')).toBeFocused();
   await expect(page).toHaveURL(/#\/me\/ratings$/);
   await order(page, [['1', 'Birch'], ['2', 'Aster']]);
-  await page.keyboard.press('End');
-  await expect(ratingsTab(page, 'all')).toBeFocused();
+  await page.goBack();
+  await expectBoard(page, 'all');
   await expect(people(page)).toHaveCount(2);
   await expect(top(page)).toHaveCount(1);
-  // To and fro adds no steps to the history.
-  await openBoard(page, 'friends');
-  await openBoard(page, 'all');
-  expect(await page.evaluate(() => history.length)).toBe(steps);
   await openSection(page, 'security');
   await page.goBack();
   await expect(page.locator('#ratings-heading')).toHaveText('Рейтинг усіх гравців');
@@ -1015,7 +1010,7 @@ test('both boards have the same heads, rows and switch of the period', async ({ 
   const aster = await person(app, seed, 'Aster', { battles: [{ battles: 120, damage: 1000 }], member: true });
   befriend(app, aster, birch);
   const { page } = await open(aster);
-  const look = () => panel(page).evaluate((root) => ['[role=tablist]', '#ratings-heading', '[data-window]', 'thead th:nth-child(3)', 'tbody tr:first-child', 'tbody tr:first-child th', '.rt-person b', '[data-fresh] p']
+  const look = () => panel(page).evaluate((root) => ['#ratings-heading', '[data-window]', 'thead th:nth-child(3)', 'tbody tr:first-child', 'tbody tr:first-child th', '.rt-person b', '[data-fresh] p']
     .map((selector) => {
       const el = root.querySelector(selector);
       const { fontSize, fontWeight, color, paddingBlock, paddingInline, backgroundColor } = getComputedStyle(el);

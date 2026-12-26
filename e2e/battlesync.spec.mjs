@@ -1,7 +1,7 @@
 // BattleSync keys and POST /battle with synthetic payloads (ADR-011). No game and no mod is
 // involved. The detailed server cases stay in tests/games.test.mjs and tests/mod.test.mjs.
 import { test, expect } from './fixtures.mjs';
-import { addRecord, apiPost, battleBody, count, gameCard, key, sendBattle, seedUser } from './support/helpers.mjs';
+import { addRecord, apiPost, battleBody, count, gameCard, key, sendBattle } from './support/helpers.mjs';
 
 test.use({ trace: 'off', screenshot: 'off' });
 

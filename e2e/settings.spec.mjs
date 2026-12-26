@@ -1,6 +1,6 @@
 // The form of the privacy settings when what it shows is old or an answer is lost.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiSend, cookieFor, setHidden, setLevels, setProfile, bellNumber, openSection } from './support/helpers.mjs';
+import { addBattles, apiSend, cookieFor, setHidden, setLevels, setProfile, bellNumber, openSection, accountName } from './support/helpers.mjs';
 
 const form = (page) => page.locator('[data-privacy]');
 const choice = (page, name) => form(page).getByRole('radiogroup', { name, exact: true });
@@ -193,7 +193,7 @@ for (const [name, answer] of [['refused', null], ['lost', async (route) => { awa
     await page.context().addCookies([cookieFor(app, other)]);
     await pick(page, 'Статистика', 'Лише я');
     await save(page);
-    await expect(page.locator('.me-view')).toContainText('Birch');
+    await expect(accountName(page)).toHaveText('Birch');
     expect((await page.evaluate(() => window.told)).join()).not.toContain('Зміни збережено');
     expect(app.db.prepare("SELECT level FROM user_privacy WHERE user_id = ? AND category = 'stats'").get(user.userId).level).toBe('friends');
   });

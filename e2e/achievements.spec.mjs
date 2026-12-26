@@ -1,7 +1,7 @@
 // Phase 09.2: the owner's «Нагороди» and the card «Прогрес» of «Огляд». The numbers come from the records
 // seeded here; the literal ones are worked out by hand from the rules of the plan.
 import { test, expect } from './fixtures.mjs';
-import { apiGet, fits, inReach, readAll, recordMotion, routeOnce, setHidden, settle, still, widerText, sectionNav, expectSection } from './support/helpers.mjs';
+import { apiGet, fits, inReach, readAll, recordMotion, routeOnce, setHidden, settle, still, widerText, sectionRow, expectSection } from './support/helpers.mjs';
 import { BADGES, WEEK, levelOf, levelStart, progress, weekOf, xpOf } from '../docs/js/progress.js';
 
 const API = '**/api/me/achievements?*';
@@ -67,7 +67,7 @@ test('the screen shows the level, badges, best battles, weeks and latest rewards
   await expect(page.locator('[data-latest-rewards] li b')).toHaveText([/Рівень 3/, /Захисник бази I/, /Живучість I/, /Розвідник I/, /Мисливець I/]);
   await expect(section(page)).not.toContainText('попередні числа');
   await expect(section(page)).not.toContainText('Досягнен');
-  await expect(sectionNav(page).getByRole('link')).toHaveCount(8);
+  await expect(sectionRow(page).getByRole('link')).toHaveCount(3);
   await expectSection(page, 'overview');
 });
 
@@ -343,7 +343,7 @@ test('eight tabs, 44px targets and no horizontal scroll, also with wider letters
     await check();
     await widerText(page);
     await check();
-    await expect(sectionNav(page).getByRole('link')).toHaveCount(8);
+    await expect(sectionRow(page).getByRole('link')).toHaveCount(3);
   }
   await page.goto('/#/me/overview/817');
   await page.reload();

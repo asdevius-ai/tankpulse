@@ -1,7 +1,7 @@
 // The page «Правила» at #/rules (Phase 11.2), open to everybody: it asks the server nothing. The words are
 // those of project-docs/MODERATION_RULES.md, the table comes from rules.js. #/rules/<n> marks rule n.
-import { reveal } from './profile.js?v=my3uqjon';
-import { RULES } from './rules.js?v=my3uqjon';
+import { reveal } from './profile.js?v=my4brhta';
+import { RULES } from './rules.js?v=my4brhta';
 
 const COLUMNS = ['№', 'Правило', 'Що саме', 'Уперше', 'Удруге', 'Утретє'];
 const MAIN = [
@@ -30,7 +30,7 @@ const DECIDING = [
 const card = (title, html) => `<section class="me-panel"><div class="me-sec"><h2>${title}</h2></div>${html}</section>`;
 const list = (tag, items) => `<${tag}>${items.map((item) => `<li>${item}</li>`).join('')}</${tag}>`;
 const row = (rule) => `<tr id="rule-${rule.n}" tabindex="-1"><td><a class="rules-n" href="#/rules/${rule.n}" aria-label="Правило ${rule.n}">${rule.n}</a></td>
-  <th scope="row">${rule.name}</th><td>${rule.what}</td>${rule.words.map((words, i) => `<td data-label="${COLUMNS[3 + i]}">${words}</td>`).join('')}</tr>`;
+  <th scope="row">${rule.name}</th><td>${rule.what}</td>${rule.words.map((words, i) => `<td data-label="${COLUMNS[3 + i]}"${words === '—' ? ' class="none"' : ''}>${words}</td>`).join('')}</tr>`;
 
 function mark(page, number) {
   page.querySelector('tr.on')?.classList.remove('on');

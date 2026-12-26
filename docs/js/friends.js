@@ -1,8 +1,7 @@
-import { INVITE_CODE, call, send } from './auth.js?v=my3uqjon';
-import { openReport, reportsOn } from './report.js?v=my3uqjon';
-import { appear, ease, esc, flashCopied, fmtDate, icon, play, pop, reduced } from './ui.js?v=my3uqjon';
+import { INVITE_CODE, call, send } from './auth.js?v=my4brhta';
+import { openReport, reportsOn } from './report.js?v=my4brhta';
+import { appear, ease, esc, flashCopied, fmtDate, icon, play, pop, reduced } from './ui.js?v=my4brhta';
 
-const tabs = [['friends', 'Друзі'], ['requests', 'Запити'], ['find', 'Знайти'], ['blocks', 'Заблоковані']];
 const labels = {
   accept: 'Прийняти', decline: 'Відхилити', cancel: 'Скасувати', remove: 'Видалити',
   block: 'Заблокувати', unblock: 'Розблокувати', send: 'Надіслати запит', report: 'Поскаржитись',
@@ -269,8 +268,9 @@ export const friendHref = (person) => `#/me/friends/${encodeURIComponent(person.
 function renderList(view, direction, summary) {
   const extra = view === 'requests' ? `<div class="me-seg" role="group" aria-label="Напрямок запитів">${directions.map(([key, label]) =>
     `<button type="button" class="${key === direction ? 'on' : ''}" data-friends-direction="${key}" aria-pressed="${key === direction}">${label}${summary ? ` (${summary[key]})` : ''}</button>`).join('')}</div>`
-    : '<span class="count" data-friends-total hidden></span>';
-  return `<div class="me-panel"><div class="me-sec"><h2>${cardTitles[view]}</h2>${extra}</div><div data-friends-list></div></div>`;
+    : '';
+  const find = view === 'friends' ? `<a class="btn gold" href="#/me/friends/find" data-friends-find hidden>${icon('search')}Знайти друга</a>` : '';
+  return `<div class="me-panel"><div class="me-sec"><h2 id="friends-heading" tabindex="-1">${cardTitles[view]}${extra ? '' : '<span class="count" data-friends-total hidden></span>'}</h2>${extra}${find}</div><div data-friends-list></div></div>`;
 }
 
 const inviteTitle = (joined = 0) => `<div class="me-sec"><h2 id="invite-title">Запросити в TankPulse</h2>${joined ? `<span class="tag">Прийшли за запрошенням: ${Number(joined)}</span>` : ''}</div>`;
@@ -311,8 +311,8 @@ function renderInvite({ link, state, joined, mail }, asking, draft) {
 function renderSearch() {
   return `<div class="me-two friends-find">
     <section class="me-stack" aria-label="Пошук і запрошення">
-    <section class="me-panel" aria-labelledby="friends-search-title">
-      <div class="me-sec"><h2 id="friends-search-title">Знайти профіль</h2></div>
+    <section class="me-panel" aria-labelledby="friends-heading">
+      <div class="me-sec"><h2 id="friends-heading" tabindex="-1">Знайти профіль</h2></div>
       <form class="me-form" data-friends-search="name">
         <label class="me-lab" for="friends-name">Повне ім’я профілю</label>
         <div class="me-join"><input id="friends-name" required minlength="2" maxlength="64" autocomplete="off" aria-describedby="friends-search-hint">
@@ -325,6 +325,7 @@ function renderSearch() {
           <button class="btn">Шукати за кодом</button></div>
       </form>
       <div data-friends-results></div>
+      <p class="me-note">${icon('info')}<span>Статистику будь-якого гравця EU шукайте за ніком у полі вгорі сторінки</span></p>
     </section>
     <section class="me-panel" aria-labelledby="invite-title" data-invite></section>
     </section>
@@ -355,21 +356,16 @@ function renderSettings(settings) {
     </form>`;
 }
 
-export function viewFriends(root, { profile, signal, onSocialChange, renderAvatar, reveal }) {
-  root.innerHTML = `<section class="me-stack me-touch friends-panel" aria-labelledby="friends-heading">
-    <div class="me-panel"><div class="me-sec"><h2 id="friends-heading" tabindex="-1">Друзі</h2><button class="btn gold" data-friends-go="find">${icon('search')}Знайти друга</button></div>
-      <div class="me-seg me-tabs" role="tablist" aria-label="Розділи друзів">
-        ${tabs.map(([key, title]) => `<button id="friends-tab-${key}" type="button" role="tab" aria-controls="friends-tab-panel" data-friends-tab="${key}">${title}${key === 'friends' || key === 'requests' ? ' <span class="count" hidden></span>' : ''}</button>`).join('')}
-      </div></div>
-    <div id="friends-tab-panel" class="me-stack" role="tabpanel"></div>
+export function viewFriends(root, { profile, section: first, signal, onSocialChange, renderAvatar, reveal }) {
+  root.innerHTML = `<section class="me-stack me-touch friends-panel" aria-label="Друзі">
+    <div class="me-stack friends-view"></div>
     <p class="me-feedback friends-feedback" role="status"></p><div class="me-alert" data-friends-alert></div>
   </section>`;
   const shell = root.querySelector('.friends-panel');
-  const panel = root.querySelector('#friends-tab-panel');
-  const tabButtons = [...root.querySelectorAll('[data-friends-tab]')];
+  const panel = root.querySelector('.friends-view');
   const feedback = root.querySelector('.friends-feedback');
   const alert = root.querySelector('[data-friends-alert]');
-  let active = 'friends';
+  let active = '';
   let direction = 'incoming';
   let rows = [];
   // The list on screen in the order of its rows, null while there is a skeleton or an error instead.
@@ -399,30 +395,6 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   const status = (text = '') => announce(feedback, text);
   const problem = (error) => { alert.innerHTML = error ? failure(errorMessage(error)) : ''; };
 
-  function updateTabs() {
-    tabButtons.forEach((button) => {
-      const key = button.dataset.friendsTab;
-      const selected = key === active;
-      button.setAttribute('aria-selected', selected);
-      button.classList.toggle('on', selected);
-      button.tabIndex = selected ? 0 : -1;
-      const counter = button.querySelector('.count');
-      if (!counter) return;
-      const incoming = key === 'requests';
-      const count = incoming ? summary?.incoming : summary?.friends;
-      const text = String(count ?? '');
-      const changed = counter.textContent && text && counter.textContent !== text;
-      counter.hidden = count == null || (incoming && !count);
-      counter.textContent = text;
-      if (changed) play(counter, pop, 350);
-      if (count != null) counter.setAttribute('aria-label', `${incoming ? 'Вхідних запитів' : 'Друзів'}: ${count}`);
-    });
-    panel.setAttribute('aria-labelledby', 'friends-tab-' + active);
-    const find = root.querySelector('[data-friends-go]');
-    find.classList.toggle('gold', active === 'friends');
-    find.style.visibility = active === 'find' ? 'hidden' : '';
-  }
-
   async function loadSummary(afterMutation = false) {
     const version = ++summaryVersion;
     // Stays until an answer comes: a reading on focus may take the place of the one after the change.
@@ -433,7 +405,6 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
       if (!live() || (!value && !summaryOld) || version !== summaryVersion) return;
       if (value) summaryOld = false;
       summary = value ?? null;
-      updateTabs();
       panel.querySelectorAll('[data-friends-direction]').forEach((button) => {
         const key = button.dataset.friendsDirection;
         button.textContent = `${Object.fromEntries(directions)[key]}${summary ? ` (${summary[key]})` : ''}`;
@@ -466,8 +437,11 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     } else if (view === 'search') {
       target.innerHTML = empty(emptySearch);
     } else {
-      target.innerHTML = empty(...emptyLists[view], ...(view === 'friends' ? ['<button class="btn" data-friends-go="find">Знайти друга</button>'] : []));
+      target.innerHTML = empty(...emptyLists[view], ...(view === 'friends' ? ['<a class="btn gold" href="#/me/friends/find">Знайти друга</a>'] : []));
     }
+    // An empty list has the way to «Знайти» in its middle.
+    const find = panel.querySelector('[data-friends-find]');
+    if (find) find.hidden = !list.length;
     const total = panel.querySelector('[data-friends-total]');
     if (!total) return;
     const changed = !total.hidden && total.textContent !== String(list.length);
@@ -649,15 +623,12 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     focus(kind ? `[data-invite] [data-invite-do="${kind}"]` : `[data-invite] [data-invite-ask="${before}"]`);
   }
 
-  function select(key, focusTab = false) {
-    if (busy) return;
+  function select(key) {
     active = key;
     ++viewVersion;
-    updateTabs();
     status();
     problem();
     rows = [];
-    if (focusTab) focus('#friends-tab-' + active);
     if (key === 'find') {
       search = null;
       mount(renderSearch());
@@ -669,7 +640,18 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     }
   }
 
-  // Everything that ignores clicks while busy is disabled, tabs included: nothing may look live and do nothing.
+  // The sections have addresses (navigation.js). False while an action runs: then the page is read anew, and
+  // the action tells its outcome by itself.
+  root.openSection = (key) => {
+    if (busy || !live()) return false;
+    if (key === active) return true;
+    const held = panel.contains(document.activeElement);
+    select(key);
+    if (held) root.querySelector('#friends-heading')?.focus({ preventScroll: true });
+    return true;
+  };
+
+  // Everything that ignores clicks while busy is disabled: nothing may look live and do nothing.
   function setBusy(value) {
     busy = value;
     root.querySelectorAll('.friends-panel :is(button, input, select)')
@@ -850,11 +832,6 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     const trigger = event.target.closest('button');
     if (!trigger || busy) return;
     const data = trigger.dataset;
-    const next = data.friendsTab || data.friendsGo;
-    if (next) {
-      if (next !== active) select(next, true);
-      return;
-    }
     if (data.friendsDirection) {
       if (direction === data.friendsDirection) return;
       direction = data.friendsDirection;
@@ -910,14 +887,6 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
     if (target.matches('[data-invite-email]')) mailDraft = target.value;
   });
   shell.addEventListener('keydown', sectionKeys);
-  root.querySelector('.me-tabs').addEventListener('keydown', (event) => {
-    const index = tabButtons.indexOf(event.target);
-    if (index < 0 || busy) return;
-    const next = nextTab(event.key, index, tabs.length);
-    if (next == null) return;
-    event.preventDefault();
-    select(tabs[next][0], true);
-  });
   const refresh = async () => {
     if (!live() || busy) return;
     await Promise.all([loadSummary(), active === 'find' ? loadInvite({ quiet: true }) : interacting() ? undefined : loadList({ quiet: true })]);
@@ -925,7 +894,8 @@ export function viewFriends(root, { profile, signal, onSocialChange, renderAvata
   root.refreshFriends = refresh;
   signal?.addEventListener('abort', () => {
     if (root.refreshFriends === refresh) delete root.refreshFriends;
+    delete root.openSection;
   }, { once: true });
-  select('friends');
+  select(first);
   void loadSummary();
 }

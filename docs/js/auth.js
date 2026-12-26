@@ -1,18 +1,24 @@
 // Sign-in, registration, recovery and account pages. Shown only where the API reports
 // /api/auth/config (the isolated staging today). The password never leaves the browser:
 // a PBKDF2 key derived here is sent instead (see ADR-009).
-import { CONFIG } from './config.js?v=my3uqjon';
-import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my3uqjon';
+import { CONFIG } from './config.js?v=my4brhta';
+import { avatar as portrait } from './avatar.js?v=my4brhta';
+import { accountHtml, bindAccount, paintAccount } from './navigation.js?v=my4brhta';
+import { avatar, esc, flashCopied, icon, play, pop, toast } from './ui.js?v=my4brhta';
 
 const base = () => CONFIG.API_BASE;
 let config = null;
 let csrf = null;
 let signedIn = false;
-// The bell counts new notifications, «Друзі» the requests seen but not answered: one request, one number.
+// The server has said that nobody is signed in. A check without an answer leaves it open.
+let signedOut = false;
+// What the header shows of the person: { name, avatar } of the profile, null until it has been read.
+let person = null;
+// The bell counts new notifications, «Друзі» all requests without an answer, as many as its list has (ADR-034).
 let unread = 0;
-let waiting = 0;
+let incoming = 0;
 // Phase 11: new sanctions add to the bell. `cases` is what waits for the decision of somebody with a role,
-// null without one: the server names it only for a role, and the shield of the header exists with it.
+// null without one: the server names it only for a role, and the line in the menu of the avatar exists with it.
 let sanctions = 0;
 let cases = null;
 let socialRequest;
@@ -20,6 +26,9 @@ let socialReadings = 0;
 const accountChanges = new BroadcastChannel('tankpulse-account-change');
 
 let accountChanged = () => {};
+let sessionShown = () => {};
+// Called whenever the header has passed to another session or to none.
+export const onSession = (listener) => { sessionShown = listener; };
 
 export function onAccountChange(listener) {
   accountChanged = listener;
@@ -145,7 +154,7 @@ function dropModDraft(user) {
 
 function forgetCounts() {
   unread = 0;
-  waiting = 0;
+  incoming = 0;
   sanctions = 0;
   cases = null;
   socialRequest = null;
@@ -172,42 +181,45 @@ function paintBell() {
   changed(number, fresh);
 }
 
-function paintShield() {
-  let shield = document.getElementById('staff-link');
-  const bell = document.getElementById('bell');
-  if (cases === null || !bell) return shield?.remove();
-  if (!shield) {
-    bell.insertAdjacentHTML('beforebegin', `<a class="auth-link top-bell" id="staff-link" href="#/me/moderation">${icon('shield')}<b hidden></b></a>`);
-    shield = bell.previousElementSibling;
-  }
-  shield.setAttribute('aria-label', cases ? `Модерація, чекають рішення: ${cases}` : 'Модерація');
-  if (/^#\/me\/moderation(\/|$)/.test(location.hash)) shield.setAttribute('aria-current', 'page');
-  else shield.removeAttribute('aria-current');
-  const number = shield.querySelector('b');
-  number.hidden = !cases;
-  number.textContent = cases > 99 ? '99+' : String(cases);
-  changed(number, cases);
+// While nobody looks at the window, nothing in the menu tells whose it is. It is shown again after an answer
+// of the server about the session: somebody else may have signed in meanwhile.
+export const setAway = (away) => document.documentElement.classList.toggle('nv-away', away);
+
+function paintMenu() {
+  const box = document.querySelector('.top-me');
+  if (box) paintAccount(box, { person: person && { name: person.name, avatar: portrait(person, 'sm') }, cases, hash: location.hash });
 }
 
 export function paintSocialIndicators(root = document) {
   for (const indicator of root.querySelectorAll('[data-incoming-requests]')) {
-    const count = indicator.dataset.incomingRequests === 'count';
-    indicator.hidden = waiting === 0;
-    indicator.setAttribute('aria-label', count ? `Чекають відповіді: ${waiting}` : 'Є запити, що чекають відповіді');
-    if (count) indicator.textContent = String(waiting);
-    changed(indicator, waiting);
+    indicator.hidden = incoming === 0;
+    indicator.setAttribute('aria-label', `Чекають відповіді: ${incoming}`);
+    indicator.textContent = incoming > 99 ? '99+' : String(incoming);
+    changed(indicator, incoming);
   }
   paintBell();
-  paintShield();
+  paintMenu();
 }
 
 function takeCounts(value) {
   unread = counted(value.unread);
-  // A server of before Phase 08 has one number only.
-  waiting = counted(value.waiting ?? value.incoming);
+  incoming = counted(value.incoming);
   sanctions = counted(value.sanctions);
   cases = 'cases' in value ? counted(value.cases) : null;
   paintSocialIndicators();
+}
+
+// The name and the avatar for the header. The pages of the profile have read them anyway, the other pages
+// ask once per session.
+export function showPerson(profile) {
+  person = profile;
+  paintMenu();
+}
+export async function readPerson() {
+  if (!signedIn || person) return;
+  const asked = csrf;
+  const answer = await call('/api/me/profile').catch(() => null);
+  if (answer && asked === csrf && !person) showPerson(answer.profile);
 }
 
 export function refreshSocialSummary({ afterMutation = false } = {}) {
@@ -254,6 +266,7 @@ export const canAddEmail = () => Boolean(config?.email_signup);
 // null where the API has no sign-in at all.
 export const authConfig = () => config;
 export const isSignedIn = () => signedIn;
+export const isGuest = () => Boolean(config) && signedOut;
 
 // ------------------------------------------------- the invitation that waits in this tab
 
@@ -354,14 +367,20 @@ export async function returnToInvite(back, live = () => true) {
 // `keep`: also a check without an answer leaves the state as it is. Never after a sign-out.
 async function refreshState({ keep = false } = {}) {
   let token = null;
+  let known = true;
   try {
     token = (await call('/api/auth/session')).csrf;
   } catch (error) {
-    if (error.message === 'login_required') dropModDraft();
+    known = error.message === 'login_required';
+    if (known) dropModDraft();
     // A refused check says nothing about the session. Otherwise (signed out, unreachable) show the signed-out state.
     if (signedIn && (error.message === 'rate_limited' || (keep && error.message === 'unavailable'))) return;
   }
+  const shown = person;
   adoptSession(token);
+  signedOut = known && token === null;
+  // A confirmation or a new password gives the same person another session.
+  if (shown && !person) void readPerson();
   void refreshSocialSummary();
 }
 
@@ -375,36 +394,28 @@ export function adoptSession(token) {
   }
   csrf = token;
   signedIn = token !== null;
-  const link = document.getElementById('auth-link');
-  // The numbers of one person never stay for the next one.
+  signedOut = !signedIn;
+  // The numbers, the name and the avatar of one person never stay for the next one.
   if (other || !signedIn) {
     forgetCounts();
-    document.getElementById('bell')?.remove();
-    document.getElementById('staff-link')?.remove();
+    person = null;
   }
-  if (link) {
-    if (signedIn && !document.getElementById('bell')) {
-      link.insertAdjacentHTML('beforebegin', `<a class="auth-link top-bell" id="bell" href="#/me/notifications">${icon('bell')}<b hidden></b></a>`);
-    }
-    link.textContent = signedIn ? 'Акаунт' : 'Увійти';
-    link.href = signedIn ? '#/me' : '#/auth/login';
-    if (signedIn) {
-      const indicator = document.createElement('span');
-      indicator.className = 'auth-incoming-dot';
-      indicator.dataset.incomingRequests = '';
-      indicator.setAttribute('role', 'img');
-      link.append(indicator);
-    }
+  const box = document.querySelector('.top-me');
+  if (box && (other || !box.firstElementChild)) {
+    box.innerHTML = signedIn ? `<a class="auth-link top-bell" id="bell" href="#/me/notifications">${icon('bell')}<b hidden></b></a>${accountHtml}`
+      : '<a class="auth-link btn gold nv-in" id="auth-link" href="#/auth/login">Увійти</a>';
   }
   // Notices of one person do not stay for the next one.
   if (other) document.getElementById('toasts')?.replaceChildren();
   paintSocialIndicators();
+  if (other) sessionShown();
+  if (!document.hidden) setAway(false);
 }
 
 // Finds a change of account that no other tab announced. The page of the previous account is redrawn in
 // the same step as the token moves. A failed check changes nothing.
 export async function syncSession() {
-  if (!signedIn) return;
+  if (!signedIn) return setAway(false);
   const known = csrf;
   let token = null;
   try {
@@ -417,6 +428,7 @@ export async function syncSession() {
     adoptSession(token);
     accountChanged();
   }
+  if (!document.hidden) setAway(false);
   void refreshSocialSummary();
 }
 
@@ -440,6 +452,18 @@ function keepAlive() {
   call('/api/auth/refresh', { method: 'POST', withCsrf: true }).catch(syncSession);
 }
 
+// «Вийти» in the menu of the avatar leads to the first page of a guest.
+async function signOut() {
+  try {
+    await call('/api/auth/logout', { method: 'POST', withCsrf: true });
+  } catch (error) {
+    if (error.message !== 'login_required') return toast(esc(message(error.message)));
+  }
+  accountChanges.postMessage(null);
+  await refreshState();
+  location.hash = '#/';
+}
+
 export async function initAuth() {
   try {
     config = await call('/api/auth/config');
@@ -448,15 +472,12 @@ export async function initAuth() {
     return false;
   }
   const top = document.querySelector('.top-in');
-  if (top && !document.getElementById('auth-link')) {
-    // One wrapper keeps the bell and the account together at the right edge.
+  if (top && !top.querySelector('.top-me')) {
+    // One wrapper keeps the bell and the avatar together at the right edge.
     const me = document.createElement('span');
     me.className = 'top-me';
-    const a = document.createElement('a');
-    a.id = 'auth-link';
-    a.className = 'auth-link';
-    me.append(a);
     top.append(me);
+    bindAccount(me, signOut);
   }
   for (const ev of ['click', 'keydown']) document.addEventListener(ev, keepAlive, { passive: true });
   await refreshState();

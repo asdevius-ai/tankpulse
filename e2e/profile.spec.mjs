@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib';
 import { test, expect } from './fixtures.mjs';
-import { addRecord, age, gameCard, RECENT_PLUS, routeOnce, openSection, currentSection } from './support/helpers.mjs';
+import { addRecord, age, gameCard, RECENT_PLUS, routeOnce, openSection, currentSection, accountName } from './support/helpers.mjs';
 
 test('settings save a profile and avatar, preserve text, and keep two browser profiles separate', async ({ app, seed, open }) => {
   const first = await open(await seed({ google: 'g-first' }));
@@ -10,7 +10,7 @@ test('settings save a profile and avatar, preserve text, and keep two browser pr
   await first.page.getByLabel('Короткий опис').fill('Перша сесія');
   await first.page.getByRole('radio', { name: 'Аватар 4', exact: true }).check();
   await first.page.getByRole('button', { name: 'Зберегти профіль' }).click();
-  await expect(first.page.getByRole('heading', { name: 'Командир & Аналітик', exact: true })).toBeVisible();
+  await expect(accountName(first.page)).toHaveText('Командир & Аналітик');
   const privacy = first.page.locator('[data-privacy]');
   await privacy.getByRole('radiogroup', { name: 'Статистика' }).getByLabel('Друзі').check();
   await privacy.getByRole('button', { name: 'Зберегти приватність' }).click();
@@ -105,7 +105,7 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
   age.signIn(app, RECENT_PLUS);
   await a.page.goto('/#/account');
   await expect(a.page).toHaveURL(/#\/me\/security$/);
-  await expect(a.page.getByRole('heading', { name: 'Безпека' })).toBeVisible();
+  await expect(a.page.getByRole('heading', { name: 'Безпека', level: 2 })).toBeVisible();
   await routeOnce(a.page, '**/api/me/profile', (r) => r.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await a.page.goto('/#/me/overview/990');
   await expect(a.page.getByRole('alert')).toHaveText('Не вдалося завантажити профіль.');
@@ -123,7 +123,7 @@ test('legacy bookmark, responsive layouts, and API error recovery', async ({ app
     await a.page.setViewportSize({ width, height: 900 });
     for (const [section, title] of Object.entries(sections)) {
       await a.page.goto(`/#/me/${section}/990`);
-      await expect(a.page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      await expect(a.page.getByRole('heading', { name: title, exact: true, level: 2 })).toBeVisible();
       if (section === 'overview' || section === 'stats') {
         await expect(a.page.locator('.me-chart')).toHaveCount(2);
       }

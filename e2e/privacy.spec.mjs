@@ -85,7 +85,7 @@ test('each profile sees only its own games, keys and sessions', async ({ app, se
   expect((await apiGet(anon.page, '/api/auth/me')).status).toBe(401);
   // The page itself shows nothing of the other profile.
   await a.page.goto('/#/me/games');
-  await expect(a.page.getByText('P960').first()).toBeVisible();
+  await expect(a.page.locator('.me-content').getByText('P960').first()).toBeVisible();
   expect(await a.page.content()).not.toContain('P961');
 });
 

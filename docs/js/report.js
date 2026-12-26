@@ -1,8 +1,8 @@
 // «Поскаржитись» (Phase 11.2): one dialog for every place, see project-docs/MODERATION_API.md. The answer
 // never says whether the profile exists or what was decided about it.
-import { authConfig } from './auth.js?v=my3uqjon';
-import { OTHER, RULES } from './rules.js?v=my3uqjon';
-import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my3uqjon';
+import { authConfig } from './auth.js?v=my4brhta';
+import { OTHER, RULES } from './rules.js?v=my4brhta';
+import { appear, emptyHtml, esc, fmtDate, icon, play } from './ui.js?v=my4brhta';
 
 export const reportsOn = () => authConfig()?.moderation === true;
 

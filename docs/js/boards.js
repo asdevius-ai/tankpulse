@@ -1,22 +1,19 @@
-// The section #/me/ratings: one card with a switch between friends (ratings.js, Phase 07.4) and all
-// players (players.js, Phase 07.6). #/me/ratings/all opens all players at once.
-import { loading, nextTab } from './friends.js?v=my3uqjon';
-import { playersRating } from './players.js?v=my3uqjon';
-import { REPEATS, REPEATS_ALL } from './ranking.js?v=my3uqjon';
-import { friendsRating, periods, put } from './ratings.js?v=my3uqjon';
-import { appear, play } from './ui.js?v=my3uqjon';
+// The page #/me/ratings: the rating of friends (ratings.js, Phase 07.4) and of all players (players.js,
+// Phase 07.6) in one card. #/me/ratings/all opens all players. The way between them is in navigation.js.
+import { loading } from './friends.js?v=my4brhta';
+import { playersRating } from './players.js?v=my4brhta';
+import { REPEATS, REPEATS_ALL } from './ranking.js?v=my4brhta';
+import { friendsRating, periods, put } from './ratings.js?v=my4brhta';
+import { appear, play } from './ui.js?v=my4brhta';
 
 const BOARDS = {
-  friends: { tab: 'Друзі', title: 'Рейтинг друзів', path: '#/me/ratings', make: friendsRating },
-  all: { tab: 'Усі гравці', title: 'Рейтинг усіх гравців', path: '#/me/ratings/all', make: playersRating },
+  friends: { title: 'Рейтинг друзів', make: friendsRating },
+  all: { title: 'Рейтинг усіх гравців', make: playersRating },
 };
-const KEYS = Object.keys(BOARDS);
 
-export function viewRatings(root, { all, signal, onSocialChange, reveal, ...options }) {
+export function viewRatings(root, { section, signal, onSocialChange, reveal, ...options }) {
   root.innerHTML = `<section class="me-stack me-touch friends-panel ratings-panel" aria-labelledby="ratings-heading">
-    <div class="me-panel"><div class="me-seg me-tabs" role="tablist" aria-label="Чий рейтинг">${KEYS.map((key) =>
-    `<button id="ratings-tab-${key}" type="button" role="tab" aria-controls="ratings-tab-panel" data-board="${key}">${BOARDS[key].tab}</button>`).join('')}</div>
-      <div id="ratings-tab-panel" class="rt-stack" role="tabpanel"><div class="me-sec"><h2 id="ratings-heading" tabindex="-1"></h2></div><div data-ratings-body></div></div></div>
+    <div class="me-panel"><div class="rt-stack"><div class="me-sec"><h2 id="ratings-heading" tabindex="-1"></h2></div><div data-ratings-body></div></div></div>
     <p class="me-feedback friends-feedback" role="status"></p><div class="me-alert" data-friends-alert></div>
   </section>`;
   const shell = root.querySelector('.ratings-panel');
@@ -37,13 +34,6 @@ export function viewRatings(root, { all, signal, onSocialChange, reveal, ...opti
     own?.abort();
     own = new AbortController();
     active = key;
-    for (const button of shell.querySelectorAll('[data-board]')) {
-      const selected = button.dataset.board === key;
-      button.classList.toggle('on', selected);
-      button.setAttribute('aria-selected', selected);
-      button.tabIndex = selected ? 0 : -1;
-    }
-    find('#ratings-tab-panel').setAttribute('aria-labelledby', 'ratings-tab-' + key);
     find('[data-ratings-top]')?.remove();
     // A rating without friends has taken the periods away.
     find('.me-sec .me-seg')?.remove();
@@ -58,28 +48,20 @@ export function viewRatings(root, { all, signal, onSocialChange, reveal, ...opti
     void board.refresh();
   }
 
-  function select(key) {
-    // While an action runs its result decides what to show.
-    if (key === active || board.busy?.()) return;
+  // While an action runs its result decides what to show, so the page is read anew then.
+  root.openSection = (key) => {
+    if (board.busy?.() || signal.aborted || !shell.isConnected) return false;
+    if (key === active) return true;
+    const held = shell.contains(document.activeElement);
     open(key);
     play(parts.heading, appear);
-    // Reloading and links from here lead to the same board; the page itself is not drawn again.
-    history.replaceState(null, '', BOARDS[key].path);
-  }
+    if (held) parts.heading.focus({ preventScroll: true });
+    return true;
+  };
 
   shell.addEventListener('click', (event) => {
     const button = event.target.closest('button');
-    if (!button) return;
-    if (button.dataset.board) select(button.dataset.board);
-    else board.click(button, event);
-  });
-  shell.addEventListener('keydown', (event) => {
-    const index = KEYS.indexOf(event.target.dataset.board);
-    const next = index < 0 ? null : nextTab(event.key, index, KEYS.length);
-    if (next == null) return;
-    event.preventDefault();
-    select(KEYS[next]);
-    find('#ratings-tab-' + active).focus({ preventScroll: true });
+    if (button) board.click(button, event);
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) board.sleep(); }, { signal });
   root.refreshFriends = () => {
@@ -91,9 +73,10 @@ export function viewRatings(root, { all, signal, onSocialChange, reveal, ...opti
     board.end();
     own.abort();
     delete root.refreshFriends;
+    delete root.openSection;
     root.replaceChildren();
   }, { once: true });
 
-  open(all ? 'all' : 'friends');
+  open(section);
   reveal(root);
 }

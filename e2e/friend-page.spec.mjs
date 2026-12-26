@@ -1,6 +1,6 @@
 // Phase 07.4: the page of a friend at #/me/friends/<public_id> and the links to it.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still, holdEnter, readAll, RELATION_LISTS, routeOnce, expectSection, bellNumber, friendsNumber, openSection, expectSignedOut, openFriendsTab } from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, cookieFor, count, fits, recordMotion, setHidden, setLevels, setProfile, still, holdEnter, readAll, RELATION_LISTS, routeOnce, expectSection, bellNumber, friendsNumber, openSection, expectSignedOut, openFriendsTab, accountName } from './support/helpers.mjs';
 
 const PATH = '/api/me/social/friends/';
 const url = (user) => '/#/me/friends/' + user.publicId;
@@ -45,8 +45,9 @@ test('the card, the links from the list and the rating, back, forward and reload
   await expect(view(page)).toContainText('Друзі з ');
   await expect(view(page)).toContainText(`P${birch.games[0]} · EU`);
   await expectSection(page, 'friends');
-  // The strip above still belongs to the viewer.
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Aster');
+  // The header still belongs to the viewer, the page has one title.
+  await expect(accountName(page)).toHaveText('Aster');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Друзі');
   await page.reload();
   await expect(heading(page)).toHaveText('Birch');
   await page.goBack();
@@ -178,9 +179,9 @@ test('the friends of a friend show the relation and only the request that follow
   await expect(action(page, 'Скасувати', 'Dahlia')).toBeVisible();
   await action(page, 'Скасувати', 'Fir').click();
   await expect(action(page, 'Надіслати запит', 'Fir')).toBeVisible();
-  // Elm's request is new, so it is counted on the bell and not beside «Друзі».
+  // Elm's request is new, so it rings, and it waits for an answer, so it is counted at «Друзі» as well.
   await expect(bellNumber(page)).toHaveText('1');
-  await expect(friendsNumber(page)).toBeHidden();
+  await expect(friendsNumber(page)).toHaveText('1');
   await action(page, 'Прийняти', 'Elm').click();
   await expect(view(page).locator('.friends-feedback')).toHaveText('Додано в друзі');
   await expect(row('Elm').getByRole('link')).toHaveAttribute('href', '#/me/friends/' + elm.publicId);

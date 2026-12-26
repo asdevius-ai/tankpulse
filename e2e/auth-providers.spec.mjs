@@ -74,8 +74,9 @@ test('Wargaming sign-in registers the user, links the game and starts collection
   expect(app.db.prepare('SELECT nickname n FROM players WHERE account_id=700').get().n).toBe('P700');
   expect(count(app, 'SELECT count(*) n FROM players WHERE account_id=700 AND active=1')).toBe(1);
   await page.goto('/#/account');
-  await expect(page.getByText('P700').first()).toBeVisible();
+  await expect(page).toHaveURL(/#\/me\/security$/);
   await openSection(page, 'games');
+  await expect(page.locator('.me-content').getByText('P700').first()).toBeVisible();
   await expect(page.getByText('Основний', { exact: true })).toBeVisible();
   await openSection(page, 'security');
   // Signing in again is the same user.

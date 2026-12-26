@@ -1,6 +1,6 @@
 // Phase 07.4: the rating among friends at #/me/ratings.
 import { test, expect } from './fixtures.mjs';
-import { addBattles, apiGet, apiSend, befriend, cookieFor, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce, expectSection, bellNumber, openSection, expectSignedOut, menuLinks, profileMenu } from './support/helpers.mjs';
+import { addBattles, apiGet, apiSend, befriend, cookieFor, fits, inReach, recordMotion, setHidden, setLevels, setProfile, still, widerText, routeOnce, expectSection, bellNumber, openSection, expectSignedOut, menuLinks, friendsNumber } from './support/helpers.mjs';
 
 const PATH = '/api/me/ratings/friends';
 const TEXT = { empty: 'Поки немає друзів', nobody: 'Поки немає з ким змагатися', share: 'Друзі не бачать вашої статистики' };
@@ -192,9 +192,14 @@ test('no friends, friends who show nothing and no main account', async ({ app, s
 test('a person with two games sees no switch of games here, and it stays on the other tabs', async ({ app, seed, open }) => {
   const aster = await person(app, seed, 'Aster', { games: 2, battles: [{ battles: 60, damage: 1500 }] });
   const { page } = await open(aster);
-  await page.goto('/#/me/friends/' + aster.games[1]);
+  await page.goto('/#/me/battles/' + aster.games[1]);
   await expect(page.locator('.me-pills a[aria-current]')).toHaveText('P' + aster.games[1]);
-  await expect(page.locator('#friends-heading')).toBeVisible();
+  await openSection(page, 'stats');
+  await expect(page.locator('.me-pills a[aria-current]')).toHaveText('P' + aster.games[1]);
+  // The game of an old address of «Друзі» changes nothing there.
+  await page.goto('/#/me/friends/' + aster.games[1]);
+  await expect(page.locator('#friends-heading')).toContainText('Список друзів');
+  await expect(page.locator('.me-pills')).toHaveCount(0);
   await page.goto('/#/me/ratings');
   await expect(panel(page)).toContainText(TEXT.empty);
   await expect(page.locator('.me-pills')).toHaveCount(0);
@@ -407,8 +412,11 @@ test('an ended session clears the rating, also while a reading runs', async ({ a
   await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
   await expect(page.locator('body')).not.toContainText('Birch');
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain('Birch');
+  // The address now shows a guest what the tab gives and the way in.
   await page.goto('/#/me/ratings');
-  await expect(page).toHaveURL(/#\/auth\/login$/);
+  await expect(page.locator('#app').getByRole('link', { name: 'Увійти' })).toBeVisible();
+  await expect(page.locator('.ratings-panel')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('Birch');
 });
 
 test('an account changed in another tab replaces the rating', async ({ app, seed, open }) => {
@@ -497,7 +505,7 @@ test('with wider letters every section, switch and tab stays in reach at every w
     await page.goto('about:blank');
     await page.goto(path);
     await expect(page.locator(ready).first()).toBeVisible();
-    await expect(profileMenu(page).getByLabel('Чекають відповіді: 1')).toBeVisible();
+    await expect(friendsNumber(page)).toBeVisible();
     await widerText(page);
     for (const width of [1440, 1100, 1081, 1080, 1040, 1000, 900, 780, 761, 760, 390, 320]) {
       await page.setViewportSize({ width, height: 800 });

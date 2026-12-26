@@ -1,11 +1,11 @@
-// "Сервіси": marks of excellence, mastery badges, personal missions, tank page. EU server only.
+// «Танки» and «Мод»: marks of excellence, mastery badges, personal missions, tank page. EU server only.
 // Thresholds come from poliroid.me (EU data, CORS-enabled API); player data and the first PM campaign from the Wargaming API;
 // Sector 3 / Fossa missions and vehicle roles from docs/data (scripts/extract-pm3.py, game client).
-import { summarize } from './wn8.js?v=my3uqjon';
+import { summarize } from './wn8.js?v=my4brhta';
 import {
   avatar, className, classGlyph, countUp, esc, fmt0, fmt2, fmtBattles, fmtPct, icon, masteryHtml, moeHtml, nationName, num, pct, per,
   placeIndicator, sortableTable, tankHtml, tierRoman, vehKind, wn8Html,
-} from './ui.js?v=my3uqjon';
+} from './ui.js?v=my4brhta';
 
 let ctx; // { app, state, wg, getJson, wgTankRow }
 export function setupServices(c) {
@@ -327,34 +327,6 @@ function bindSeg(root, id, onPick) {
   requestAnimationFrame(() => placeIndicator(g));
 }
 
-// --------------------------------------------------------------- hub -------
-
-export function viewServices() {
-  const { app } = ctx;
-  const cards = [
-    ['#/marks', 'marks', 'Позначки на стволі', 'Скільки сумарної шкоди потрібно для 1, 2 і 3 позначок на будь-якому танку.', 'linear-gradient(135deg,#f2c25e,#b5651d)'],
-    ['#/mastery', 'medal', 'Знак класності «Майстер»', 'Скільки досвіду за бій потрібно для III, II, I ступеня і «Майстра».', 'linear-gradient(135deg,#83579d,#3b2a6b)'],
-    ['#/pm', 'flag', 'Танки для ЛБЗ', 'Сектор 3 (Windhund, Dravec, Black Rock), Fossa і перша кампанія: умови та ваші танки під кожне завдання.', 'linear-gradient(135deg,#4a92b7,#1f4e79)'],
-    ['#/tank', 'tank', 'Довідка по танку', 'Позначки, «Майстер», очікувані значення WN8, ЛБЗ і відео KorbenDallas.', 'linear-gradient(135deg,#6d9521,#2f5a1b)'],
-    ['#/mods', 'puzzle', 'Моди', 'Моди для клієнта World of Tanks: що вміють, як встановити, посилання на скачування.', 'linear-gradient(135deg,#d77900,#7a2e12)'],
-  ];
-  app.innerHTML = `
-    <div class="page-head rise"><div><div class="eyebrow">${icon('grid')}Інструменти · сервер EU</div><h1>Сервіси</h1><div class="sub">Корисні довідники для World of Tanks, європейський сервер.</div></div><div id="ts" style="min-width:min(360px,100%)"></div></div>
-    <div class="svc-grid">
-      ${cards
-        .map(
-          ([href, ic, t, d, g], i) => `<a class="svc rise" href="${href}" style="--g:${g};--i:${i + 1}">
-            <span class="svc-ico">${icon(ic)}</span>
-            <b>${t}</b><span class="svc-d">${d}</span>
-            <span class="svc-go">Відкрити ${icon('next')}</span>
-            <span class="svc-bg">${icon(ic)}</span>
-          </a>`,
-        )
-        .join('')}
-    </div>`;
-  app.querySelector('#ts').append(tankSearch('Знайти танк, напр. Об. 907'));
-}
-
 // ------------------------------------------------------------- mods --------
 
 const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(2).replace('.', ',')} ГБ` : b >= 1048576 ? `${fmt0(b / 1048576)} МБ` : `${fmt0(b / 1024)} КБ`);
@@ -363,8 +335,7 @@ const fmtDateIso = (iso) => new Intl.DateTimeFormat('uk-UA', { day: 'numeric', m
 /** Mods list from docs/data/mods.json; the files themselves are GitHub release assets. */
 export async function viewMods(view) {
   const { app, state } = ctx;
-  app.innerHTML = `${crumb('#/services', 'Сервіси')}
-    <div class="page-head rise"><div><div class="eyebrow">${icon('puzzle')}Моди для клієнта</div><h1>Моди</h1>
+  app.innerHTML = `<div class="page-head rise"><div><div class="eyebrow">${icon('puzzle')}Моди для клієнта</div><h1>Моди</h1>
     <div class="sub">Моди для World of Tanks. Перед встановленням перевірте, що версія гри збігається.</div></div></div>
     <div id="mods"><div class="sk" style="height:260px;border-radius:18px"></div></div>`;
   let data;
@@ -404,8 +375,7 @@ const sortMem = {};
 export async function viewThresholds(kind, view) {
   const { app, state } = ctx;
   const isMarks = kind === 'marks';
-  app.innerHTML = `${crumb('#/services', 'Сервіси')}
-    <div class="page-head rise"><div><div class="eyebrow">${icon(isMarks ? 'marks' : 'medal')}Сервер EU</div><h1>${isMarks ? 'Позначки на стволі' : 'Знак класності «Майстер»'}</h1>
+  app.innerHTML = `<div class="page-head rise"><div><div class="eyebrow">${icon(isMarks ? 'marks' : 'medal')}Сервер EU</div><h1>${isMarks ? 'Позначки на стволі' : 'Знак класності «Майстер»'}</h1>
     <div class="sub">${
       isMarks
         ? 'Поріг — <b>сумарна шкода</b>: ваша шкода плюс більша з допомог (по засвіту або по гусениці), у середньому за останні бої.'
@@ -640,8 +610,7 @@ const remember = (k, v) => localStorage.setItem(k, v);
 
 export async function viewPm(view) {
   const { app, state } = ctx;
-  app.innerHTML = `${crumb('#/services', 'Сервіси')}
-    <div class="page-head rise"><div><div class="eyebrow">${icon('flag')}Особисті бойові завдання</div><h1>Танки для ЛБЗ</h1>
+  app.innerHTML = `<div class="page-head rise"><div><div class="eyebrow">${icon('flag')}Особисті бойові завдання</div><h1>Танки для ЛБЗ</h1>
     <div class="sub">Умови кожного завдання і ваші танки, на яких його можна виконати.</div></div></div>`;
   app.append(playerPicker(() => load()));
   const out = document.createElement('div');
@@ -873,7 +842,7 @@ async function popularTanks(view) {
 export async function viewTank(id, view) {
   const { app, state } = ctx;
   if (!id) {
-    app.innerHTML = `${crumb('#/services', 'Сервіси')}<div class="panel search-hero rise"><div class="eyebrow">${icon('tank')}Довідка по танку · EU</div><h1>Оберіть танк</h1><div class="sub muted" style="margin:6px 0 18px">Позначки, «Майстер», очікувані значення WN8, ЛБЗ і відео KorbenDallas.</div><div id="ts"></div></div>`;
+    app.innerHTML = `<div class="panel search-hero rise"><div class="eyebrow">${icon('tank')}Довідка по танку · EU</div><h1>Оберіть танк</h1><div class="sub muted" style="margin:6px 0 18px">Позначки, «Майстер», очікувані значення WN8, ЛБЗ і відео KorbenDallas.</div><div id="ts"></div></div>`;
     app.querySelector('#ts').append(tankSearch('Назва танка…'));
     if (matchMedia('(hover: hover)').matches) app.querySelector('#ts input').focus();
     app.insertAdjacentHTML('beforeend', '<div id="pop"></div>');
@@ -882,7 +851,7 @@ export async function viewTank(id, view) {
   }
   const v = state.veh[id];
   if (!v) {
-    app.innerHTML = `${crumb('#/services', 'Сервіси')}${errBox(`Танка #${id} немає в довіднику.`)}`;
+    app.innerHTML = `${crumb('#/tank', 'Інший танк')}${errBox(`Танка #${id} немає в довіднику.`)}`;
     return;
   }
   const korben = `https://www.youtube.com/results?search_query=${encodeURIComponent(`KorbenDallas ${v.n}`)}`;

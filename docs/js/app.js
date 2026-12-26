@@ -1,19 +1,26 @@
-import { CONFIG } from './config.js?v=my3uqjon';
-import { rollingWn8, summarize } from './wn8.js?v=my3uqjon';
+import { CONFIG } from './config.js?v=my4brhta';
+import { rollingWn8, summarize } from './wn8.js?v=my4brhta';
 import {
-  accentFor, ago, avatar, bandBar, countUp, dayLabel, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
+  accentFor, ago, avatar, bandBar, countUp, dayLabel, emptyHtml, esc, fmt0, fmt1, fmt2, fmtBattles, fmtClock, fmtDate, fmtPct, fmtTimeFull, icon, num,
   pct, per, placeIndicator, renderWn8Chart, scaleStrip, sortableTable, tankHtml, toast, wn8Html, wn8Ring,
-} from './ui.js?v=my3uqjon';
-import { attachPlayerSearch, setupServices, viewMods, viewPm, viewServices, viewTank, viewThresholds } from './services.js?v=my3uqjon';
-import { viewBattle } from './battle.js?v=my3uqjon';
-import { initAuth, isSignedIn, leaveInvite, onAccountChange, paintSocialIndicators, refreshSocialSummary, syncSession, viewAuthRoute } from './auth.js?v=my3uqjon';
-import { viewProfile } from './profile.js?v=my3uqjon';
-import { viewInvite } from './invite.js?v=my3uqjon';
-import { viewUnsubscribe } from './unsubscribe.js?v=my3uqjon';
-import { viewRules } from './rules-page.js?v=my3uqjon';
-import { viewSuspended } from './suspended.js?v=my3uqjon';
+} from './ui.js?v=my4brhta';
+import { setupSearch } from './search.js?v=my4brhta';
+import { setupServices, viewMods, viewPm, viewTank, viewThresholds } from './services.js?v=my4brhta';
+import { viewBattle } from './battle.js?v=my4brhta';
+import {
+  authConfig, initAuth, isGuest, isSignedIn, leaveInvite, onAccountChange, onSession, paintSocialIndicators, readPerson, refreshSocialSummary, setAway, syncSession,
+  viewAuthRoute,
+} from './auth.js?v=my4brhta';
+import { drawSections, drawTabs, guestHtml, markTab, place, titleOf } from './navigation.js?v=my4brhta';
+import { viewProfile } from './profile.js?v=my4brhta';
+import { viewInvite } from './invite.js?v=my4brhta';
+import { viewUnsubscribe } from './unsubscribe.js?v=my4brhta';
+import { viewRules } from './rules-page.js?v=my4brhta';
+import { viewSuspended } from './suspended.js?v=my4brhta';
 
 const app = document.getElementById('app');
+const tabs = document.querySelector('.tabs');
+const sections = document.getElementById('sections');
 const state = {
   veh: {},
   ev: {},
@@ -104,7 +111,9 @@ async function refreshPlayers() {
 }
 
 function renderStatus() {
+  // Beside the period, on the pages of recorded battles only.
   const el = document.getElementById('status');
+  if (!el) return;
   if (!state.lastCheck) {
     el.innerHTML = state.playersError ? `<span class="dot stale"></span>Немає зв’язку` : '';
     return;
@@ -193,7 +202,7 @@ function selectionControl(onChange) {
       <button data-mode="day">День</button>
     </div>
     <div class="sub-row" id="sel-sub"></div>
-    <div class="summary" id="sel-sum"></div>`;
+    <div class="summary" id="sel-sum"></div><div class="status" id="status"></div>`;
   const modeSeg = wrap.querySelector('#sel-mode');
   const sub = wrap.querySelector('#sel-sub');
 
@@ -290,6 +299,7 @@ function selectionControl(onChange) {
   );
   drawSub();
   requestAnimationFrame(syncMode);
+  requestAnimationFrame(renderStatus);
   /** Show one day (ms of any moment that day) and bring the toolbar into view. */
   wrap.pickDay = (ms) => {
     set({ ...state.sel, mode: 'day', day: isoDate(ms) }, state.sel.mode !== 'day');
@@ -340,12 +350,16 @@ function kpi(ic, k, v, d = '', i = 0) {
 // ------------------------------------------------------------- views -------
 
 async function viewRecorded(view) {
-  app.innerHTML = `<div class="page-head rise"><div><div class="eyebrow">${icon('users')}Друзі</div><h1>Записані бої</h1><div class="sub">Рейтинг друзів за останніми боями. Нові бої з’являються автоматично.</div></div></div>`;
+  const { home } = place(location.hash, who());
+  const guest = home && isGuest();
+  app.innerHTML = `${guest ? welcomeHtml() : ''}<div class="page-head rise${guest ? ' nv-board' : ''}"><div><div class="eyebrow">${icon('trophy')}Сервер EU</div>${home ? `<h${guest ? 2 : 1}>Рейтинг гравців</h${guest ? 2 : 1}>
+    <div class="sub">Гравці, чиї бої записує TankPulse. Натисніть, щоб побачити бої.</div>` : `<h1>Інші гравці</h1>
+    <div class="sub">Їхні бої TankPulse записує, але профілю в них немає. Учасники рейтингу з профілем — в «Усі гравці».</div>`}</div></div>`;
+  if (guest) search.place(app.querySelector('[data-find-here]'));
   const ctl = selectionControl(() => load(true));
-  app.append(ctl);
   const out = document.createElement('div');
   out.style.marginTop = '18px';
-  app.append(out);
+  app.append(ctl, out);
 
   let seq = 0;
   async function load(soft = false) {
@@ -365,6 +379,16 @@ async function viewRecorded(view) {
     }
     if (my !== seq || view !== state.view) return;
     out.style.opacity = '';
+    // Everybody with a profile is out of this table (ADR-006), so one day nobody may be left in it.
+    ctl.hidden = !data.players.length;
+    if (!data.players.length) {
+      if (!out.querySelector('[data-open-find]')) {
+        out.innerHTML = `<div class="panel rise">${emptyHtml('search', home ? 'Тут поки немає гравців' : 'Гравців без профілю немає', 'Знайдіть будь-кого на сервері EU за ніком у грі.',
+          `<button type="button" class="btn" data-open-find>${icon('search')}Знайти гравця</button>${guest ? `<a class="btn gold" href="#/auth/login">${icon('user')}Увійти</a>` : isSignedIn() ? '<a class="btn" href="#/me/ratings/all">Усі гравці</a>' : ''}`)}</div>`;
+        out.querySelector('[data-open-find]').onclick = () => search.open();
+      }
+      return;
+    }
     const rows = data.players.map(playerSummary).sort((a, b) => (b.wn8 ?? -1) - (a.wn8 ?? -1) || b.s.battles - a.s.battles);
     const any = rows.some((r) => r.s.battles > 0);
     out.innerHTML = `
@@ -395,6 +419,11 @@ async function viewRecorded(view) {
   await load();
 }
 
+const welcomeHtml = () => `<div class="panel search-hero nv-hero rise"><div><div class="eyebrow">${icon('chart')}Сервер EU</div><h1>Ваша статистика World of Tanks</h1>
+    <p class="muted nv-lead">Увійдіть, і TankPulse записуватиме кожен ваш бій, рахуватиме WN8 і покаже місце серед друзів.</p>
+    <div class="nv-start"><a class="btn gold" href="#/auth/login">${icon('user')}Увійти</a><a class="btn" href="#/me/overview">Що дає профіль</a></div></div>
+  <div><p class="muted">Або перевірте будь-кого за ніком у грі</p><div data-find-here></div></div></div>`;
+
 function playerCard(r, i) {
   const has = r.s.battles > 0;
   const rank = has ? i + 1 : null;
@@ -415,12 +444,17 @@ function playerCard(r, i) {
   </a>`;
 }
 
+// «Назад» of a player leads to the last page that is not a player or a battle: people come from ratings,
+// from the search and from a battle.
+let before = '';
+const crumb = () => `<a class="crumb rise" href="${esc(before || (isSignedIn() ? '#/ratings' : '#/'))}">${icon('back')}Назад</a>`;
+
 const chartState = { range: Number(localStorage.getItem('chartRange') ?? 30) };
 
 async function viewPlayer(id, view) {
   const p = state.players.find((x) => String(x.account_id) === String(id));
   const name = p?.nickname || `Гравець ${id}`;
-  app.innerHTML = `<a class="crumb rise" href="#/">${icon('back')}Лідерборд</a>
+  app.innerHTML = `${crumb()}
     <div class="panel hero rise" id="hero" style="--i:0">
       <div>
         <div class="hero-id">${avatar(name, 'lg')}<div style="min-width:0"><h1>${esc(name)}</h1>
@@ -429,7 +463,6 @@ async function viewPlayer(id, view) {
               ? `<span>${icon('calendar')}Бої записуються з ${fmtDate(p.baseline_at)}</span><span>${icon('battles')}Записано ${fmt0(p.rec_battles)} боїв</span>`
               : ''
           }</div></div></div>
-        <div class="hero-actions"><a class="btn sm" href="#/overall/${esc(id)}">${icon('chart')}Загальна статистика</a></div>
       </div>
       <div id="hero-ring"><div class="sk" style="width:150px;height:150px;border-radius:50%"></div></div>
     </div>`;
@@ -463,7 +496,7 @@ async function viewPlayer(id, view) {
     out.style.opacity = '';
     const pl = agg.players[0];
     if (!pl) {
-      out.innerHTML = `<div class="err">${icon('info')}<div>Цього гравця немає серед друзів.</div></div>`;
+      out.innerHTML = `<div class="err">${icon('info')}<div>Бої цього гравця тут не записуються.</div></div>`;
       return;
     }
     const ps = playerSummary(pl);
@@ -694,30 +727,8 @@ function wgTankRow(t) {
 }
 
 async function viewOverall(id, view) {
-  state.reload = null;
-  app.innerHTML = `
-    <div class="panel search-hero rise">
-      <div class="eyebrow">${icon('chart')}Сервер EU</div>
-      <h1>Загальна статистика</h1>
-      <div class="sub muted" style="margin:6px 0 18px">Статистика випадкових боїв будь-якого гравця європейського сервера.</div>
-      <div class="search">
-        <label class="field">${icon('search')}<input type="search" id="q" placeholder="Нікнейм гравця…" autocomplete="off" spellcheck="false" aria-label="Пошук гравця"><kbd class="hide-sm">/</kbd></label>
-        <div class="sugg" id="sugg" hidden></div>
-      </div>
-      <div class="chips"><span class="lbl">Друзі:</span>${state.players
-        .map((p) => `<a class="chip ${String(p.account_id) === String(id) ? 'on' : ''}" href="#/overall/${p.account_id}">${avatar(p.nickname, 'sm')}${esc(p.nickname)}</a>`)
-        .join('')}</div>
-    </div>
-    <div id="ov"></div>`;
-  setupSearch();
-  if (id) await showOverall(id, app.querySelector('#ov'), view);
-  else if (matchMedia('(hover: hover)').matches) app.querySelector('#q').focus();
-}
-
-function setupSearch() {
-  attachPlayerSearch(app.querySelector('#q'), app.querySelector('#sugg'), (it) => {
-    location.hash = `#/overall/${it.account_id}`;
-  });
+  app.innerHTML = `${crumb()}<div id="ov"></div>`;
+  await showOverall(id, app.querySelector('#ov'), view);
 }
 
 async function showOverall(id, el, view) {
@@ -748,13 +759,11 @@ async function showOverall(id, el, view) {
   const rows = (tanks?.[id] || []).map(wgTankRow).filter((r) => r.battles > 0);
   const s = summarize(rows, state.ev);
   const r = a.statistics?.random || {};
-  const tracked = state.players.some((p) => String(p.account_id) === String(id));
   el.innerHTML = `
     <div class="panel hero rise" style="--c:${accentFor(s.wn8)}">
       <div>
         <div class="hero-id">${avatar(a.nickname, 'lg')}<div style="min-width:0"><h1>${esc(a.nickname)}</h1>
           <div class="hero-meta"><span>${icon('calendar')}Акаунт з ${fmtDate(a.created_at)}</span><span>${icon('clock')}Останній бій ${fmtTimeFull(a.last_battle_time).slice(0, 17)}</span><span>${icon('star')}Рейтинг WG ${fmt0(a.global_rating)}</span></div></div></div>
-        <div class="hero-actions">${tracked ? `<a class="btn sm gold" href="#/player/${id}">${icon('trophy')}Записані бої</a>` : ''}</div>
       </div>
       ${wn8Ring(s.wn8, 'WN8')}
     </div>
@@ -776,59 +785,101 @@ async function showOverall(id, el, view) {
 
 // -------------------------------------------------------------- router -----
 
-function syncTabs(tab) {
-  const nav = document.querySelector('.tabs');
-  nav.querySelectorAll('a').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
-  placeIndicator(nav);
-}
-
-const SERVICE_ROUTES = ['services', 'marks', 'mastery', 'pm', 'tank', 'mods'];
-const tabFor = (a) => (['me', 'invite', 'unsubscribe', 'rules', 'suspended'].includes(a) ? null : a === 'overall' ? 'overall' : SERVICE_ROUTES.includes(a) ? 'services' : 'recorded');
 let profileRequest;
 let profileResume;
+let mine = false; // the page on screen was one of Player Center
 
-async function route() {
-  const h = location.hash.replace(/^#/, '') || '/';
-  const [, a, b, arg] = h.split('/');
+const who = () => ({ auth: Boolean(authConfig()), guest: isGuest() });
+const recorded = (id) => state.players.some((p) => String(p.account_id) === String(id));
+
+// The address of the page stays: the router would take #main for a page.
+document.querySelector('.nv-skip').addEventListener('click', (event) => {
+  event.preventDefault();
+  const main = document.getElementById('main');
+  main.focus({ preventScroll: true });
+  main.scrollIntoView();
+});
+
+const search = setupSearch(document.querySelector('.top'), {
+  tanks: () => state.veh,
+  signedIn: isSignedIn,
+  open: (to) => { location.hash = to; },
+  // Without a key of Wargaming only those are found whose battles are recorded here.
+  players: async (value) => (CONFIG.WG_APP_ID ? await wg('/account/list/', { search: value, type: 'startswith', limit: 5 }) ?? []
+    : state.players.filter((p) => p.nickname.toLowerCase().startsWith(value.toLowerCase())).slice(0, 5))
+    .map((p) => ({ nickname: p.nickname, recorded: recorded(p.account_id), to: `#/${CONFIG.WG_APP_ID ? 'overall' : 'player'}/${p.account_id}` })),
+});
+
+// The menu around the page: the tab, the sections and what the avatar and the bell mark.
+function drawMenu(next) {
+  markTab(tabs, next, who());
+  drawSections(sections, next, { ...who(), recorded: recorded(next.arg) });
+  paintSocialIndicators();
+  document.title = titleOf(next);
+  document.body.classList.toggle('nv-guest-home', Boolean(next.home && isGuest()));
+  search.place(null);
+}
+
+// `inside`: the address has changed under a page that stays. The sections of «Друзі» and «Рейтинги» then
+// change without the page being read again.
+async function route({ inside = false } = {}) {
+  const next = place(location.hash, who());
+  if (next.to) {
+    // An old address leaves no step for the way back.
+    history.replaceState(null, '', next.to);
+    void route({ inside });
+    return void (next.find && search.open());
+  }
+  // A session that has ended under a page leads to the sign-in. What a profile gives is for those who came
+  // to the address as guests.
+  if (next.view === 'guest' && mine && !inside) {
+    location.hash = '#/auth/login';
+    return;
+  }
+  mine = next.view === 'me';
+  const [, a, b, arg] = (location.hash.replace(/^#/, '') || '/').split('/');
+  leaveInvite(a, b);
+  if (inside && app.querySelector('.me-view')?.openSection?.(next)) {
+    drawMenu(next);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    return;
+  }
   profileRequest?.abort();
   // The rules stay on the screen while only the marked rule changes.
   app.querySelector(a === 'rules' ? '.me-view:not(.rules-page)' : '.me-view')?.remove();
-  if (a === 'account') {
-    history.replaceState(null, '', '#/me/security');
-    return route();
-  }
-  leaveInvite(a, b);
   const view = ++state.view;
   state.reload = null;
-  syncTabs(tabFor(a));
-  paintSocialIndicators(); // the bell marks its own page
+  drawMenu(next);
   window.scrollTo({ top: 0, behavior: 'instant' });
+  // A page of Player Center may leave while it is still being read: it ends its own requests.
+  const own = () => {
+    profileRequest = new AbortController();
+    const root = document.createElement('div');
+    app.replaceChildren(root);
+    return root;
+  };
   try {
-    if (a === 'player' && b) await viewPlayer(b, view);
-    else if (a === 'battle' && b) await viewBattle({ app, state, wg, api, wgTankRow, tankFields: TANK_FIELDS }, b, h.split('/')[3] || '', view);
-    else if (a === 'overall') await viewOverall(b, view);
-    else if (a === 'services') viewServices();
-    else if (a === 'marks' || a === 'mastery') await viewThresholds(a, view);
-    else if (a === 'pm') await viewPm(view);
-    else if (a === 'tank') await viewTank(b, view);
-    else if (a === 'mods') await viewMods(view);
-    else if (a === 'auth') await viewAuthRoute(app, b, arg || '');
-    else if (a === 'unsubscribe') viewUnsubscribe(app, b || '');
-    else if (a === 'rules') viewRules(app, b);
-    else if (a === 'suspended') await viewSuspended(app);
-    else if (a === 'me') {
-      profileRequest = new AbortController();
-      const root = document.createElement('div');
-      app.replaceChildren(root);
-      await viewProfile(root, b, arg, state, profileRequest.signal);
+    if (next.view === 'player') await viewPlayer(next.arg, view);
+    else if (next.view === 'overall') await viewOverall(next.arg, view);
+    else if (next.view === 'battle') await viewBattle({ app, state, wg, api, wgTankRow, tankFields: TANK_FIELDS }, next.arg, next.arena, view);
+    else if (next.view === 'marks' || next.view === 'mastery') await viewThresholds(next.view, view);
+    else if (next.view === 'pm') await viewPm(view);
+    else if (next.view === 'tank') await viewTank(next.arg, view);
+    else if (next.view === 'mods') await viewMods(view);
+    else if (next.view === 'auth') await viewAuthRoute(app, b, arg || '');
+    else if (next.view === 'unsubscribe') viewUnsubscribe(app, b || '');
+    else if (next.view === 'rules') viewRules(app, b);
+    else if (next.view === 'suspended') await viewSuspended(app);
+    else if (next.view === 'guest') {
+      const root = own();
+      root.className = 'me-view';
+      root.dataset.section = 'guest';
+      root.innerHTML = guestHtml(next.tab);
+      root.revalidate = async () => isGuest();
     }
-    else if (a === 'invite') {
-      profileRequest = new AbortController();
-      const root = document.createElement('div');
-      app.replaceChildren(root);
-      // All that follows the prefix: anything more than a code is a code of a wrong form.
-      await viewInvite(root, h.slice('/invite/'.length), profileRequest.signal);
-    }
+    else if (next.view === 'me') await viewProfile(own(), next, state, profileRequest.signal);
+    // All that follows the prefix: anything more than a code is a code of a wrong form.
+    else if (next.view === 'invite') await viewInvite(own(), location.hash.slice('#/invite/'.length), profileRequest.signal);
     else await viewRecorded(view);
   } catch (e) {
     console.error(e);
@@ -836,18 +887,36 @@ async function route() {
   }
 }
 
-window.addEventListener('hashchange', route);
-app.addEventListener('me-game-change', route);
+window.addEventListener('hashchange', (event) => {
+  search.close();
+  const left = new URL(event.oldURL).hash;
+  if (left && !/^#\/(player|overall|battle|auth|invite|unsubscribe|suspended)(\/|$)/.test(left)) before = left;
+  void route({ inside: true });
+  // The pages of the profile show the person themselves.
+  if (!/^#\/me(\/|$)/.test(location.hash)) void readPerson();
+});
+app.addEventListener('me-game-change', () => route());
 onAccountChange(() => {
-  if (!document.hidden && /^#\/(me|invite)(\/|$)/.test(location.hash)) route();
+  before = '';
+  // A hidden page is looked at again when the person returns to it.
+  if (!document.hidden && (/^#\/(me|invite)(\/|$)/.test(location.hash) || place(location.hash, who()).to)) void route();
+  else void readPerson();
+});
+// The menu follows the session also under a page that has nothing to do with it.
+onSession(() => {
+  const next = place(location.hash, who());
+  if (!next.to) drawMenu(next);
 });
 window.addEventListener('pagehide', () => {
+  setAway(true);
   profileRequest?.abort();
   // The rules hold nothing of anybody and stay for the way back.
   app.querySelector('.me-view:not(.rules-page), .suspended-page')?.remove();
 });
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted && /^#\/(me|account|invite|suspended)(\/|$)/.test(location.hash)) route();
+  if (!event.persisted) return;
+  if (/^#\/(me|account|invite|suspended)(\/|$)/.test(location.hash)) void route();
+  else void syncSession();
 });
 function resumeProfile(root) {
   if (profileResume?.root === root) return profileResume.promise;
@@ -865,6 +934,7 @@ function resumeProfile(root) {
     }
     root.inert = false;
     root.style.visibility = '';
+    setAway(false);
     void root.refreshFriends?.();
   })();
   profileResume = resume;
@@ -879,8 +949,12 @@ window.addEventListener('focus', () => {
   else void refreshSocialSummary();
 });
 document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) setAway(true);
   if (!/^#\/(me|invite)(\/|$)/.test(location.hash)) {
-    if (!document.hidden) void refreshSocialSummary();
+    if (document.hidden) return;
+    // Somebody has signed in in another tab meanwhile, and the first page is theirs now.
+    if (place(location.hash, who()).to) return void route();
+    void syncSession();
     return;
   }
   const root = app.querySelector('.me-view');
@@ -901,7 +975,7 @@ document.addEventListener('visibilitychange', async () => {
   else if (isSignedIn()) route();
 });
 window.addEventListener('resize', () => {
-  placeIndicator(document.querySelector('.tabs'));
+  placeIndicator(tabs);
   document.querySelectorAll('.seg').forEach((g) => placeIndicator(g));
 });
 document.addEventListener('keydown', (e) => {
@@ -909,13 +983,12 @@ document.addEventListener('keydown', (e) => {
   const t = e.target;
   if (t.closest('input, textarea, select, [contenteditable]')) return;
   e.preventDefault();
-  if (!location.hash.startsWith('#/overall')) location.hash = '#/overall';
-  setTimeout(() => document.getElementById('q')?.focus(), 30);
+  search.open();
 });
 
 setupServices({ app, state, wg, api, getJson, wgTankRow });
-syncTabs(tabFor(location.hash.split('/')[1]));
-await Promise.all([loadReference(), refreshPlayers(), initAuth()]);
-route();
+await Promise.all([loadReference(), refreshPlayers(), initAuth().then(() => drawTabs(tabs, who()))]);
+void route();
+if (!/^#\/me(\/|$)/.test(location.hash)) void readPerson();
 setInterval(refreshPlayers, 30_000);
 setInterval(renderStatus, 5_000);

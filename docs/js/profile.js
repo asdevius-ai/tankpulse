@@ -1,34 +1,25 @@
 // Player Center: the private owner profile at #/me/* (Phase 05, concept D). WG accounts and security
 // are drawn by auth.js (viewAccount); everything else is here and talks only to /api/me/*.
 import {
-  UNCONFIRMED, UNSENT, adoptSession, authConfig, call, inviteWayBack, paintSocialIndicators, readOwn, refreshSocialSummary, returnToInvite, send,
-  viewAccount,
-} from './auth.js?v=my3uqjon';
-import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my3uqjon';
-import { viewRatings } from './boards.js?v=my3uqjon';
-import { readBattle } from './battledata.js?v=my3uqjon';
-import { CONFIG } from './config.js?v=my3uqjon';
-import { tooMany, viewFriends } from './friends.js?v=my3uqjon';
-import { viewModeration } from './moderation.js?v=my3uqjon';
-import { noticeSettings, viewNotifications } from './notifications.js?v=my3uqjon';
-import { viewFriend } from './friend.js?v=my3uqjon';
-import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my3uqjon';
-import { rollingWn8, summarize } from './wn8.js?v=my3uqjon';
+  UNCONFIRMED, UNSENT, adoptSession, authConfig, call, inviteWayBack, readOwn, refreshSocialSummary, returnToInvite, send, showPerson, viewAccount,
+} from './auth.js?v=my4brhta';
+import { EMBLEMS, avatar } from './avatar.js?v=my4brhta';
+import { loadProgress, progressSlot, viewAchievements } from './achievements.js?v=my4brhta';
+import { viewRatings } from './boards.js?v=my4brhta';
+import { readBattle } from './battledata.js?v=my4brhta';
+import { CONFIG } from './config.js?v=my4brhta';
+import { tooMany, viewFriends } from './friends.js?v=my4brhta';
+import { viewModeration } from './moderation.js?v=my4brhta';
+import { pageTitle } from './navigation.js?v=my4brhta';
+import { noticeSettings, viewNotifications } from './notifications.js?v=my4brhta';
+import { viewFriend } from './friend.js?v=my4brhta';
+import { battleHead, battleRows, historySegments, nextSort, option, resultHtml, tankOptions, timeShort } from './history.js?v=my4brhta';
+import { rollingWn8, summarize } from './wn8.js?v=my4brhta';
 import {
   accentFor, ago, bandInfo, changeHtml, countUp, emptyHtml as empty, esc, fmt0, fmt2, fmtDate, fmtPct, icon, num, pct, per, renderWn8Chart, segment,
   tankHtml, wn8Html, wn8Ring,
-} from './ui.js?v=my3uqjon';
+} from './ui.js?v=my4brhta';
 
-const SECTIONS = [
-  ['overview', 'Огляд', 'home'], ['stats', 'Статистика', 'chart'], ['battles', 'Історія боїв', 'list'],
-  ['friends', 'Друзі', 'users'], ['ratings', 'Рейтинги', 'trophy'], ['games', 'WG-акаунти', 'tank'], ['settings', 'Налаштування', 'gear'],
-  ['security', 'Безпека', 'shield'],
-];
-// The bell of the header leads to the notifications, the card of «Огляд» to the rewards: sections without a tab.
-// The shield of the header leads to moderation, for a role only.
-const SECTION_IDS = [...SECTIONS.map(([key]) => key), 'notifications', 'achievements', 'moderation'];
-// Sections about other people: no account in the address, and app.js refreshes them when the person returns.
-const SOCIAL = ['friends', 'ratings'];
 const PRIVACY = {
   profile: ['Профіль', 'Опис. Ім’я й аватар друзі бачать завжди'], games: ['Ігрові акаунти', 'Ніки й регіони'], stats: ['Статистика', 'Рейтинг друзів, показники, порівняння'],
   battles: ['Історія боїв', 'Кожен бій: точний час, танк, результат і всі показники, також до прив’язки акаунта. З боїв видно й статистику'], battle_details: ['Деталі боїв', 'Карта, таймлайн, склад'], friends: ['Друзі', 'Список друзів і ваше місце в списках ваших друзів'],
@@ -38,17 +29,6 @@ const LEVELS = { private: 'Лише я', friends: 'Друзі', public: 'Усі'
 const TRACKING = {
   collecting: ['good', 'Збір увімкнено'], starting: ['warn', 'Збір запускається'], paused: ['warn', 'Збір на паузі'], stopped: ['bad', 'Збір вимкнено'],
 };
-// Sixteen built-in avatars (kind "builtin", id 1..16): flat emblems on a hue-derived gradient. No uploads in Phase 05.
-const EMBLEMS = [
-  '<path d="M4 18h16l-2 3H6z"/><path d="M7 18v-5h8l2 5"/><path d="M11 13v-3h3M14 11.5h6"/>', '<path d="M12 3l8 4v6c0 4-3 7-8 8-5-1-8-4-8-8V7z"/>',
-  '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>', '<path d="M12 3l2.5 6H21l-5 4 2 7-6-4-6 4 2-7-5-4h6.5z"/>',
-  '<path d="M3 17l5-9 4 6 3-4 6 7z"/>', '<path d="M5 20V8l7-5 7 5v12"/><path d="M9 20v-6h6v6"/>', '<path d="M4 12h16M12 4v16"/><circle cx="12" cy="12" r="7"/>',
-  '<path d="M6 4v16M6 5h12l-3 4 3 4H6"/>', '<path d="M12 3c4 4 6 7 6 10a6 6 0 0 1-12 0c0-3 2-6 6-10z"/>', '<path d="M3 12l9-8 9 8-9 8z"/>',
-  '<path d="M4 8l8-4 8 4-8 4zM4 12l8 4 8-4M4 16l8 4 8-4"/>', '<circle cx="9" cy="9" r="4"/><circle cx="16" cy="16" r="4"/>',
-  '<path d="M4 20L12 4l8 16-8-4z"/>', '<path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18"/>', '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 12h6"/>',
-  '<path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/>',
-];
-const HUES = [32, 210, 150, 8, 265, 190, 340, 85, 20, 230, 120, 300, 50, 170, 0, 250];
 const DAY = 86400;
 const dayShort = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const dayShortLocal = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
@@ -65,15 +45,7 @@ const api = (path, params, signal) => call('/api/me/' + path + (params ? '?' + n
 
 // ----------------------------------------------------------------- shared blocks
 
-export function avatar(profile, size = '') {
-  const { kind, id } = profile.avatar;
-  if (kind === 'builtin' && EMBLEMS[id - 1]) {
-    return `<span class="ava ${size}" style="--h:${HUES[id - 1]}" data-avatar="${Number(id)}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${EMBLEMS[id - 1]}</svg></span>`;
-  }
-  let hue = 0;
-  for (const ch of profile.name || '?') hue = (hue * 31 + ch.codePointAt(0)) % 360;
-  return `<span class="ava ${size}" style="--h:${hue}" data-avatar="0" aria-hidden="true">${esc(profile.initials || '?')}</span>`;
-}
+export { avatar };
 
 const trackTag = (game) => {
   const [tone, text] = TRACKING[game.tracking] || ['', game.tracking];
@@ -99,6 +71,8 @@ function drawStrip(root) {
     ? `<nav class="me-pills" aria-label="Статистика акаунта">${games.map((g) =>
       `<a href="${route(section, g.account_id)}"${game && g.account_id === game.account_id ? ' aria-current="true"' : ''}>${esc(g.nickname)}${g.is_primary ? ' ★' : ''}</a>`).join('')}</nav>` : '';
   const primary = profile.primary_game;
+  showPerson(profile);
+  if (!root.querySelector('.me-identity')) return;
   root.querySelector('.me-identity').innerHTML = `${avatar(profile)}
     <div class="me-id"><h1>${esc(profile.name || 'Профіль')}</h1><p>${profile.bio ? esc(profile.bio) : 'Опис не заповнено.'}</p>
       <div class="me-meta"><span>${icon('calendar')}З нами з ${fmtDate(profile.created_at)}</span>${primary ? `<span>${icon('tank')}${esc(primary.nickname)} · EU</span>` : ''}</div></div>
@@ -674,21 +648,25 @@ async function settings(panel, root, signal) {
 
 // ------------------------------------------------------------------------ view
 
-// `requestedGame` is an account id, the public id of a friend after #/me/friends/, or `all` after #/me/ratings/.
-export async function viewProfile(root, section, requestedGame, state, signal) {
-  if (!SECTION_IDS.includes(section)) section = 'overview';
+// Which menu leads here is in navigation.js. `where`: the page, the section of its tab, `arg` with the id of
+// a game and `person` with the public id of a friend.
+export async function viewProfile(root, where, state, signal) {
+  let { page } = where;
+  const { arg: requestedGame, person } = where;
   // Without a role the address is like any other unknown one of the profile.
   let me = null;
-  if (section === 'moderation') {
+  if (page === 'moderation') {
     try {
       me = authConfig()?.moderation ? await call('/api/auth/me', { signal }) : null;
     } catch { /* signed out or no answer: the profile below tells */ }
     if (signal.aborted) return;
-    if (!me?.staff) section = 'overview';
+    if (!me?.staff) {
+      location.replace('#/me/overview');
+      return;
+    }
   }
-  const publicId = section === 'friends' && requestedGame && !/^\d+$/.test(requestedGame) ? requestedGame : null;
   root.className = 'me-view';
-  root.dataset.section = section;
+  root.dataset.section = page;
   root.innerHTML = '<div class="sk me-skeleton" role="status" aria-label="Завантаження профілю"></div>';
   try {
     const { csrf } = await call('/api/auth/session', { signal });
@@ -708,53 +686,51 @@ export async function viewProfile(root, section, requestedGame, state, signal) {
       }
     };
     const game = games.find((g) => String(g.account_id) === requestedGame) || games.find((g) => g.is_primary) || games[0];
-    // Ratings and the page of a friend show main accounts only, so there is nothing to switch.
-    root.ctx = { profile, games, game, section, switchable: !publicId && !['ratings', 'notifications', 'moderation'].includes(section) };
-    root.innerHTML = `<header class="me-strip me-identity rise"></header>
-      <div class="me-navigation rise" style="--i:1"><nav aria-label="Розділи профілю">${SECTIONS.map(([key, title, glyph]) =>
-    `<a href="${route(key, SOCIAL.includes(key) ? null : game?.account_id)}" ${key === (section === 'achievements' ? 'overview' : section) ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${title}</span>${key === 'friends' ? '<span class="me-incoming-count" data-incoming-requests="count" role="img" hidden></span>' : ''}</a>`).join('')}</nav></div>
-      <div class="me-content"></div>`;
+    // The card with the person stands over their own battles only, the other pages begin with what they are for.
+    const own = where.tab === 'me';
+    root.ctx = { profile, games, game, section: page, switchable: own };
+    root.innerHTML = `${own ? '<header class="me-strip me-identity rise"></header>' : `<h1 class="sr-only">${esc(pageTitle(page))}</h1>`}<div class="me-content"></div>`;
     drawStrip(root);
-    paintSocialIndicators(root);
-    if (section !== 'friends' || publicId) void refreshSocialSummary();
+    if (page !== 'friends' || person) void refreshSocialSummary();
     const panel = root.querySelector('.me-content');
-    if (section === 'games' || section === 'security') { await viewAccount(panel, section); reveal(panel); }
-    else if (section === 'settings') await settings(panel, root, signal);
-    else if (section === 'notifications') {
+    if (page === 'games' || page === 'security') { await viewAccount(panel, page); reveal(panel); }
+    else if (page === 'settings') await settings(panel, root, signal);
+    else if (page === 'notifications') {
       root.refreshFriends = () => panel.refreshFriends?.();
       viewNotifications(panel, { signal, renderAvatar: avatar, reveal, onSocialChange: refreshSocialSummary });
     }
-    else if (section === 'moderation') {
+    else if (page === 'moderation') {
       root.refreshFriends = () => panel.refreshFriends?.();
       viewModeration(panel, { me, signal, renderAvatar: avatar, reveal, onSocialChange: refreshSocialSummary });
     }
-    else if (SOCIAL.includes(section)) {
+    else if (page === 'friends' || page === 'ratings') {
       root.refreshFriends = () => panel.refreshFriends?.();
-      const view = publicId ? viewFriend : section === 'ratings' ? viewRatings : viewFriends;
+      const view = person ? viewFriend : page === 'ratings' ? viewRatings : viewFriends;
       view(panel, {
-        profile, publicId, state, games, hasGame: Boolean(game), all: requestedGame === 'all', signal, renderAvatar: avatar, reveal,
+        profile, publicId: person, section: where.section, state, games, hasGame: Boolean(game), signal, renderAvatar: avatar, reveal,
         onSocialChange: refreshSocialSummary,
       });
+      // Another section of the same page opens in its place (app.js), unless an action is still running.
+      root.openSection = (next) => !person && !next.person && next.page === page && !root.inert && !signal.aborted && panel.openSection(next.section);
     }
     else if (!game) {
       panel.innerHTML = `<section class="me-panel">${empty('tank', 'Прив’яжіть WG-акаунт',
         'Профіль поки без гри: статистики й історії боїв немає. Прив’язка підтверджується входом через Wargaming (EU), після неї TankPulse починає збирати бої цього акаунта.',
         `<a class="btn gold" href="#/me/games">${icon('link')}Перейти до WG-акаунтів</a>`)}</section>`;
-    } else if (section === 'achievements') await viewAchievements(panel, { game: game.account_id, veh: state.veh, signal, reveal });
-    else if (section === 'battles') await history(panel, game.account_id, state, signal);
-    else await statistics(panel, game, state, section, signal);
-    const invite = !signal.aborted && await inviteWayBack(section);
+    } else if (page === 'achievements') await viewAchievements(panel, { game: game.account_id, veh: state.veh, signal, reveal });
+    else if (page === 'battles') await history(panel, game.account_id, state, signal);
+    else await statistics(panel, game, state, page, signal);
+    const invite = !signal.aborted && await inviteWayBack(page);
     if (invite && !signal.aborted) panel.insertAdjacentHTML('afterbegin', `<a class="link-b rt-back" href="#/invite/${invite}">${icon('back')}До запрошення</a>`);
   } catch (error) {
     if (signal.aborted) return;
     if (error.message === 'login_required') { location.hash = '#/auth/login'; return; }
-    // The navigation stays when only the section failed: signing out must remain within reach.
     const place = root.querySelector('.me-content') ?? root;
     const [title, text] = error.message === 'rate_limited'
       ? tooMany
       : ['Не вдалося завантажити профіль.', 'Сервер не відповів. Ваші дані не постраждали, спробуйте ще раз.'];
     place.innerHTML = `<div class="me-error">${icon('alert')}<div><b role="alert">${title}</b>
       <p>${text}</p><button type="button" class="btn sm">${icon('refresh')}Спробувати ще раз</button></div></div>`;
-    place.querySelector('button').onclick = () => viewProfile(root, section, requestedGame, state, signal);
+    place.querySelector('button').onclick = () => viewProfile(root, where, state, signal);
   }
 }

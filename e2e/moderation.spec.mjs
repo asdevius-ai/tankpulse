@@ -2,7 +2,7 @@
 // made in the database of the fixture, as an administrator would leave them; a confirmation with Google
 // is either stamped on the session or done through the provider double.
 import { test, expect } from './fixtures.mjs';
-import { apiGet, apiSend, befriend, count, fits, holdEnter, recordMotion, setLevels, setProfile, widerText, shield, bell, expectSection, openFriendsTab } from './support/helpers.mjs';
+import { apiGet, apiSend, befriend, count, fits, holdEnter, recordMotion, setLevels, setProfile, widerText, shield, openModeration, bell, expectSection, openFriendsTab, accountButton, openAccountMenu, expectSignedOut, accountName } from './support/helpers.mjs';
 
 const WEEK = 7 * 86400;
 const at = () => Math.floor(Date.now() / 1000);
@@ -112,8 +112,12 @@ test('the shield counts the open cases; the moderator sees «Скарги» and 
   const target = await person(app, seed, 'Birch');
   await report(open, await person(app, seed, SECRETS[0]), target, 1, 'Погане ім’я');
   const { page } = await visit(open, mod, '/#/me/friends');
+  await expect(accountButton(page)).toHaveAccessibleName(/, справ модерації: 1$/);
+  await openAccountMenu(page);
   await expect(shield(page)).toHaveAccessibleName('Модерація, чекають рішення: 1');
-  await shield(page).click();
+  await page.keyboard.press('Escape');
+  await expect(accountButton(page)).toBeFocused();
+  await openModeration(page);
   await expect(panel(page).getByRole('tab')).toHaveText(['Скарги1', 'Журнал']);
   await expect(panel(page).locator('.tag').first()).toHaveText('Модератор');
   await expect(shield(page)).toHaveAttribute('aria-current', 'page');
@@ -262,7 +266,9 @@ test('rule 1: the warning and the name, the card of the person, «Зрозумі
   await expect(panel(page)).toContainText('Скарг немає');
   expect(posts).toHaveLength(1);
   expect(posts[0].body).toEqual({ version: expect.any(Number), outcome: 'actioned', rule: 1, measures: [{ kind: 'warning', days: 0 }, { kind: 'name', days: 0 }] });
+  await openAccountMenu(page);
   await expect(shield(page)).toHaveAccessibleName('Модерація');
+  await page.keyboard.press('Escape');
 
   await them.page.goto('/#/me/notifications');
   await expect(bell(them.page)).toHaveAccessibleName('Сповіщення, нових: 2');
@@ -273,7 +279,7 @@ test('rule 1: the warning and the name, the card of the person, «Зрозумі
   await expect(card).toContainText('Уперше');
   await expect(card.getByRole('link', { name: 'Правило 1. Непристойне ім’я чи опис' }).first()).toHaveAttribute('href', '#/rules/1');
   await expect(card).not.toContainText('погано');
-  await expect(them.page.locator('.me-identity h1')).toHaveText('Профіль');
+  await expect(accountName(them.page)).toHaveText('Профіль без імені');
   await card.getByRole('button', { name: 'Зрозуміло' }).first().click();
   await expect(bell(them.page)).toHaveAccessibleName('Сповіщення, нових: 1');
   await card.getByRole('button', { name: 'Зрозуміло' }).click();
@@ -385,7 +391,10 @@ test('a suspension ends the session of the person at once', async ({ app, seed, 
   await expect(feedback(page)).toHaveText('Рішення записано');
   expect(sanctions(app, target)).toMatchObject([{ kind: 'suspension', rule: 4, by_role: 'admin' }]);
   await them.page.reload();
-  await expect(them.page).toHaveURL(/#\/auth\/login/);
+  // Opened anew it is the page of a guest: what the tab gives and the way in, nothing of the person.
+  await expectSignedOut(them.page);
+  await expect(them.page.locator('.friends-panel')).toHaveCount(0);
+  await expect(them.page.locator('body')).not.toContainText('Threat');
   await expect(bell(them.page)).toHaveCount(0);
 });
 
