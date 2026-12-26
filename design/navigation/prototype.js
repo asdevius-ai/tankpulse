@@ -882,11 +882,11 @@
   <p class="me-note">${icon2("eye")}<span>Людина не дізнається, хто поскаржився, але після єдиного конфлікту може здогадатися сама. Не пишіть у тексті того, що видасть вас. Модератор бачить текст, але не ваше ім’я. <a class="report-rules" href="#/rules" target="_blank" rel="noopener">Правила</a></span></p>
   <div class="me-form-foot"><button class="btn gold" type="submit">Надіслати скаргу</button><button class="btn" type="button" data-report-close>Скасувати</button></div>
   <div data-report-problem></div></form>`;
-  function openReport({ from, api, live, to, players, name: name2, block, say: say2, fallback, stale }) {
-    const host = from.closest(".me-view");
+  function openReport({ from: from2, api, live, to, players, name: name2, block, say: say2, fallback, stale }) {
+    const host = from2.closest(".me-view");
     if (!host || host.querySelector("[data-report-dialog]")) return;
-    const menu = from.closest(".me-menu");
-    const opener = menu ? menu.querySelector("summary") : from;
+    const menu = from2.closest(".me-menu");
+    const opener = menu ? menu.querySelector("summary") : from2;
     if (menu) menu.open = false;
     opener.focus({ preventScroll: true });
     const dialog = document.createElement("dialog");
@@ -1958,7 +1958,7 @@
     cache.set(seed, list);
     return list;
   }
-  var since = (game2, from) => battles(game2).filter((b) => b.ts >= from);
+  var since = (game2, from2) => battles(game2).filter((b) => b.ts >= from2);
   var lastDays = (game2, days) => since(game2, TODAY - (days - 1) * DAY3);
   function numbers(rows) {
     const s = summarize2(rows, ev);
@@ -2232,7 +2232,8 @@
   };
   var guest = () => state.who === "guest";
   var staff = () => state.who === "admin";
-  var games = () => guest() || state.who === "none" ? [] : state.who === "two" ? GAMES : GAMES.slice(0, 1);
+  var from = "#/ratings";
+  var games = () => guest() || state.who === "none" ? [] : state.who === "two" || state.second ? GAMES : GAMES.slice(0, 1);
   var game = () => games().find((g) => g.account_id === state.game) || games()[0];
   var name = () => state.long ? ME.long : ME.name;
   var profile = () => ({ name: name(), display_name: name(), avatar: { kind: "initials", id: 0 }, initials: name().split(/[\s-]+/).slice(0, 2).map((w) => w[0]).join("") });
@@ -2286,10 +2287,10 @@
     const rows = board("d30");
     const mine = rows.findIndex((r) => r.you);
     if (!friends().length) return panel(`${sec("Друзі")}${emptyHtml("users", "Поки немає друзів", "Додайте друга, і тут з’явиться ваше місце серед своїх", '<a class="btn" href="#/me/friends/find">Знайти друга</a>')}`);
-    const from = Math.max(0, Math.min(rows.length - 3, mine - 1));
+    const from2 = Math.max(0, Math.min(rows.length - 3, mine - 1));
     return panel(`${sec("Місце серед друзів", more("#/me/ratings", "Рейтинг"))}
     ${mine >= 0 ? `<div class="nv-place"><b>${num(mine + 1)}</b><span>з ${rows.length} за WN8<br><span class="muted small">${games().length > 1 ? "основний акаунт, " : ""}30 днів</span></span></div>` : '<p class="muted small">Ваше місце з’явиться після прив’язки WG-акаунта.</p>'}
-    <div class="me-tl">${rows.slice(from, from + 3).map((r) => `<div class="me-tl-row"><span class="nv-who"><span class="muted num">${r.place}</span>${avatar3(r.person, "sm")}<span>${esc(r.person.display_name)}${r.you ? ' <span class="tag good">Ви</span>' : ""}</span></span><span></span>${wn8Html(r.w.wn8, "", "sm")}</div>`).join("")}</div>
+    <div class="me-tl">${rows.slice(from2, from2 + 3).map((r) => `<div class="me-tl-row"><span class="nv-who"><span class="muted num">${r.place}</span>${avatar3(r.person, "sm")}<span>${esc(r.person.display_name)}${r.you ? ' <span class="tag good">Ви</span>' : ""}</span></span><span></span>${wn8Html(r.w.wn8, "", "sm")}</div>`).join("")}</div>
     <a class="btn" href="#/me/friends">${icon("users")}Усі друзі · ${friends().length}</a>`);
   }
   function firstSteps() {
@@ -2362,7 +2363,7 @@
       <div class="sub muted nv-lead">Увійдіть, і TankPulse записуватиме кожен ваш бій, рахуватиме WN8 і покаже місце серед друзів.</div>
       <div class="nv-start"><a class="btn gold" href="#/auth/login">${icon("user")}Увійти</a><a class="btn" href="#/me/overview">Що дає профіль</a></div></div>
       <div><p class="muted">Або перевірте будь-кого за ніком у грі</p><div data-find-here></div></div></div>`;
-    return `${guest() ? welcome : ""}${head("trophy", "Сервер EU", guest() ? "Рейтинг гравців" : "Гравці без профілю", guest() ? "Гравці, чиї бої записує TankPulse. Натисніть, щоб побачити бої." : "Їхні бої TankPulse записує, але профілю в них немає. Гравці з профілем — в «Усі гравці».", guest() ? "h2" : "h1")}
+    return `${guest() ? welcome : ""}${head("trophy", "Сервер EU", guest() ? "Рейтинг гравців" : "Гравці без профілю", guest() ? "Гравці, чиї бої записує TankPulse. Натисніть, щоб побачити бої." : "Їхні бої TankPulse записує, але профілю в них немає. Учасники рейтингу з профілем — в «Усі гравці».", guest() ? "h2" : "h1")}
     <div class="toolbar rise" style="--i:1">${segment("open", "Період", [["1", "Сьогодні"], ["7", "7 днів"], ["30", "30 днів"]], state.open)}<div class="summary">${`<span class="dot"></span> Нові бої · <b>4 хв тому</b>`}</div></div>
     <div class="pcards nv-gap">${rows.map(playerCard).join("")}</div>${shortened("«Останні N боїв», «День», «Діапазон» і таблиця «Детально» лишаються як зараз")}`;
   }
@@ -2371,7 +2372,7 @@
     if (!found) return `<h1 class="sr-only" tabindex="-1">Гравець</h1><div class="err">${icon("info")}<div>Гравця не знайдено на сервері EU.</div></div>`;
     const watched = WATCHED.includes(found), recorded = p === "recorded", n = numbers(recorded ? lastDays(found, 30) : battles(found));
     const card = (glyph, k, v, i) => `<div class="card rise" style="--i:${i}"><div class="k">${icon(glyph)}${k}</div><div class="v">${v}</div></div>`;
-    return `<a class="crumb rise" href="#/ratings" data-back>${icon("back")}Назад</a>
+    return `<a class="crumb rise" href="${esc(from)}">${icon("back")}Назад</a>
     <div class="panel hero rise" style="--c:${accentFor(n.wn8)}"><div><div class="hero-id">${avatar(found.nickname, "lg")}<div class="nv-min"><h1 tabindex="-1">${esc(found.nickname)}</h1><div class="hero-meta"><span>${icon("calendar")}Акаунт з 14 травня 2015 р.</span><span>${icon("clock")}Останній бій сьогодні</span></div></div></div></div>${wn8Ring(n.wn8, "WN8")}</div>
     ${watched ? `<div class="me-navigation nv-sections"><nav aria-label="Статистика гравця"><a href="#/overall/${found.account_id}"${recorded ? "" : ' aria-current="page"'}><span>За весь час</span></a><a href="#/player/${found.account_id}"${recorded ? ' aria-current="page"' : ""}><span>Записані бої</span></a></nav></div>` : ""}
     <div class="cards">${card("battles", "Бої", fmt0(recorded ? n.battles : n.battles * 61), 1)}${card("target", "Вінрейт", fmtPct(n.winrate), 2)}${card("flame", "Сер. урон", fmt0(n.damage), 3)}${card("cross", "Фраги / бій", fmt2(n.frags), 4)}</div>
@@ -2586,6 +2587,7 @@
   function signIn_(who) {
     state.who = who;
     state.game = null;
+    state.second = false;
     location.hash = who === "guest" ? "#/" : "#/me/overview";
     draw();
     scrollTo(0, 0);
@@ -2595,20 +2597,17 @@
     if (!button) return;
     const d = button.dataset;
     if (button === openButton) return top.classList.contains("nv-finding") ? closeFind(true) : openFind();
-    if ("back" in d && moved) {
-      event.preventDefault();
-      return window.history.back();
-    }
     if ("signOut" in d) return signIn_("guest");
     if ("signIn" in d) return signIn_("one");
     if ("linkGame" in d) return signIn_("one");
     if ("linkSecond" in d) {
-      state.who = state.who === "one" ? "two" : state.who;
+      state.second = true;
       draw(true);
       return say("Акаунт додано");
     }
     if (d.demo) {
       state[d.demo] = d.value === "true" ? true : d.value === "false" ? false : d.value;
+      if (d.demo === "who") state.second = false;
       if (d.demo === "news") state.incoming = INCOMING.slice();
       draw();
       return app.querySelector(`[data-demo="${d.demo}"][data-value="${d.value}"]`)?.focus({ preventScroll: true });
@@ -2650,9 +2649,9 @@
     event.preventDefault();
     app.focus();
   });
-  var moved = false;
-  addEventListener("hashchange", () => {
-    moved = true;
+  addEventListener("hashchange", (event) => {
+    const left = new URL(event.oldURL).hash;
+    if (left && !/^#\/(player|overall|battle)\//.test(left)) from = left;
     closeFind();
     closeMenu();
     if (where.view === "notifications") state.read = true;

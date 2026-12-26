@@ -24,7 +24,8 @@ const state = {
 };
 const guest = () => state.who === 'guest';
 const staff = () => state.who === 'admin';
-const games = () => (guest() || state.who === 'none' ? [] : state.who === 'two' ? D.GAMES : D.GAMES.slice(0, 1));
+let from = '#/ratings'; // where «Назад» of a player leads: the last page that is not a player
+const games = () => (guest() || state.who === 'none' ? [] : state.who === 'two' || state.second ? D.GAMES : D.GAMES.slice(0, 1));
 const game = () => games().find((g) => g.account_id === state.game) || games()[0];
 const name = () => (state.long ? D.ME.long : D.ME.name);
 const profile = () => ({ name: name(), display_name: name(), avatar: { kind: 'initials', id: 0 }, initials: name().split(/[\s-]+/).slice(0, 2).map((w) => w[0]).join('') });
@@ -163,7 +164,7 @@ function openBoard() {
       <div class="sub muted nv-lead">Увійдіть, і TankPulse записуватиме кожен ваш бій, рахуватиме WN8 і покаже місце серед друзів.</div>
       <div class="nv-start"><a class="btn gold" href="#/auth/login">${icon('user')}Увійти</a><a class="btn" href="#/me/overview">Що дає профіль</a></div></div>
       <div><p class="muted">Або перевірте будь-кого за ніком у грі</p><div data-find-here></div></div></div>`;
-  return `${guest() ? welcome : ''}${head('trophy', 'Сервер EU', guest() ? 'Рейтинг гравців' : 'Гравці без профілю', guest() ? 'Гравці, чиї бої записує TankPulse. Натисніть, щоб побачити бої.' : 'Їхні бої TankPulse записує, але профілю в них немає. Гравці з профілем — в «Усі гравці».', guest() ? 'h2' : 'h1')}
+  return `${guest() ? welcome : ''}${head('trophy', 'Сервер EU', guest() ? 'Рейтинг гравців' : 'Гравці без профілю', guest() ? 'Гравці, чиї бої записує TankPulse. Натисніть, щоб побачити бої.' : 'Їхні бої TankPulse записує, але профілю в них немає. Учасники рейтингу з профілем — в «Усі гравці».', guest() ? 'h2' : 'h1')}
     <div class="toolbar rise" style="--i:1">${segment('open', 'Період', [['1', 'Сьогодні'], ['7', '7 днів'], ['30', '30 днів']], state.open)}<div class="summary">${`<span class="dot"></span> Нові бої · <b>4 хв тому</b>`}</div></div>
     <div class="pcards nv-gap">${rows.map(playerCard).join('')}</div>${shortened('«Останні N боїв», «День», «Діапазон» і таблиця «Детально» лишаються як зараз')}`;
 }
@@ -172,7 +173,7 @@ function player(p) {
   if (!found) return `<h1 class="sr-only" tabindex="-1">Гравець</h1><div class="err">${icon('info')}<div>Гравця не знайдено на сервері EU.</div></div>`;
   const watched = D.WATCHED.includes(found), recorded = p === 'recorded', n = D.numbers(recorded ? D.lastDays(found, 30) : D.battles(found));
   const card = (glyph, k, v, i) => `<div class="card rise" style="--i:${i}"><div class="k">${icon(glyph)}${k}</div><div class="v">${v}</div></div>`;
-  return `<a class="crumb rise" href="#/ratings" data-back>${icon('back')}Назад</a>
+  return `<a class="crumb rise" href="${esc(from)}">${icon('back')}Назад</a>
     <div class="panel hero rise" style="--c:${accentFor(n.wn8)}"><div><div class="hero-id">${nickAvatar(found.nickname, 'lg')}<div class="nv-min"><h1 tabindex="-1">${esc(found.nickname)}</h1><div class="hero-meta"><span>${icon('calendar')}Акаунт з 14 травня 2015 р.</span><span>${icon('clock')}Останній бій сьогодні</span></div></div></div></div>${wn8Ring(n.wn8, 'WN8')}</div>
     ${watched ? `<div class="me-navigation nv-sections"><nav aria-label="Статистика гравця"><a href="#/overall/${found.account_id}"${recorded ? '' : ' aria-current="page"'}><span>За весь час</span></a><a href="#/player/${found.account_id}"${recorded ? ' aria-current="page"' : ''}><span>Записані бої</span></a></nav></div>` : ''}
     <div class="cards">${card('battles', 'Бої', fmt0(recorded ? n.battles : n.battles * 61), 1)}${card('target', 'Вінрейт', fmtPct(n.winrate), 2)}${card('flame', 'Сер. урон', fmt0(n.damage), 3)}${card('cross', 'Фраги / бій', fmt2(n.frags), 4)}</div>
@@ -373,19 +374,19 @@ function answerRequest(id, accept) {
   say(accept ? 'Додано в друзі' : 'Запит прибрано');
   app.querySelector('h1')?.focus({ preventScroll: true });
 }
-function signIn_(who) { state.who = who; state.game = null; location.hash = who === 'guest' ? '#/' : '#/me/overview'; draw(); scrollTo(0, 0); }
+function signIn_(who) { state.who = who; state.game = null; state.second = false; location.hash = who === 'guest' ? '#/' : '#/me/overview'; draw(); scrollTo(0, 0); }
 document.addEventListener('click', (event) => {
   const button = event.target.closest('button, a');
   if (!button) return;
   const d = button.dataset;
   if (button === openButton) return top.classList.contains('nv-finding') ? closeFind(true) : openFind();
-  if ('back' in d && moved) { event.preventDefault(); return window.history.back(); }
   if ('signOut' in d) return signIn_('guest');
   if ('signIn' in d) return signIn_('one');
   if ('linkGame' in d) return signIn_('one');
-  if ('linkSecond' in d) { state.who = state.who === 'one' ? 'two' : state.who; draw(true); return say('Акаунт додано'); }
+  if ('linkSecond' in d) { state.second = true; draw(true); return say('Акаунт додано'); }
   if (d.demo) {
     state[d.demo] = d.value === 'true' ? true : d.value === 'false' ? false : d.value;
+    if (d.demo === 'who') state.second = false;
     if (d.demo === 'news') state.incoming = D.INCOMING.slice();
     draw();
     return app.querySelector(`[data-demo="${d.demo}"][data-value="${d.value}"]`)?.focus({ preventScroll: true });
@@ -408,9 +409,9 @@ document.addEventListener('keydown', (event) => {
 });
 document.addEventListener('pointerdown', (event) => { if (!top.contains(event.target)) closeFind(); });
 document.querySelector('.nv-skip').addEventListener('click', (event) => { event.preventDefault(); app.focus(); });
-let moved = false; // «Назад» of a page opened straight from a link has nowhere to go back to
-addEventListener('hashchange', () => {
-  moved = true;
+addEventListener('hashchange', (event) => {
+  const left = new URL(event.oldURL).hash;
+  if (left && !/^#\/(player|overall|battle)\//.test(left)) from = left;
   closeFind();
   closeMenu();
   // A visit to the bell reads what was new, as on the site.

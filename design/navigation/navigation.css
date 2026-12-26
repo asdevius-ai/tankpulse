@@ -109,6 +109,7 @@ main:focus { outline: none; }
   .brand, .me-view .btn, .nv-page .btn, .chip, #app .me-seg button, .auth input, .me-view input { min-height: 44px; }
   .crumb, .me-view .link-b, .nv-page .link-b { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
   .crumb { margin-bottom: 4px; }
+  .nv-find input { min-height: 44px; }
   .me-pills a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
