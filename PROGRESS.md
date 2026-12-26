@@ -18,7 +18,7 @@ Phase 09 · COMPLETED 2026-12-25, прийнято власником. Ріве�
 
 Phase 11 · IN_REVIEW з 2026-12-26. Сторінка «Правила», скарги, черга модератора, покарання зі строками, вигляд заблокованого, оскарження, люди, журнал і команда. Викладено на staging, чекає рев'ю та [перевірки власника](project-docs/TESTING.md#чекліст-власника-phase-11). Production не змінено. [План](project-docs/PHASE11_PLAN.md), [правила](project-docs/MODERATION_RULES.md), ADR-032 та ADR-033.
 
-Phase 11 чекає власника, нове меню — макет на погодженні, Phase 12 після меню. [Макет](design/navigation/README.md), [ADR-034](DECISIONS.md#adr-034).
+Phase 11 чекає власника, нове меню реалізується, Phase 12 після меню. [Макет](design/navigation/README.md), [ADR-034](DECISIONS.md#adr-034).
 
 Статуси — PLANNED, IN_PROGRESS, BLOCKED, IN_REVIEW, COMPLETED («на рівні розробки» — реалізовано й погоджено, але без перевірки на staging). Деталі й ризики відкриваються за номером. [Передача](HANDOFF.md) · [Рішення](DECISIONS.md) · [Перевірки](project-docs/TESTING.md).
 
